@@ -136,6 +136,27 @@ bpa_rebalance_plan (const bpa_rebalance_slice_t *slices, u32 n_slices,
   return n_out;
 }
 
+const char *
+bpa_rebalance_state (u8 on, u32 n_workers)
+{
+  /*
+   * SAID WHEN IT IS OFF TOO. Off is the default and the state an operator
+   * asking "why was this subscriber refused with blocks free" is most
+   * likely to be in; a screen that printed only "on" would leave them
+   * reading the absence of a line as an answer. Each fits the 79 columns
+   * a console gives with two to spare, which test/test_bpa_rebalance.c
+   * measures rather than this comment promising it.
+   */
+  if (!on)
+    return "rebalance off: a worker serves its subscribers from its own "
+	   "slice only";
+  if (n_workers < 2)
+    return "rebalance on, and idle: one worker has no other slice to "
+	   "borrow from";
+  return "rebalance on: a worker whose slice ran out may borrow a block "
+	 "next door";
+}
+
 u32
 bpa_demand_tick (bpa_demand_t *dm, int (*holds) (void *, u32), void *ctx)
 {

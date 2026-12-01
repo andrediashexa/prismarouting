@@ -691,6 +691,35 @@ check(config.global_key("cgnat logging udp 10.0.0.2 src 10.0.0.1")
 check(config.global_key("cgnat logging tcp 10.0.0.2")
       != config.global_key("cgnat logging udp 10.0.0.2"),
       "as are the two transports")
+# The rebalance has the export state's shape (#633). Mutation shown red:
+# drop its branch in global_key, and the two are two settings.
+check(config.global_key("cgnat rebalance enable")
+      == config.global_key("cgnat rebalance disable") == "cgnat rebalance",
+      "turning the rebalance off replaces turning it on, not joins it")
+
+print("\n=== globals_defaulted: a removed rebalance goes back off (#633) ===")
+# Mutation shown red: return [] - a rollback to a revision without the line
+# leaves the box lending, which is the restart defect in another door.
+_ON, _OFF = "cgnat rebalance enable", "cgnat rebalance disable"
+check(config.globals_defaulted([_ON, "cgnat block-holddown 5"],
+                               ["cgnat block-holddown 5"]) == [_OFF],
+      "on in running, absent from the target: turned off")
+check(config.globals_defaulted([_ON], [_ON]) == [],
+      "still stated: nothing to undo")
+check(config.globals_defaulted([_ON], [_OFF]) == [],
+      "stated off: the line itself does it, and is not sent twice")
+check(config.globals_defaulted([_OFF], []) == [],
+      "already off: nothing sent")
+check(config.globals_defaulted([], []) == [], "never stated: nothing")
+check(config.globals_defaulted(["cgnat block-holddown 5"], []) == [],
+      "a setting with no default statement is left as it was")
+_run, _tgt = config.Config(), config.Config()
+_run.globals = [_ON]
+check(_run.delta_to(_tgt)["globals"] == [_OFF],
+      f"and the commit's delta carries it: {_run.delta_to(_tgt)['globals']}")
+_tgt.globals = [_ON]
+check(config.Config().delta_to(_tgt)["globals"] == [_ON],
+      "the other way, the line is applied as any global is")
 
 
 print("\n=== a public port is one socket per public address, not per pool ===")

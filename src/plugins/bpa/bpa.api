@@ -150,7 +150,13 @@
  * out. A new message, so no existing layout moves: the effective sets
  * themselves still arrive as the pool's own prefixes on bpa_pool_add_del.
  */
-option version = "0.20.0";
+/*
+ * 0.21.0 adds bpa_rebalance_set: whether a worker whose dynamic slice ran
+ * out may borrow a block from another's (#633). It was a CLI command only,
+ * so nothing saved it and a dataplane restart turned it off unsaid. A new
+ * message, so no existing layout moves.
+ */
+option version = "0.21.0";
 
 import "vnet/interface_types.api";
 import "vnet/ip/ip_types.api";
@@ -528,6 +534,26 @@ autoreply define bpa_global_set
   bool set_session_table;
   u32 session_buckets;
   u32 session_memory_mb;
+};
+
+/** \brief Whether blocks are lent between workers' slices (issue #633)
+
+    A MESSAGE OF ITS OWN and not a flag on bpa_global_set, for the reason
+    this file gives at every version note: a new message moves no existing
+    layout, and no client has to be rebuilt for it.
+
+    No "set_" flag either: the message has one setting, and sending it IS
+    setting it. Off is the default and a value an operator means.
+
+    @param enable - lend, or stop lending; blocks already lent stay where
+                    they are, as the CLI command has always left them
+*/
+autoreply define bpa_rebalance_set
+{
+  u32 client_index;
+  u32 context;
+
+  bool enable;
 };
 
 /** \brief IPFIX export of block events: whether it runs, and where it goes.

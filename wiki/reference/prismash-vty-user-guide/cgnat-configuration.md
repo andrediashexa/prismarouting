@@ -57,6 +57,7 @@ A box whose saved file still has this form refuses the whole file at boot. After
 | `pool <name>` | `<word>` | creates or edits a pool (enters the pool) |
 | `interface <if> inside\|outside` |          | enables CGNAT on an interface, on the inside or outside |
 | `block-holddown <s>` | `<1-4294967295>` | seconds a block stays reserved after going idle |
+| `rebalance enable\|disable` |          | whether a worker whose slice of a dynamic pool ran out may borrow a block from another worker's slice; off by default, section below |
 | `session-table buckets <n> memory <MB>` |          | how many buckets the session table has; the `memory` number sizes nothing. Valid only before the first pool: with the table already created, the dataplane refuses |
 | `memory` | `<GB>`   | the memory given to CGNAT sessions, in whole GB; takes effect from the next reboot, and `show cgnat memory` says whether it is already in effect |
 | `timeout <type> <seconds>` |          | global timeouts, in the table below |
@@ -122,6 +123,25 @@ The box is **not** a RADIUS server: it only listens to accounting, checks each p
 The path is configuration; the file's content is not, and **no screen shows an identity**. `show cgnat identity` says how many the box has and when it read them, and the RADIUS secret comes out as `<set, not shown>` in `show running-config`.
 
 A BPA pool, or a deterministic one with `reserve`, on a box that exports nothing gets **no** warning at `commit`: what says whether the box exports is `show cgnat logging` (and `prisma-routing-selftest`). Check there, because without the record there is no way to say who was using a port.
+
+## Lending blocks between workers: `rebalance`
+
+In a BPA pool each dataplane worker hands out blocks from its own slice of the pool, and a subscriber always lands on the same worker. So a subscriber can be refused while another worker's slice still has blocks free. `rebalance enable` lets the box lend a free block from one slice to another, in the one-second cycle in which it already expires idle blocks: the refused subscriber is served on its next attempt, about a second later.
+
+```
+prisma# [edit nat / cgnat] rebalance enable
+prisma# [edit nat / cgnat] commit
+```
+
+It **ships off**, and that is a measurement, not caution. Measured on a bench with an uneven load across three workers, turned on it took the crowded slice from 13-15% of its sessions unserved to 0.4%; in exchange, 7-9% of the sessions of the slices that lend were refused at first (served after 6-9 seconds, median) and about 1% went unserved. Under an even load it has not been measured yet. Turn it on when your dynamic pool refuses subscribers while `show cgnat blocks` shows free blocks in another worker's slice; when every slice is full, the answer is capacity, in [Expanding capacity without dropping subscribers](/s/wiki-en/doc/expanding-capacity-without-dropping-subscribers-R1zYvsfLCT).
+
+It is a setting like any other: it appears in `show running-config` while it is on, `save` writes it, `rollback` undoes it, and the box applies it again after a reboot and after `system dataplane restart`. `rebalance disable` turns it off; blocks already lent stay where they are. `show cgnat blocks` opens with the state:
+
+```
+rebalance off: a worker serves its subscribers from its own slice only
+```
+
+On a box with a single worker the line says `rebalance on, and idle`: there is no other slice to borrow from.
 
 ## How the box writes it
 

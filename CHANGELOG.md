@@ -77,6 +77,22 @@ version has a chance of seeing it.
 
 ### Added
 
+* **Lending blocks between workers is configuration.**
+  ([#633](https://github.com/andrediashexa/hexarouting/issues/633))
+  `bpa rebalance` - a dynamic pool's worker whose slice ran out borrowing a
+  block from another's - was a dataplane command and nothing else: no line
+  in the running configuration, none in the saved file, and a dataplane
+  restart or a reboot turned it off without a word. It is `rebalance
+  enable|disable` under `nat` > `cgnat` now, offered by `?` and TAB,
+  committed and rolled back like any other setting, in `show
+  running-config` while on, and applied again at boot and after `system
+  dataplane restart` from the saved file. A rollback to a revision without
+  the line turns it off: off is the default, and the running configuration
+  leaves a default unsaid. It reaches the dataplane over a new binary API
+  message, `bpa_rebalance_set` (plugin API 0.21.0), not the CLI socket.
+  `show cgnat blocks` opens with the state - off, on, or on and idle on a
+  box with one worker. **Still off by default**: the measurement that
+  decides whether it should ever be on (#632) is running.
 - **SD-WAN is planned, and nothing of it is built**
   ([#624](https://github.com/andrediashexa/hexarouting/issues/624)):
   `docs/sdwan.md` records what was measured, the VPNs to be supported (IPsec

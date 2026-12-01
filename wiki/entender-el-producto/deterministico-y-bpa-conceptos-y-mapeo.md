@@ -100,7 +100,7 @@ Por eso `show cgnat pool` muestra, debajo de la capacidad, el número que el poo
 
 
 :::info
-Existe un mecanismo que presta un bloque libre de un worker a otro, en el ciclo de un segundo en el que el equipo ya expira los bloques ociosos. Funciona, pero **viene desactivado**, y no se activa desde la VTY. Medido con suscriptores que reintentan por su cuenta, casi elimina los rechazos de la porción que se agotó, a costa de algunos rechazos iniciales en los workers que prestan; con carga uniforme todavía no se midió. Dimensione según el piso.
+Existe un mecanismo que presta un bloque libre de un worker a otro, en el ciclo de un segundo en el que el equipo ya expira los bloques ociosos. Funciona, pero **viene desactivado**; `rebalance enable`, en `nat` > `cgnat`, lo activa. Medido con suscriptores que reintentan por su cuenta, casi elimina los rechazos de la porción que se agotó, a costa de algunos rechazos iniciales en los workers que prestan; con carga uniforme todavía no se midió. Dimensione según el piso.
 
 :::
 

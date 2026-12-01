@@ -514,6 +514,25 @@ vl_api_bpa_global_set_t_handler (vl_api_bpa_global_set_t *mp)
 /* not a unit: a binary API message handler. VPP's API machinery dispatches it
  * from a message on the shared-memory segment and its reply goes back the
  * same way through REPLY_MACRO - neither exists outside a running VPP.
+ * What the VTY sends through it, and that it survives a dataplane restart,
+ * is driven by lab/dynamic.sh (#633). */
+static void
+vl_api_bpa_rebalance_set_t_handler (vl_api_bpa_rebalance_set_t *mp)
+{
+  vl_api_bpa_rebalance_set_reply_t *rmp;
+  int rv = 0;
+
+  /* A byte the rebalance tick reads under the barrier, written here on the
+   * main thread like the CLI command writes it: the tick runs on the main
+   * thread too, so the two never race. */
+  bpa_main.rebalance_on = mp->enable ? 1 : 0;
+
+  REPLY_MACRO (VL_API_BPA_REBALANCE_SET_REPLY);
+}
+
+/* not a unit: a binary API message handler. VPP's API machinery dispatches it
+ * from a message on the shared-memory segment and its reply goes back the
+ * same way through REPLY_MACRO - neither exists outside a running VPP.
  * What the VTY sends through it is driven on a box by lab/vty.sh, and the
  * widths of the message fields are read by test/test_prismash_config.py. */
 static void

@@ -100,7 +100,7 @@ Por isso o `show cgnat pool` mostra, abaixo da capacidade, o número que o pool 
 
 
 :::info
-Existe um mecanismo que empresta um bloco livre de um worker para outro, no ciclo de um segundo em que a caixa já expira blocos ociosos. Ele funciona, mas **vem desligado**, e não se liga pela VTY. Medido com assinantes que repetem a tentativa por conta própria, ele quase elimina as recusas da fatia que esgotou, ao custo de algumas recusas iniciais nos workers que emprestam; com carga uniforme ainda não foi medido. Dimensione pelo piso.
+Existe um mecanismo que empresta um bloco livre de um worker para outro, no ciclo de um segundo em que a caixa já expira blocos ociosos. Ele funciona, mas **vem desligado**; `rebalance enable`, em `nat` > `cgnat`, liga. Medido com assinantes que repetem a tentativa por conta própria, ele quase elimina as recusas da fatia que esgotou, ao custo de algumas recusas iniciais nos workers que emprestam; com carga uniforme ainda não foi medido. Dimensione pelo piso.
 
 :::
 

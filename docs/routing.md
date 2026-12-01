@@ -3845,6 +3845,7 @@ stands:
 | uRPF | binary API (`urpf_update`) |
 | timeouts, block-holddown, session-table | binary API (`bpa_global_set`) |
 | IPFIX export state and its collector | binary API (`bpa_logging_set`) |
+| lending blocks between workers (`rebalance`) | binary API (`bpa_rebalance_set`) |
 | the `check` path | **still the CLI socket**, and has no API message of its own ([#3](https://github.com/andrediashexa/hexarouting/issues/3)) |
 | every `show` | the CLI socket, read-only, and intended to stay |
 

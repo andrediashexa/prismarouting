@@ -142,6 +142,11 @@ blocks = (
     "max-blocks 4, and the reserve had nothing left\n")
 b = C.parse_blocks(blocks)
 dyn, res = b["pools"]
+# The line the screen opens with since #633 is read by nothing here, and must
+# move nothing: the same pools, the same numbers, with it above them.
+check(C.parse_blocks("rebalance off: a worker serves its subscribers from "
+                     "its own slice only\n" + blocks) == b,
+      "the rebalance line above the pools changes no reading")
 check(dyn["pool"] == "dyn" and not dyn["reserve"] and dyn["holddown_seconds"] == 120
       and len(dyn["threads"]) == 2, f"a dynamic pool, two workers: {dyn}")
 check(dyn["threads"][0] == {"thread": 1, "in_use": 3, "blocks": 5, "allocations": 10,

@@ -3759,7 +3759,33 @@ def global_key(line: str) -> str:
     if w[:3] in (["cgnat", "logging", "enable"],
                  ["cgnat", "logging", "disable"]):
         return "cgnat logging"
+    # The same shape (#633): `rebalance enable` and `rebalance disable` are
+    # one setting, and keyed on the value both stayed in the candidate.
+    if w[:2] == ["cgnat", "rebalance"]:
+        return "cgnat rebalance"
     return " ".join(w[:3])
+
+
+#: A `cgnat ...` setting whose ABSENCE is a value, and the statement that
+#: applies that value (#633). The dataplane's running configuration leaves a
+#: default unsaid, so a revision without the line means "off" - and a global
+#: is otherwise only ever applied, so a rollback to such a revision, or a
+#: saved file without it, left the box lending. Only this one: the others
+#: here are values with no "off" a removed line could mean, and widening it
+#: to `cgnat logging` is a change to the export, which is not this issue.
+GLOBAL_DEFAULTS = {"cgnat rebalance": "cgnat rebalance disable"}
+
+
+def globals_defaulted(running, target) -> list:
+    """
+    The statements that put a setting of GLOBAL_DEFAULTS back to its
+    default: stated in `running`, stated nowhere in `target`, and not
+    already at the default in `running`.
+    """
+    have = {global_key(g): g for g in running}
+    want = {global_key(g) for g in target}
+    return [off for key, off in sorted(GLOBAL_DEFAULTS.items())
+            if key in have and key not in want and have[key] != off]
 
 
 def ordered_globals(lines) -> list:
@@ -6317,7 +6343,8 @@ class Config:
             "urpf_del": urpf_del,
             "vrrp_set": vrrp_set,
             "vrrp_del": vrrp_del,
-            "globals": [g for g in other.globals if g not in self.globals],
+            "globals": ([g for g in other.globals if g not in self.globals]
+                        + globals_defaulted(self.globals, other.globals)),
             # A policy is routing: it is compiled into what FRR is handed,
             # so a change to it is a reload like any other (#458).
             "routing_changed": (self.routing != other.routing
