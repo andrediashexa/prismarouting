@@ -8149,10 +8149,18 @@ _o, _, _ = sh._options("", False)
 check("tunnel" in _o and "tcp-mss" in _o and "member" not in _o,
       f"interface tun0 offers tunnel and tcp-mss, not a bundle's: {sorted(_o)}")
 _o, _, _ = sh._options("tunnel ", False)
-check(set(_o) == {"mode", "source", "destination", "underlay"},
-      f"tunnel offers its four words: {sorted(_o)}")
+check(set(_o) == {"mode", "source", "destination", "underlay", "wireguard"},
+      f"tunnel offers its five words, wireguard's since #627: {sorted(_o)}")
 _o, _, _ = sh._options("tunnel mode ", False)
-check(set(_o) == {"gre", "ipip"}, f"tunnel mode offers gre and ipip: {_o}")
+check(set(_o) == {"gre", "ipip", "wireguard"}
+      and "NOT encrypted" in _o["gre"] and "NOT" not in _o["wireguard"]
+      and "OSPF" in _o["wireguard"],
+      f"tunnel mode offers gre, ipip and wireguard, and says which encrypt "
+      f"and what OSPF needs over WireGuard: {_o}")
+_o, _, _ = sh._options("tunnel wireguard ", False)
+check(set(_o) == {"listen-port", "private-key", "peer-public-key", "peer-port",
+                  "allowed-prefix", "keepalive", "preshared-key"},
+      f"tunnel wireguard offers its seven words (#627): {sorted(_o)}")
 _o, _, _ = sh._options("tunnel underlay ", False)
 check(set(_o) == {"vrf"}, f"tunnel underlay offers vrf: {_o}")
 _o, _, _ = sh._options("no tunnel ", False)
@@ -8173,7 +8181,10 @@ check("tun<n> a tunnel" in prismash.HINT_NOTES[prismash.ARG_INTERFACE_NEW],
       "the note under interface's hint says tun<n> makes a tunnel")
 
 # At the prompt: what tunnel_statement refuses is refused where it is typed.
-for _l, _want in (("tunnel mode wireguard", "expected: tunnel mode <gre|ipip>"),
+for _l, _want in (("tunnel mode vxlan",
+                   "expected: tunnel mode <gre|ipip|wireguard>"),
+                  ("tunnel wireguard keepalive 0",
+                   "expected: tunnel wireguard keepalive <1-65535>"),
                   ("tunnel source nowhere", "expected: tunnel source"),
                   ("tcp-mss 100", "expected: tcp-mss <536-9000>")):
     sh = shell_with_frr()

@@ -1162,8 +1162,32 @@ message TunnelConfig {
   // the default table and no statement.
   uint32 underlay_vrf = 5;
   // Read only: whether the mode encrypts what it carries. False for "gre"
-  // and "ipip", which the box's screens call NOT ENCRYPTED.
+  // and "ipip", which the box's screens call NOT ENCRYPTED; true for
+  // "wireguard".
   bool encrypted = 6;
+  // WireGuard's (#627), mode "wireguard": `tunnel wireguard ...`. A peer is
+  // one per tunnel. destination above is the peer's endpoint, "" when the
+  // box learns it from the peer's handshake (a peer behind NAT).
+  // listen_port and peer_port: 0 is the default, 51820.
+  uint32 listen_port = 7;
+  // The peer's public key, base64. A public key is not a secret.
+  string peer_public_key = 8;
+  uint32 peer_port = 9;
+  // The prefixes the peer may send from; empty is the default, any address
+  // (0.0.0.0/0 and ::/0).
+  repeated string allowed_prefixes = 10;
+  // Seconds between keepalives, 0 for none. Behind NAT it is what holds
+  // the mapping open.
+  uint32 keepalive = 11;
+  // WRITE-ONLY SECRETS. The private key and the preshared key are never
+  // returned - not here, not in GetConfig's lines, which read
+  // `<set, not shown>` - only whether each is set. They are written as
+  // lines through Edit: `tunnel wireguard private-key <key>`. The public
+  // key, derived from the private one, is read only and is what the peer
+  // is given.
+  bool private_key_set = 12;
+  bool preshared_key_set = 13;
+  string public_key = 14;
 }
 
 // A static route. Top level is `router static` on the VTY's screens, with
@@ -3657,6 +3681,31 @@ message Tunnel {
   // True on a box with a CGNAT pool: a subscriber's traffic into the tunnel
   // is translated unless the pool has `bypass destination` for the far side.
   bool cgnat_translates = 13;
+  // WireGuard's (#627), mode "wireguard"; empty or 0 for the others. This
+  // box's public key (the private one is never returned), its port, and
+  // its one peer as the dataplane has it now.
+  string public_key = 14;
+  uint32 listen_port = 15;
+  string peer_public_key = 16;
+  // The address and port the peer is reached at NOW: the configured one,
+  // or the one learned from its last handshake. "" before any.
+  string peer_endpoint = 17;
+  // "established" (a handshake completed and its keys are current),
+  // "dead" (the dataplane cannot route to the endpoint), or "handshaking"
+  // (neither yet).
+  string peer_state = 18;
+  // Seconds since the last completed handshake, and since the last packet
+  // from the peer; -1 for never, and -1 too when the dataplane cannot be
+  // read for them (`show tunnel` says why).
+  int64 handshake_age_seconds = 19;
+  int64 last_received_seconds = 20;
+  // The tunnel interface's counters, which are its one peer's.
+  uint64 rx_bytes = 21;
+  uint64 tx_bytes = 22;
+  uint64 rx_packets = 23;
+  uint64 tx_packets = 24;
+  uint32 keepalive = 25;
+  repeated string allowed_prefixes = 26;
 }
 
 message ListTunnelsResponse {

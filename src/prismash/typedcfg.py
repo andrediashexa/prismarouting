@@ -1192,6 +1192,11 @@ def bgp_neighbor_delete_lines(cfg, asn, vrf, name):
 
 
 _SECRET = re.compile(r"^(\s*(?:no\s+)?neighbor\s+\S+\s+password)\s+.*$")
+#: A WireGuard tunnel's two secrets (#627): write-only to a client, as a
+#: neighbour's password is.
+_WG_SECRET = re.compile(
+    r"^(\s*(?:no\s+)?tunnel\s+wireguard\s+(?:private|preshared)-key)"
+    r"\s+\S.*$")
 
 
 def shown_lines(lines):
@@ -1201,7 +1206,9 @@ def shown_lines(lines):
     real lines. A RADIUS secret and a PPPoE local user's password the same
     way (#607), by the rule `show running-config` blanks them with."""
     return aaa_mod.redact(pppoe_mod.redact(
-        [_SECRET.sub(r"\1 <set, not shown>", ln) for ln in lines]))
+        [_WG_SECRET.sub(r"\1 <set, not shown>",
+                        _SECRET.sub(r"\1 <set, not shown>", ln))
+         for ln in lines]))
 
 
 def delete_for(cfg, area, name="", transport="", prefix="", next_hop="",
@@ -1671,10 +1678,22 @@ def tunnels_typed(cfg):
     the box's own screens say.
     """
     from config import TUNNEL_ENCRYPTED
+    import wgkeys
+    # WireGuard's (#627): the private and preshared keys are WRITE-ONLY - a
+    # client learns whether each is set, never the key - and the public key
+    # is derived here, as `show tunnel` derives it.
     return [{"name": n, "mode": t["mode"], "source": t["source"],
              "destination": t["destination"],
              "underlay_vrf": int(t["underlay"] or 0),
-             "encrypted": bool(TUNNEL_ENCRYPTED.get(t["mode"], False))}
+             "encrypted": bool(TUNNEL_ENCRYPTED.get(t["mode"], False)),
+             "listen_port": int(t.get("port") or 0),
+             "peer_public_key": t.get("peer", ""),
+             "peer_port": int(t.get("peer_port") or 0),
+             "allowed_prefixes": list(t.get("allowed") or []),
+             "keepalive": int(t.get("keepalive") or 0),
+             "private_key_set": bool(t.get("private")),
+             "preshared_key_set": bool(t.get("psk")),
+             "public_key": wgkeys.public_key(t.get("private", ""))}
             for n, t in sorted(getattr(cfg, "tunnels", {}).items())]
 
 
