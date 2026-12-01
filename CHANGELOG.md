@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.156.11 - WireGuard tunnels
+
+### Added
+
 - **WireGuard as a tunnel mode**
   ([#627](https://github.com/andrediashexa/hexarouting/issues/627)).
   `interface tun<n>` takes `tunnel mode wireguard`, with `tunnel source`, an
@@ -113,8 +119,6 @@ version has a chance of seeing it.
   asks the image for the three engines and forwards 5/5 across a WireGuard
   tunnel between two VPPs inside it; `PRISMA_IMAGE_TAG` builds the images
   under another tag than the version's.
-
-### Fixed
 
 ## 0.156.10 - A tunnel is an interface of the product
 
