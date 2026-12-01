@@ -2,8 +2,10 @@
 
 How a GRE or IPIP tunnel is configured on the box, what each of its lines does and what the screens show about it. For whoever is joining two boxes - or the box and another vendor's router - by a tunnel and running BGP or OSPF inside it.
 
+
 :::warning
 **GRE and IPIP encrypt nothing.** What crosses the tunnel crosses the network underneath in clear. On a private circuit (MPLS, a fibre of your own) that is the design; over the internet, whoever is on the path reads and changes the traffic. The box says `NOT ENCRYPTED` on every screen that shows such a tunnel.
+
 :::
 
 ## A tunnel, from start to finish
@@ -38,9 +40,9 @@ Only a `tun<n>` takes these lines; on a port they are refused.
 |---------|--------------|---------|
 | `tunnel mode gre\|ipip` | the kind of tunnel: GRE (RFC 2784) or IP in IP (RFC 2003) | none; required |
 | `tunnel source <address>` | this box's end, the source address of the outer packets | none; required |
-| `tunnel destination <address>` | the far end | none; required, of the source's family |
+| `tunnel destination <address>` | the far end  | none; required, of the source's family |
 | `tunnel underlay vrf <id>` | the table the outer packets are routed in | `0`, the main table |
-| `no tunnel mode`, `no tunnel source`, `no tunnel destination`, `no tunnel underlay` | removes the line | |
+| `no tunnel mode`, `no tunnel source`, `no tunnel destination`, `no tunnel underlay` | removes the line |         |
 
 The rest of the block is any interface's and means the same thing: `ipv4 address` and `ipv6 address` (may repeat), `vrf <id>` - the table the tunnel's addresses, and what travels inside it, are in -, `mtu`, `shutdown`, `description`, `urpf`, and the interface's OSPF (`ip ospf ...`).
 
@@ -67,8 +69,8 @@ Every packet entering the tunnel gains a header:
 
 | Kind | Over IPv4 | Over IPv6 |
 |------|-----------|-----------|
-| GRE  | 24 bytes | 44 bytes |
-| IPIP | 20 bytes | 40 bytes |
+| GRE  | 24 bytes  | 44 bytes  |
+| IPIP | 20 bytes  | 40 bytes  |
 
 A tunnel created without `mtu` is at 1500, like any interface; on a 1500-byte WAN full-size packets then leave in fragments. `mtu 1476` on a GRE tunnel (or `mtu 1480` on an IPIP one) makes them fit. `tcp-mss <n>` lowers the MSS TCP asks for in both directions - IPv6 gets 20 less - and works on any interface, not only a tunnel. Measured in a lab: a SYN that left with MSS 1360 arrived on the other side with 1300, under `tcp-mss 1300`.
 
@@ -91,8 +93,10 @@ Measured in a lab with two boxes, the WAN in table 10, one GRE and one IPIP tunn
 
 ## On a box that also does CGNAT
 
+
 :::warning
 **A subscriber's traffic that enters the tunnel is translated.** The other side sees the pool's address, not the subscriber's, and cannot reach the subscriber. The tunnel's own packets are not affected. For traffic into the tunnel not to be translated, the pool needs `bypass destination <the other side's network>`. The box does not do this by itself; `show tunnel` reminds you of it on a box with a pool.
+
 :::
 
 ## What the screens show

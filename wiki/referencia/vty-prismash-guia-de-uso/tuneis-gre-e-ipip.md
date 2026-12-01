@@ -2,8 +2,10 @@
 
 Como se configura um túnel GRE ou IPIP na caixa, o que cada linha dele faz e o que as telas mostram sobre ele. Para quem vai ligar duas caixas — ou a caixa e um roteador de outro fabricante — por um túnel e rodar BGP ou OSPF por dentro.
 
+
 :::warning
 **GRE e IPIP não cifram nada.** O que passa pelo túnel atravessa a rede de baixo às claras. Num circuito privado (MPLS, uma fibra própria) isso é o desenho; pela internet, quem estiver no caminho lê e altera o tráfego. A caixa diz `NOT ENCRYPTED` em toda tela que mostra um túnel desses.
+
 :::
 
 ## Um túnel, do começo ao fim
@@ -40,7 +42,7 @@ Só um `tun<n>` aceita estas linhas; numa porta elas são recusadas.
 | `tunnel source <endereço>` | a ponta desta caixa, o endereço de origem dos pacotes de fora | nenhum; obrigatório |
 | `tunnel destination <endereço>` | a outra ponta | nenhum; obrigatório, da mesma família da origem |
 | `tunnel underlay vrf <id>` | a tabela por onde os pacotes de fora são roteados | `0`, a tabela principal |
-| `no tunnel mode`, `no tunnel source`, `no tunnel destination`, `no tunnel underlay` | tira a linha | |
+| `no tunnel mode`, `no tunnel source`, `no tunnel destination`, `no tunnel underlay` | tira a linha |        |
 
 O resto do bloco é o de qualquer interface, e quer dizer a mesma coisa: `ipv4 address` e `ipv6 address` (pode repetir), `vrf <id>` — a tabela onde ficam os endereços do túnel e o que passa por dentro dele —, `mtu`, `shutdown`, `description`, `urpf`, e o OSPF da interface (`ip ospf ...`).
 
@@ -67,8 +69,8 @@ Todo pacote que entra no túnel ganha um cabeçalho:
 
 | Tipo | Por cima de IPv4 | Por cima de IPv6 |
 |------|------------------|------------------|
-| GRE  | 24 bytes | 44 bytes |
-| IPIP | 20 bytes | 40 bytes |
+| GRE  | 24 bytes         | 44 bytes         |
+| IPIP | 20 bytes         | 40 bytes         |
 
 Um túnel criado sem `mtu` fica em 1500, como qualquer interface; numa WAN de 1500 os pacotes cheios saem então fragmentados. `mtu 1476` num GRE (ou `mtu 1480` num IPIP) faz eles caberem. O `tcp-mss <n>` abaixa o MSS que o TCP pede nas duas direções — o IPv6 fica 20 abaixo — e vale em qualquer interface, não só num túnel. Medido em laboratório: um SYN que saiu com MSS 1360 chegou do outro lado com 1300, sob `tcp-mss 1300`.
 
@@ -91,8 +93,10 @@ Medido em laboratório com duas caixas, a WAN na tabela 10, um túnel GRE e um I
 
 ## Numa caixa que também faz CGNAT
 
+
 :::warning
 **O tráfego de um assinante que entra no túnel é traduzido.** O outro lado vê o endereço do pool, não o do assinante, e não consegue chegar até ele. Os pacotes do próprio túnel não são afetados. Para o tráfego do túnel não ser traduzido, o pool precisa de `bypass destination <rede do outro lado>`. A caixa não faz isso sozinha; o `show tunnel` lembra numa caixa que tem pool.
+
 :::
 
 ## O que as telas mostram
