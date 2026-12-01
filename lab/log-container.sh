@@ -331,6 +331,9 @@ expect "UDP: all 150 allocations of the three phases arrived (missing $(udpv mis
   test "$(udpv missing)" = 0
 expect "UDP: none twice across the two handovers (duplicates $(udpv dups))" \
   test "$(udpv dups)" = 0
-expect "UDP: both templates, 256 and 257, reached the collector (got $(udpv templates))" \
-  test "$(udpv templates)" = "256,257"
+# Three since #485: the NAT64 block is template 258 on the UDP report, sent
+# with the other two whatever the pools are. This said "256,257", which no
+# box has sent since; found running this lab for #616.
+expect "UDP: all three templates, 256, 257 and 258, reached the collector (got $(udpv templates))" \
+  test "$(udpv templates)" = "256,257,258"
 verdict
