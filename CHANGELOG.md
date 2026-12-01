@@ -77,6 +77,50 @@ version has a chance of seeing it.
 
 ### Added
 
+- **IPsec IKEv2 as a tunnel mode, and GRE over IPsec**
+  ([#628](https://github.com/andrediashexa/hexarouting/issues/628)).
+  `interface tun<n>` takes `tunnel mode ipsec` - route-based, VPP's IPsec
+  interface protected by tunnel-mode SAs, so a hub's tunnel needs no
+  destination and follows a branch behind NAT or on a dynamic address -
+  and a GRE tunnel takes `tunnel protection ipsec` (transport mode). `tunnel
+  ipsec preshared-key <key>|generate | certificate <name> | ca <name> |
+  local-id | remote-id | ike-proposal | esp-proposal | ike-lifetime |
+  sa-lifetime | dpd | ike-version | local-selector | remote-selector`
+  (selectors for a policy-based peer, which refuses "everything"); AES-256-GCM
+  offered first. **strongSwan
+  negotiates, in a new container, `prisma-ike`**, and the new daemon
+  `prisma-ike-sync` (`src/ike/ikesync.py`) mirrors each SA charon puts in
+  Linux's XFRM table into the dataplane and protects the tunnel of its
+  `if_id` - chosen by measurement over VPP's `ikev2` plugin (#625) and over
+  VPP's strongSwan adapter `vpp_sswan`, which failed a hub's branches behind
+  NAT (`lab/sdwan-sswan.sh`, docs/sdwan.md 2.2). `commit check` refuses
+  DES, 3DES, MD5, SHA-1, DH groups below 14, NULL and IKEv1, each with its
+  reason. Certificates are imported into a store outside the configuration
+  (`ipsec pki import certificate|ca <name>`, `show ipsec pki`, `ipsec pki
+  delete`; the API's `ImportIpsecPki`, `ListIpsecPki`, `DeleteIpsecPki`):
+  the configuration never carries a private key. The preshared key is
+  masked on every screen and never in a typed API read. `show tunnel` gives
+  the IKE SA (state, age, the peer as seen through NAT, the suite), each
+  CHILD SA (SPIs, age, the dataplane's bytes and packets) and the last
+  negotiation that failed; `show ipsec` a row per tunnel; `show log` (kind
+  `ipsec`) an IKE SA established, gone and failed; PRISMA-ROUTING-MIB's
+  `prIpsecTunnelTable`, discovered by the Zabbix template; `ListTunnels` the
+  same fields. A GRE tunnel IPsec protects is never in clear: blocking SAs
+  protect it from its creation until IKE has agreed SAs, and whenever it has
+  none. VPP keeps an IPsec interface's adjacency on the far end of the SA
+  that first protected it, so the plugin gains `bpa ipsec restack`, which
+  the IKE daemon asks for when a branch's address changes. Rekeys (30 s,
+  both ways) lost at most 3 of 600 pings, DPD saw a dead path in about 20 s,
+  a restarted peer and a restarted IKE daemon came back by themselves, and a
+  branch whose NAT port changed was followed in 12 s, one whose address
+  changed in 45 s (`lab/ipsec.sh`). Against RouterOS 7.25.2 (`lab/ipsec-chr.sh`):
+  PSK and certificates either way, rekeys, DPD and NAT-T, with the selectors
+  narrowed when the box initiates; AES-GCM was not agreed by RouterOS, which
+  takes AES-CBC with SHA-256 instead. `commit check` refuses a static route
+  into an IPsec tunnel by its name alone, which the dataplane drops. The upgrade artifact carries the new image; the medium
+  does not yet - a box on the host's units has no IKE daemon until it does,
+  and `commit check` warns.
+
 ### Fixed
 
 ## 0.156.11 - WireGuard tunnels

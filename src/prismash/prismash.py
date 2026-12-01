@@ -68,6 +68,7 @@ from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
                     _is_tunnel, new_tunnel, tunnel_statement, tunnel_error,
                     _tunnel_address, tunnel_source_held, tunnel_twins,
                     tunnel_overhead, TUNNEL_MODES, TUNNEL_ENCRYPTED,
+                    tunnel_encrypted,
                     wireguard_far_end, WG_PORT_DEFAULT, WG_ALLOWED_DEFAULT,
                     ospf_on_interface,
                     TUNNEL_MAX, tcp_mss_error, IFACE_MSS_MIN, IFACE_MSS_MAX,
@@ -117,6 +118,7 @@ import logmon
 import logstate
 import transceiver
 import vppapi
+import ipsec
 import policy as policy_mod
 from cfgedit import (EDIT_WORDS, REPLACE_HINT, RENAME_FORMS, edit_tokens,
                      replace_request, statement_paths, substitute,
@@ -150,6 +152,12 @@ LIST_DESC_PATH = os.environ.get(
 # route's description has.
 WG_ENDPOINTS_PATH = os.environ.get(
     "PRISMA_WG_ENDPOINTS", "/etc/prisma-routing/wireguard-endpoints")
+# An IPsec tunnel's statements as committed (#628): the dataplane holds none
+# of them (an IPsec interface has no ends, and IKE is strongSwan's), so the
+# running configuration reads them back from here - written at commit, with
+# strongSwan's generated configuration beside it in ipsec.IKE_DIR.
+IPSEC_RECORD_PATH = os.environ.get(
+    "PRISMA_IPSEC_RECORD", "/etc/prisma-routing/ike/tunnels.json")
 ROLLBACK_DIR = os.environ.get("PRISMA_ROLLBACK", "/etc/prisma-routing/rollback")
 ROLLBACK_KEEP = 20
 # Where a "commit confirmed" waits for its confirmation.
@@ -1913,6 +1921,8 @@ def tunnel_kind(tunnel):
     mode = tunnel.get("mode") or "no mode"
     if not tunnel.get("mode"):
         return mode
+    if tunnel.get("protection") == "ipsec":
+        return mode + ", protected by IPsec"
     return mode + ("" if TUNNEL_ENCRYPTED.get(mode) else ", NOT ENCRYPTED")
 
 
@@ -1927,7 +1937,8 @@ def tunnel_notes(names, tunnels):
             f"more" for n in shown]
 
 
-def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False, wg=None):
+def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False, wg=None,
+                ike=None):
     """
     `show tunnel`'s rows for one tunnel (#626): its kind, ends and tables,
     and what it costs a packet. `state` is the `show interface` entry
@@ -1935,14 +1946,21 @@ def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False, wg=None):
     it does not; `mss` its clamp, 0 for none; `cgnat` whether this box
     translates, which is when traffic sent into the tunnel by a subscriber
     is translated unless a pool exempts it - measured for #625 on all
-    twelve rows of lab/sdwan-cgnat.sh.
+    twelve rows of lab/sdwan-cgnat.sh. `ike` is (the IKE daemon's state,
+    why it is unreadable) for an IPsec-protected tunnel (#628).
     """
+    import ipsec
     out = [f"  {name}  {tunnel_kind(tunnel)}",
            f"    source        {tunnel.get('source') or '-'}",
-           f"    destination   {tunnel.get('destination') or '-'}",
+           f"    destination   {tunnel.get('destination') or '-'}"
+           + (": any peer that authenticates"
+              if ipsec.protected(tunnel) and not tunnel.get("destination")
+              else ""),
            f"    underlay vrf  {tunnel.get('underlay') or '0 (default)'}"]
     if tunnel.get("mode") == "wireguard":
         out += wireguard_rows(tunnel, wg or {})
+    if ipsec.protected(tunnel):
+        out += ipsec.ipsec_rows(name, tunnel, *(ike or ({}, "")))
     if state is None:
         out.append("    state         not on the dataplane")
     else:
@@ -1952,16 +1970,20 @@ def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False, wg=None):
         over = tunnel_overhead(tunnel)
         mtu = state.get("mtu")
         if over and is_number(str(mtu)):
+            what = tunnel["mode"] + (" and IPsec" if tunnel.get(
+                "protection") == "ipsec" else "")
             out.append(f"    mtu           {mtu}, {int(mtu) + over} on the "
-                       f"underlay ({over} bytes of {tunnel['mode']})")
+                       f"underlay ({over} bytes of {what})")
         else:
             out.append(f"    mtu           {mtu}")
         if state.get("host"):
             out.append(f"    linux         {state['host']}")
     out.append(f"    tcp-mss       {mss or 'not clamped'}")
-    if tunnel.get("mode") and not TUNNEL_ENCRYPTED.get(tunnel["mode"]):
+    if tunnel.get("mode") and not tunnel_encrypted(tunnel):
         out.append("    encryption    none: what this tunnel carries crosses "
                    "the underlay in clear")
+    elif ipsec.protected(tunnel):
+        out.append(ipsec.encryption_row(tunnel, (ike or ({}, ""))[0], name))
     elif tunnel.get("mode") == "wireguard":
         out.append("    encryption    WireGuard: ChaCha20-Poly1305, keys "
                    "agreed by Curve25519")
@@ -2547,6 +2569,9 @@ ARG_INTERFACE = "<interface>"
 #: <name>` take a name the box HAS, and offering "or invent one" there would
 #: be offering a name those statements refuse.
 ARG_INTERFACE_NEW = "<interface>, or a name that creates one"
+#: A tunnel the box has (#628): `show tunnel <name>`, which #627 left
+#: offering no name at all.
+ARG_TUNNEL = "<tunnel>"
 
 #: What `?` says UNDER a hint, where the hint alone cannot carry it.
 #:
@@ -2851,7 +2876,11 @@ SHOW = {
              None),
     # #626: what each tunnel is and costs, an unencrypted one said as such.
     "tunnel": ("tunnels: kind, ends, tables, and whether they encrypt",
-               "[<tunnel>]"),
+               {ARG_TUNNEL: ("only this tunnel", None)}),
+    # #628: the IPsec tunnels' IKE and CHILD SAs, and the certificates.
+    "ipsec": ("IPsec tunnels: each one's IKE SA, peer, SAs and last failure",
+              {"pki": ("the certificates and CAs this box holds; never a "
+                       "key", None)}),
     "policy": ("routing policies: each one, its terms, where it is "
                "applied; named, what each term matched; route <prefix>, "
                "which decided it", "[<policy> | route <prefix>]"),
@@ -3209,7 +3238,10 @@ INTERFACE_BLOCK = {
             # #627. The two things measured about it that an operator must
             # know before choosing it are said where it is chosen.
             "wireguard": ("WireGuard, encrypted; OSPF needs a unicast "
-                          "neighbor, BGP just works", None)}),
+                          "neighbor, BGP just works", None),
+            # #628: negotiated by IKEv2, with any vendor.
+            "ipsec": ("IPsec, IKEv2 with a preshared key or certificates; "
+                      "no destination waits for any peer", None)}),
         "source": ("this box's end: the outer packets' source address",
                    "<A.B.C.D | X:X::X:X>"),
         "destination": ("the far end's address", "<A.B.C.D | X:X::X:X>"),
@@ -3234,7 +3266,42 @@ INTERFACE_BLOCK = {
                           "the mapping open", "<1-65535>"),
             "preshared-key": ("an optional second key, shared with the "
                               "peer; 'generate' makes one",
-                              "<key> | generate")})}),
+                              "<key> | generate")}),
+        # IPsec's own (#628): how this end authenticates and what it
+        # agrees to. A weak suite is taken here and refused by commit
+        # check, with the reason.
+        "ipsec": ("an ipsec tunnel's IKE: its key or certificate, the "
+                  "identities, the suites", {
+            "preshared-key": ("the key both ends hold, 16-128 characters; "
+                              "'generate' makes one", "<key> | generate"),
+            "certificate": ("this end's certificate and key, by its name in "
+                            "'show ipsec pki'", "<name>"),
+            "ca": ("the CA the peer's certificate is checked against",
+                   "<name>"),
+            "local-id": ("the identity this end sends; unset is its source "
+                         "address", "<id>"),
+            "remote-id": ("the identity the peer must have; unset is any",
+                          "<id>"),
+            "ike-version": ("2, the only one taken; 1 is refused",
+                            "<1-2>"),
+            "ike-proposal": ("an IKE suite, may repeat, in order; unset is "
+                             "AES-256-GCM first",
+                             "<e.g. aes256gcm16-prfsha384-ecp384>"),
+            "esp-proposal": ("an ESP suite, may repeat, in order; unset is "
+                             "aes256gcm16, aes256-sha256",
+                             "<e.g. aes256gcm16>"),
+            "ike-lifetime": ("seconds between IKE SA rekeys; unset is 14400",
+                             "<60-86400>"),
+            "sa-lifetime": ("seconds between CHILD SA rekeys; unset is 3600",
+                            "<20-86400>"),
+            "dpd": ("seconds between dead-peer checks; unset is 10, 0 off",
+                    "<0-3600>"),
+            "local-selector": ("a prefix this end protects, may repeat; "
+                               "unset is everything", ARG_PREFIX46),
+            "remote-selector": ("a prefix the peer protects, may repeat; "
+                                "unset is everything", ARG_PREFIX46)}),
+        "protection": ("protect a GRE tunnel with IPsec (transport mode)", {
+            "ipsec": ("negotiated by IKEv2 as 'tunnel ipsec' says", None)})}),
     # Any interface's (#626): the clamp a tunnel needs, and a PPPoE or a
     # VLAN might.
     "tcp-mss": ("lower the MSS of TCP handshakes crossing this interface, "
@@ -4243,6 +4310,8 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "pppoe_changed",
                # RADIUS (#607), its servers' secrets an administrator's too.
                "aaa_changed",
+               # IPsec (#628): strongSwan's configuration and its keys.
+               "ipsec_changed",
                "mtu_set", "mtu_del", "urpf_set", "urpf_del",
                "desc_set", "desc_del", "admin_down", "admin_up",
                "addr_add", "addr_del", "subif_add", "subif_del", "vrf_set",
@@ -5010,6 +5079,15 @@ TREE = {
         "configure": ("edit the candidate configuration", None),
         # `test policy` (#458 step 3), Junos's word: what a policy does with a
         # route to a prefix, term by term, before it is applied anywhere.
+        # The IPsec certificate store (#628): PEM pasted at the prompt.
+        "ipsec": ("the IPsec certificate store", {
+            "pki": ("certificates and CAs, kept outside the configuration", {
+                "import": ("paste a PEM; an empty line ends it", {
+                    "certificate": ("this box's certificate and its key",
+                                    "<name>"),
+                    "ca": ("a CA a peer's certificate is checked against",
+                           "<name>")}),
+                "delete": ("remove one no tunnel names", "<name>")})}),
         "test": ("try something before it is applied", {
             "policy": ("what a policy does with a route, term by term: a "
                        "prefix, a route described, or one the box holds",
@@ -12722,6 +12800,8 @@ class Shell:
         """
         if tunnel["mode"] == "wireguard":
             return self.create_wireguard(ifname, tunnel)
+        if tunnel["mode"] == "ipsec":
+            return self.create_ipsec(ifname)
         table = int(tunnel["underlay"])
         if table:
             for v6 in (False, True):
@@ -12761,6 +12841,10 @@ class Shell:
                               {"sw_if_index": idx})
         elif tunnel["mode"] == "ipip":
             r = self.api_call("ipip_del_tunnel", {"sw_if_index": idx})
+        elif tunnel["mode"] == "ipsec":
+            # Its protection goes with it; its SAs stay until the IKE
+            # daemon removes them, which it does once strongSwan has.
+            r = self.api_call("ipsec_itf_delete", {"sw_if_index": idx})
         else:
             r = self.api_call(*self.tunnel_message(ifname, tunnel, False))
         if r.state != vppapi.OK:
@@ -12799,7 +12883,148 @@ class Shell:
                 spec["underlay"] = int(t.get(table) or 0)
                 out[name] = spec
         out.update(self.device_wireguard())
+        out.update(self.device_ipsec())
+        # IPsec's own statements (#628) - and GRE's protection - are not in
+        # the dataplane: they are read back from what the commit recorded.
+        rec = self.ipsec_record()
+        for name, t in out.items():
+            if name in rec and (t["mode"] == "ipsec" or
+                                (t["mode"] == "gre" and
+                                 rec[name].get("protection"))):
+                for k, v in rec[name].items():
+                    if k in t and v is not None:
+                        t[k] = v
         return out
+
+    # -------------------------------------------------------------- IPsec
+    #
+    # #628. The tunnel is VPP's IPsec interface (ipsec_itf_create at the
+    # instance tun<n> carries, renamed, P2P); strongSwan in the prisma-ike
+    # container negotiates and prisma-ike-sync puts each SA it agrees into
+    # the dataplane and protects the interface with it (src/ike/ikesync.py).
+    # What this VTY does is the interface, and the configuration strongSwan
+    # loads: ipsec.swanctl_conf() into ipsec.IKE_DIR, at commit.
+
+    def create_ipsec(self, ifname):
+        """An IPsec tunnel interface at tun<n>'s instance, renamed tun<n>.
+        P2P: one peer per tunnel, as a WireGuard tunnel has (#627)."""
+        r = self.api_call("ipsec_itf_create", {"itf": {
+            "user_instance": int(ifname[3:]), "mode": "TUNNEL_API_MODE_P2P",
+            "sw_if_index": 0xFFFFFFFF}})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"could not create {ifname}: {r.reason}")
+            return False
+        r = self.api_call("sw_interface_set_interface_name",
+                          {"sw_if_index": r.fields.get("sw_if_index"),
+                           "name": ifname})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"could not name {ifname}: {r.reason}")
+            return False
+        return True
+
+    def block_ipsec(self, ifname):
+        """
+        Protect tunnel `ifname` with its blocking SAs (ipsec.block_sa_ids):
+        no algorithm, so the dataplane drops what they would carry, until
+        the IKE daemon replaces them with the SAs it agrees. Measured on
+        VPP 26.06: a GRE tunnel with no protection sent plain GRE to the far
+        end, and one protected by these dropped every packet ("no
+        Encrypting SA").
+        """
+        idx = self.api.interface_index(ifname)
+        if idx is None:
+            return self._missing(ifname)
+        out, inb = ipsec.block_sa_ids(ifname)
+        for sid, inbound in ((out, False), (inb, True)):
+            # Already there after an earlier commit: the dataplane refuses
+            # the second, which is the state asked for.
+            self.api_call("ipsec_sad_entry_add_v2", {"entry": {
+                "sad_id": sid, "spi": sid, "protocol": "IPSEC_API_PROTO_ESP",
+                "crypto_algorithm": "IPSEC_API_CRYPTO_ALG_NONE",
+                "crypto_key": {"length": 0, "data": b""},
+                "integrity_algorithm": "IPSEC_API_INTEG_ALG_NONE",
+                "integrity_key": {"length": 0, "data": b""},
+                "flags": ("IPSEC_API_SAD_FLAG_IS_INBOUND" if inbound
+                          else "IPSEC_API_SAD_FLAG_NONE"),
+                "salt": 0, "udp_src_port": 4500, "udp_dst_port": 4500,
+                "anti_replay_window_size": 64,
+                "tunnel": {"src": "0.0.0.0", "dst": "0.0.0.0",
+                           "table_id": 0, "instance": 0xFFFFFFFF,
+                           "sw_if_index": 0xFFFFFFFF,
+                           "encap_decap_flags":
+                               "TUNNEL_API_ENCAP_DECAP_FLAG_NONE",
+                           "mode": "TUNNEL_API_MODE_P2P",
+                           "flags": 0,
+                           "dscp": "IP_API_DSCP_CS0", "hop_limit": 255}}})
+        r = self.api_call("ipsec_tunnel_protect_update", {"tunnel": {
+            "sw_if_index": idx, "nh": "0.0.0.0", "sa_out": out,
+            "n_sa_in": 1, "sa_in": [inb]}})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"could not protect {ifname}: {r.reason}")
+            return False
+        return True
+
+    def device_ipsec(self) -> dict:
+        """The IPsec interfaces the dataplane has that are named tun<n>
+        (#628), as tunnels of mode ipsec; their statements are the
+        record's."""
+        r = self.api.dump("ipsec_itf_dump", {"sw_if_index": 0xFFFFFFFF})
+        if r.state != vppapi.OK or not r.fields.get("rows"):
+            return {}
+        names = self.interface_names_by_index()
+        out = {}
+        for row in r.fields.get("rows", []):
+            name = names.get((row.get("itf") or {}).get("sw_if_index"), "")
+            if _is_tunnel(name):
+                spec = new_tunnel()
+                spec["mode"] = "ipsec"
+                out[name] = spec
+        return out
+
+    def ipsec_record(self) -> dict:
+        """{tun<n>: the IPsec statements and the ends} as the last commit
+        recorded them (IPSEC_RECORD_PATH); {} when there is none."""
+        try:
+            with open(IPSEC_RECORD_PATH) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def write_ipsec(self, tunnels) -> bool:
+        """
+        strongSwan's configuration for the IPsec-protected tunnels of
+        `tunnels` (the committed configuration's) into ipsec.IKE_DIR, and
+        the record running_config() reads back, under the configuration's
+        umask: swanctl.conf carries the preshared keys, as the
+        configuration does. The IKE daemon sees the file change and loads
+        it (ikesync.Ike.reload), ending the IKE SAs of a connection that
+        changed.
+        """
+        import ipsec
+        rec = ipsec.record(tunnels)
+        for name, t in rec.items():
+            t["source"] = tunnels[name].get("source", "")
+            t["destination"] = tunnels[name].get("destination", "")
+        conf = ipsec.swanctl_conf(tunnels)
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            for sub in ("", "x509", "x509ca", "private"):
+                os.makedirs(os.path.join(ipsec.IKE_DIR, sub), exist_ok=True)
+            for path, text in ((os.path.join(ipsec.IKE_DIR, "swanctl.conf"),
+                                conf),
+                               (IPSEC_RECORD_PATH,
+                                json.dumps(rec, indent=1, sort_keys=True))):
+                tmp = path + ".new"
+                with open(tmp, "w") as f:
+                    f.write(text)
+                os.replace(tmp, path)
+        except OSError as e:
+            self.err(f"the IPsec configuration could not be written: {e}")
+            return False
+        finally:
+            os.umask(old_umask)
+        return True
 
     # ------------------------------------------------------------ WireGuard
     #
@@ -12846,6 +13071,32 @@ class Shell:
             print("  The peer needs the same one, and this is the only time "
                   "this box shows it:")
             print(f"    {key}")
+        return w[:3] + [key]
+
+    @staticmethod
+    def ipsec_generate(ifname, w):
+        """
+        `w` with `generate` replaced by a preshared key made here (#628),
+        for `tunnel ipsec preshared-key generate` typed at the prompt; any
+        other statement unchanged. 32 random bytes in base64 with its
+        padding taken off and '+' and '/' swapped for '-' and '_' - 43
+        characters every vendor's form takes, and which strongSwan does not
+        read as hex or base64 (no 0x, no 0s). Printed once, here: both ends
+        must hold it, and no screen of this box shows it again.
+        """
+        import base64
+        import secrets
+        if w[:3] != ["tunnel", "ipsec", "preshared-key"] or len(w) != 4 \
+                or w[3] != "generate":
+            return w
+        key = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
+        key = key.rstrip("=")
+        if key[:2] in ("0x", "0s"):
+            key = "k" + key[1:]
+        print(f"  {ifname}: a preshared key was generated.")
+        print("  The peer needs the same one, and this is the only time this "
+              "box shows it:")
+        print(f"    {key}")
         return w[:3] + [key]
 
     @staticmethod
@@ -13051,6 +13302,48 @@ class Shell:
             print(f"warning: interface {ifname}: no crypto engine")
             print_prose("the dataplane lists only sw_scheduler, and with it "
                         "alone a WireGuard "
+                        "tunnel forwards nothing; the dataplane image of "
+                        "this release carries the engines")
+        return ok
+
+    def check_ipsec(self, ifname, target) -> bool:
+        """
+        `commit check`'s questions about IPsec-protected tunnel `ifname` of
+        `target` (#628), beyond config.tunnel_error()'s; False on a
+        refusal. Refused: a certificate or CA the store does not hold, or
+        held as the other kind. Warned: no IKE daemon answering on this box
+        (the tunnel is made and nothing negotiates it), and a dataplane with
+        no crypto engine.
+        """
+        ok = True
+        t = target.tunnels[ifname]
+        for key, kind in (("ike_cert", "certificate"), ("ike_ca", "ca")):
+            name = t.get(key)
+            if name and ipsec.pki_kind(name) != kind:
+                self.err_prose(f"interface {ifname}: a {kind} this box does "
+                               f"not hold",
+                               f"{name}: 'show ipsec pki' lists what this box "
+                               f"holds; 'ipsec pki import {kind} {name}' "
+                               f"adds it")
+                ok = False
+        for prefix in ipsec.interface_routes(target.routing, ifname):
+            self.err_prose(f"interface {ifname}: a route into it with no "
+                           f"next hop",
+                           f"{prefix}: the dataplane drops what is routed to "
+                           f"an IPsec tunnel by its name alone; give the far "
+                           f"end of the tunnel's subnet as the next hop "
+                           f"(it need not answer)")
+            ok = False
+        _state, why = ipsec.read_state()
+        if why:
+            print(f"warning: interface {ifname}: no IKE daemon answers")
+            print_prose(f"{why}; the tunnel is made and nothing negotiates "
+                        "it until the containers of this release run")
+        rc, out = self.dp.run("show crypto engines")
+        if rc == 0 and out.strip() and not crypto_engines(out):
+            print(f"warning: interface {ifname}: no crypto engine")
+            print_prose("the dataplane lists only sw_scheduler, and with it "
+                        "alone an IPsec "
                         "tunnel forwards nothing; the dataplane image of "
                         "this release carries the engines")
         return ok
@@ -14122,6 +14415,19 @@ class Shell:
                     if _tt.get("mode") == "wireguard" and \
                             not self.check_wireguard(ifname, target):
                         ok = False
+                    if not _why and ipsec.protected(_tt) and \
+                            not self.check_ipsec(ifname, target):
+                        ok = False
+                # Two IPsec tunnels strongSwan could not tell apart (#628).
+                for ifname, _first in ipsec.ipsec_twins(target.tunnels):
+                    self.err_prose(f"interface {ifname}: an IPsec tunnel "
+                                   f"already made",
+                                   f"{_first} has the same source, "
+                                   "destination and remote-id, and the IKE "
+                                   "daemon chooses the tunnel by those; "
+                                   "give it a 'tunnel ipsec remote-id' of "
+                                   "its own")
+                    ok = False
                 # And the LINUX side of a linux_cp pair the configuration
                 # creates, which is the third name in the same sentence and was
                 # the one still missing. `pairs` above is read from `show lcp`,
@@ -15579,6 +15885,13 @@ class Shell:
         for ifname, tunnel in d.get("tunnel_add", {}).items():
             if not self.create_tunnel(ifname, tunnel):
                 return False
+            # GRE over IPsec (#628): blocked before it is up, never in
+            # clear. An `ipsec` tunnel needs none - VPP's IPsec interface
+            # drops what it has no SA for - and refuses one: its first
+            # protection must be a tunnel-mode SA (-58, measured).
+            if tunnel.get("protection") == "ipsec" and \
+                    not self.block_ipsec(ifname):
+                return False
             if ifname not in target.admin_down \
                     and not self.set_admin(ifname, True):
                 return False
@@ -15959,6 +16272,13 @@ class Shell:
         # tunnel, so that covers changing one too.
         if d.get("tunnel_add") or d.get("tunnel_del"):
             self.write_wireguard_endpoints(target.tunnels)
+        # strongSwan's configuration (#628), when what it is made of
+        # changed, or a tunnel came or went (its record is the running
+        # configuration's IPsec statements).
+        if d.get("ipsec_changed") or d.get("tunnel_add") or \
+                d.get("tunnel_del"):
+            if not self.write_ipsec(target.tunnels):
+                return False
         return True
 
     def relay_pool_warnings(self, pools):
@@ -18100,6 +18420,12 @@ class Shell:
                 return eventwatch.bng_reading("")
         if kind == "radius":
             return self.watch_radius()
+        if kind == "ipsec":
+            # The IKE daemon's own account (#628), on the host's /run; a box
+            # with no IPsec has a state with no tunnel, and one without the
+            # container none at all - None, not "every tunnel down".
+            state, _why = ipsec.read_state()
+            return eventwatch.ipsec_reading(state)
         if kind == "trail":
             # The PPPoE session trail's head (#597, docs/bng.md 0.7), from
             # each file's end: read here, as root on the host - the trail's
@@ -19264,6 +19590,8 @@ class Shell:
             self.do_monitor(w[1:])
         elif w[0] == "clear":
             self.do_clear(line)
+        elif w[0] == "ipsec":
+            self.do_ipsec(w[1:])
         elif w[:2] == ["test", "policy"]:
             self.test_policy(w[2:])
         elif w[0] == "system":
@@ -20211,6 +20539,7 @@ class Shell:
                 self.err("only a tun<n> tunnel takes tunnel statements")
                 return True
             w = self.wireguard_generate(iface, w)
+            w = self.ipsec_generate(iface, w)
             why = tunnel_statement(
                 self.candidate.tunnels.setdefault(iface, new_tunnel()), w)
             if why:
@@ -23692,6 +24021,9 @@ class Shell:
         if line.split()[:2] == ["show", "tunnel"]:
             self.show_tunnels(line.split()[2:])
             return
+        if line.split()[:2] == ["show", "ipsec"]:
+            self.show_ipsec(line.split()[2:])
+            return
         if line.split()[:2] == ["show", "policy"]:
             self.show_policy(line.split()[2:])
             return
@@ -26196,6 +26528,12 @@ class Shell:
         cgnat = rc == 0 and bool(Config.parse(bpa or "", dataplane=True).pools)
         wg = (self.wireguard_now() if any(t["mode"] == "wireguard"
                                           for t in tunnels.values()) else {})
+        # IPsec's (#628): the IKE daemon's reading, once, when any tunnel
+        # is protected - the IKE SAs from strongSwan, the CHILD SAs' counters
+        # from the dataplane, the last failure from charon's log.
+        ike = (ipsec.read_state() if any(ipsec.protected(t)
+                                         for t in tunnels.values())
+               else ({}, ""))
         rows = []
         for n in sorted(tunnels):
             t, st = tunnels[n], state.get(n)
@@ -26205,7 +26543,7 @@ class Shell:
                 "name": n, "mode": t["mode"], "source": t["source"],
                 "destination": t["destination"],
                 "underlay_vrf": int(t["underlay"] or 0),
-                "encrypted": bool(TUNNEL_ENCRYPTED.get(t["mode"], False)),
+                "encrypted": tunnel_encrypted(t),
                 "state": (st or {}).get("state", ""),
                 "addresses": list((st or {}).get("addresses", [])),
                 "mtu": int(mtu) if is_number(mtu) else 0,
@@ -26215,8 +26553,43 @@ class Shell:
                 "cgnat_translates": cgnat,
                 **(self.wireguard_fields(t, w)
                    if t["mode"] == "wireguard" else {}),
-                "_tunnel": t, "_state": st, "_wg": w})
+                **(self.ipsec_fields(n, *ike)
+                   if ipsec.protected(t) else {}),
+                "_tunnel": t, "_state": st, "_wg": w, "_ike": ike})
         return rows
+
+    @staticmethod
+    def ipsec_fields(name, state, why):
+        """
+        ListTunnels' IPsec fields for tunnel `name` (#628) out of the IKE
+        daemon's `state` (ipsec.read_state()); `why` it could not be read,
+        which empties them rather than calling the tunnel down. No key.
+        """
+        s = ipsec.tunnel_state(state if not why else {}, name)
+        ike = s["ike"][0] if s["ike"] else {}
+        f = s["failure"]
+        return {
+            "ike_state": ike.get("state", ""),
+            "ike_peer": (f"{ike.get('remote_host')}:{ike.get('remote_port')}"
+                         if ike else ""),
+            "ike_peer_behind_nat": bool(ike.get("nat_remote")),
+            "ike_established_seconds": int(ike.get("established", -1)
+                                           if ike else -1),
+            "ike_suite": ike.get("alg", ""),
+            "child_sas": [{"spi_in": c.get("spi_in", ""),
+                           "spi_out": c.get("spi_out", ""),
+                           "state": c.get("state", ""),
+                           "age_seconds": int(c.get("installed", -1)),
+                           "rekey_in_seconds": int(c.get("rekey_in", -1)),
+                           "suite": c.get("alg", ""),
+                           "bytes_in": int(c.get("bytes_in", 0)),
+                           "bytes_out": int(c.get("bytes_out", 0)),
+                           "packets_in": int(c.get("packets_in", 0)),
+                           "packets_out": int(c.get("packets_out", 0))}
+                          for c in s["sas"]],
+            "last_failure": f.get("text", ""),
+            "last_failure_at": f.get("when", ""),
+            "ike_unreadable": why}
 
     @staticmethod
     def wireguard_fields(tunnel, now):
@@ -26288,8 +26661,123 @@ class Shell:
                 print()
             for row in tunnel_rows(r["name"], r["_tunnel"], r["_state"],
                                    r["tcp_mss"], r["cgnat_translates"],
-                                   r["_wg"]):
+                                   r["_wg"], r["_ike"]):
                 print(row)
+
+    def show_ipsec(self, args):
+        """
+        `show ipsec` (#628): one row per IPsec-protected tunnel - its IKE
+        SA, the peer as seen, its age, its CHILD SAs and the last failure -
+        and the IKE daemon's own standing; `show ipsec pki`, the
+        certificates this box holds (never a key).
+        """
+        if args[:1] == ["pki"]:
+            for line in ipsec.pki_rows(ipsec.pki_list()):
+                print(line)
+            return
+        state, why = ipsec.read_state()
+        for line in ipsec.summary_rows(self.device_tunnels(), state, why):
+            print(line)
+
+    def ipsec_pki_import(self, kind, name, text):
+        """
+        A certificate (`kind` "certificate", with its private key) or a CA
+        into the store (#628), from PEM `text`; (row of pki_list, "") or
+        (None, why not). Replaces one of the same name. The key is checked
+        against the certificate - a pair that does not match would fail
+        every negotiation with "no private key found" - and written under
+        the configuration's umask, as swanctl.conf's preshared keys are.
+        """
+        if kind not in ("certificate", "ca"):
+            return None, "expected: ipsec pki import <certificate|ca> <name>"
+        if not ipsec._NAME.match(name or ""):
+            return None, ("a name is letters, digits, '.', '_' and '-', "
+                          "at most 63")
+        cert, key, why = ipsec.split_import(kind, text)
+        if why:
+            return None, why
+        if not ipsec.cert_facts(cert):
+            return None, "openssl cannot read that certificate"
+        if key and not ipsec.key_matches(cert, key):
+            return None, "that private key is not the certificate's"
+        paths = ipsec.pki_paths(name)
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            for sub in ("x509", "x509ca", "private"):
+                os.makedirs(os.path.join(ipsec.IKE_DIR, sub), exist_ok=True)
+            for other in ("certificate", "ca", "key"):
+                if os.path.exists(paths[other]):
+                    os.unlink(paths[other])
+            with open(paths[kind], "w") as f:
+                f.write(cert)
+            if key:
+                with open(paths["key"], "w") as f:
+                    f.write(key)
+        except OSError as e:
+            return None, f"the store could not be written: {e}"
+        finally:
+            os.umask(old_umask)
+        rows = [r for r in ipsec.pki_list() if r["name"] == name]
+        return (rows[0] if rows else {"name": name, "kind": kind}), ""
+
+    def ipsec_pki_delete(self, name):
+        """(the row removed, "") or (None, why): a certificate a tunnel of
+        the running configuration names stays."""
+        kind = ipsec.pki_kind(name)
+        if not kind:
+            return None, f"no certificate named {name}"
+        users = [n for n, t in self.device_tunnels().items()
+                 if name in (t.get("ike_cert"), t.get("ike_ca"))]
+        if users:
+            return None, (f"{', '.join(users)} use{'s' if len(users) == 1 else ''}"
+                          f" it; remove it from the tunnel first")
+        rows = [r for r in ipsec.pki_list() if r["name"] == name]
+        for p in ipsec.pki_paths(name).values():
+            if os.path.exists(p):
+                os.unlink(p)
+        return (rows[0] if rows else {"name": name, "kind": kind}), ""
+
+    def do_ipsec(self, w):
+        """
+        `ipsec pki import <certificate|ca> <name>`, the PEM pasted after it
+        and ended by an empty line; `ipsec pki delete <name>` (#628).
+        Administrators only: a key is configuration. The key is never
+        printed, and what is said of a certificate is its subject, issuer,
+        expiry and fingerprint.
+        """
+        if not self.require(CAP_ALL, "ipsec pki"):
+            return
+        if w[:2] == ["pki", "delete"] and len(w) == 3:
+            row, why = self.ipsec_pki_delete(w[2])
+            if why:
+                self.err_prose("ipsec pki delete: not done", why)
+            else:
+                print(f"  removed from the store: {w[2]}")
+            return
+        if w[:2] != ["pki", "import"] or len(w) != 4:
+            self.err_prose("usage: ipsec pki import <certificate|ca> <name>",
+                           "or: ipsec pki delete <name>")
+            return
+        print("  paste the PEM: " + ("the CERTIFICATE and its PRIVATE KEY"
+                                     if w[2] == "certificate"
+                                     else "the CA's CERTIFICATE")
+              + "; an empty line ends it")
+        lines, seen_end = [], False
+        while True:
+            try:
+                line = input()
+            except EOFError:
+                break
+            if not line.strip() and seen_end:
+                break
+            seen_end = seen_end or line.startswith("-----END ")
+            lines.append(line)
+        row, why = self.ipsec_pki_import(w[2], w[3], "\n".join(lines) + "\n")
+        if why:
+            self.err_prose("ipsec pki import: not taken", why)
+            return
+        for line in ipsec.pki_rows([row]):
+            print(line)
 
     def interface_notes(self, names, one=None):
         """
@@ -28468,6 +28956,11 @@ class Shell:
 
     # ------------------------------------------------- what the box knows
 
+    def dyn_tunnels(self):
+        """The tunnels this box has (`tun<n>`), out of dyn_interfaces()."""
+        return {n: v.replace("interface", "tunnel", 1)
+                for n, v in self.dyn_interfaces().items() if _is_tunnel(n)}
+
     def dyn_interfaces(self):
         """
         The interfaces this box has, from the dataplane.
@@ -28830,6 +29323,7 @@ class Shell:
     DYNAMIC = {
         ARG_INTERFACE: "dyn_interfaces",
         ARG_INTERFACE_NEW: "dyn_interfaces",
+        ARG_TUNNEL: "dyn_tunnels",
         ARG_HOST_NIC: "dyn_host_nics",
         ARG_POOL: "dyn_pools",
         ARG_USER: "dyn_users",

@@ -1188,6 +1188,36 @@ message TunnelConfig {
   bool private_key_set = 12;
   bool preshared_key_set = 13;
   string public_key = 14;
+  // IPsec's (#628): mode "ipsec", or mode "gre" with protection "ipsec"
+  // (GRE over IPsec, transport mode). `tunnel ipsec ...` on the VTY.
+  // destination "" on an "ipsec" tunnel: any peer that authenticates
+  // (a hub's tunnel to a branch behind NAT or on a dynamic address).
+  // WRITE-ONLY SECRET: the preshared key is never returned, only whether
+  // it is set; written as a line, `tunnel ipsec preshared-key <key>`.
+  bool ike_preshared_key_set = 15;
+  // A certificate and a CA by their names in the box's store
+  // (ListIpsecPki); "" when the tunnel authenticates with a key.
+  string ike_certificate = 16;
+  string ike_ca = 17;
+  // "" for the defaults: this end's source address, and any peer.
+  string ike_local_id = 18;
+  string ike_remote_id = 19;
+  // strongSwan's proposal syntax, in the order offered; empty is the
+  // default list, AES-256-GCM first.
+  repeated string ike_proposals = 20;
+  repeated string esp_proposals = 21;
+  // Seconds; 0 is the default (14400 and 3600).
+  uint32 ike_lifetime = 22;
+  uint32 sa_lifetime = 23;
+  // Seconds between dead-peer checks; -1 is the default (10), 0 is off.
+  int32 dpd = 24;
+  // "ipsec" on a GRE tunnel IPsec protects; "" otherwise.
+  string protection = 25;
+  // The CHILD SA's traffic selectors, as prefixes; empty is everything
+  // (0.0.0.0/0 and ::/0: route-based, the routing decides). Narrowed for a
+  // policy-based peer that refuses everything (TS_UNACCEPTABLE).
+  repeated string ike_local_selectors = 26;
+  repeated string ike_remote_selectors = 27;
 }
 
 // A static route. Top level is `router static` on the VTY's screens, with
@@ -1643,6 +1673,11 @@ service OperationalService {
   // The tunnels (#626): `show tunnel`, what each is, its state and what it
   // costs a packet - and whether it encrypts.
   rpc ListTunnels(ListTunnelsRequest) returns (ListTunnelsResponse);
+  // The IPsec certificate store (#628): what is held, and importing and
+  // removing a certificate or a CA - the private key never leaves the box.
+  rpc ListIpsecPki(ListIpsecPkiRequest) returns (ListIpsecPkiResponse);
+  rpc ImportIpsecPki(ImportIpsecPkiRequest) returns (IpsecPkiResponse);
+  rpc DeleteIpsecPki(DeleteIpsecPkiRequest) returns (IpsecPkiResponse);
   // Routing policy (#538). Every policy-statement the box runs, with its
   // terms, its text as typed under `policy-options` and where it is
   // applied: `show policy`.
@@ -3706,6 +3741,79 @@ message Tunnel {
   uint64 tx_packets = 24;
   uint32 keepalive = 25;
   repeated string allowed_prefixes = 26;
+  // IPsec's (#628), as the IKE daemon and the dataplane have them now;
+  // empty or 0 for a tunnel IPsec does not protect. Never a key.
+  // The IKE SA: "ESTABLISHED", "CONNECTING", "" for none.
+  string ike_state = 27;
+  // The peer's address and port as IKE sees it (a NAT's, when one is in
+  // between), and whether a NAT is in between.
+  string ike_peer = 28;
+  bool ike_peer_behind_nat = 29;
+  // Seconds since the IKE SA was established; -1 for none.
+  int64 ike_established_seconds = 30;
+  // The IKE SA's algorithms: AES_GCM_16-256/PRF_HMAC_SHA2_384/ECP_384.
+  string ike_suite = 31;
+  repeated IpsecChildSa child_sas = 32;
+  // The last negotiation that failed for this tunnel, in the box's words,
+  // and when ("2026-12-01 10:00:00"); "" for none since the daemon started.
+  string last_failure = 33;
+  string last_failure_at = 34;
+  // Why the IKE daemon could not be read ("" when it was): then the IKE
+  // fields above are empty, not "down".
+  string ike_unreadable = 35;
+}
+
+// One CHILD SA of an IPsec tunnel (#628): its SPIs (hex), state, age, the
+// time to its rekey, algorithms, and the dataplane's counters for it.
+message IpsecChildSa {
+  string spi_in = 1;
+  string spi_out = 2;
+  string state = 3;
+  int64 age_seconds = 4;
+  int64 rekey_in_seconds = 5;
+  string suite = 6;
+  uint64 bytes_in = 7;
+  uint64 bytes_out = 8;
+  uint64 packets_in = 9;
+  uint64 packets_out = 10;
+}
+
+// A certificate in the box's IPsec store (#628). Never a private key: a
+// "certificate" holds one, and `key_held` says so.
+message IpsecPkiItem {
+  string name = 1;
+  // "certificate" (this box's, with its private key) or "ca".
+  string kind = 2;
+  string subject = 3;
+  string issuer = 4;
+  string not_after = 5;
+  string sha256_fingerprint = 6;
+  bool key_held = 7;
+}
+
+message ListIpsecPkiRequest {}
+
+message ListIpsecPkiResponse {
+  repeated IpsecPkiItem items = 1;
+}
+
+// `ipsec pki import`: kind "certificate" is one CERTIFICATE PEM block and
+// its PRIVATE KEY (unencrypted), kind "ca" one CERTIFICATE. Replaces a
+// certificate of the same name. Administrators only, like a commit.
+message ImportIpsecPkiRequest {
+  string kind = 1;
+  string name = 2;
+  string pem = 3;
+}
+
+message DeleteIpsecPkiRequest {
+  string name = 1;
+}
+
+// What the store holds of that name afterwards; INVALID_ARGUMENT, with the
+// VTY's reason, when the PEM is not what the kind needs.
+message IpsecPkiResponse {
+  IpsecPkiItem item = 1;
 }
 
 message ListTunnelsResponse {

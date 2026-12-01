@@ -718,6 +718,24 @@ every 120 s while anything flows and drops them at 180 s, so a handshake
 older than three minutes is a peer that stopped answering - the Zabbix
 template's trigger, beside one for a peer not established.
 
+`prIpsecTunnelTable` (`.1.23.2.1.<column>.<n>`, #628, `prIpsecGroup`), one row per tunnel
+IPsec protects (`tunnel mode ipsec`, or GRE with `tunnel protection
+ipsec`), numbered by the tunnel's name: the tunnel (2), its IKE SA's state
+(3: established(1), connecting(2), none(3) - a tunnel with no destination
+waiting for its peer, or one whose negotiation failed - other(4)), the peer
+as IKE sees it now (4, `address:port`, a NAT's when one is between), the
+IKE SA's age (5, Integer32 seconds, -1 with none), the CHILD SAs (6,
+Gauge32: 1 normally, 2 for a moment during a rekey, 2 when both ends
+initiated at once), their octets and packets in and out (7-10, Counter64,
+the dataplane's own counters of the current SAs - a rekey starts new ones at
+zero, so read them as the SA's life and IF-MIB's for the tunnel's total),
+the last negotiation that failed in the box's words (11) and its age (12,
+-1 for none). Read from the IKE daemon's `/run/prisma-routing/ike/sas.json`,
+which carries no key; **no row at all** while that file is older than 30 s:
+a daemon that stopped must not read as tunnels that are fine. The Zabbix
+template discovers it and raises a problem for a tunnel with no IKE SA two
+readings running (a rekey replaces the SA for an instant).
+
 ## Notifications (#507)
 
 The box tells the NMS when something changes, rather than waiting for the

@@ -144,6 +144,8 @@ VALUEMAPS = {
     "PRISMA-ROUTING-MIB::prBngRadiusState": [(1, "active"), (2, "failed")],
     "PRISMA-ROUTING-MIB::prWgPeerState": [(1, "established"), (2, "handshaking"),
                                          (3, "dead")],
+    "PRISMA-ROUTING-MIB::prIpsecIkeState": [(1, "established"), (2, "connecting"),
+                                           (3, "none"), (4, "other")],
     "PRISMA-ROUTING-MIB::prBngShaperDownLimiter": [(1, "shaper"), (2, "policer"),
                                                    (3, "notConfigured")],
     "ENTITY-SENSOR-MIB::EntitySensorStatus": [(1, "ok"), (2, "unavailable"),
@@ -721,6 +723,28 @@ def build():
                                "FLOAT", units="bps", pre=[CPS, X8], tags=wtag),
                           item("WireGuard {#WGTUNNEL}: bits sent", f"{P}.23.1.1.8.{{#SNMPINDEX}}", wk("out"),
                                "FLOAT", units="bps", pre=[CPS, X8], tags=wtag),
+                      ]))
+
+    # ------------------------------------------------ IPsec tunnels (#628)
+    # The IKE SA is the tunnel: with none, nothing crosses. A rekey replaces
+    # it for an instant (REKEYING), so the trigger waits two readings; the
+    # last failure is an item, for the problem's text.
+    ik = lambda s: f"prisma.ipsec.{s}[{{#SNMPINDEX}}]"
+    itag = [("component", "tunnel"), ("tunnel", "{#IPSECTUNNEL}")]
+    rules.append(rule("IPsec tunnel discovery", f"discovery[{{#IPSECTUNNEL}},{P}.23.2.1.2]",
+                      "prisma.ipsec.discovery", [
+                          item("IPsec {#IPSECTUNNEL}: IKE SA", f"{P}.23.2.1.3.{{#SNMPINDEX}}", ik("state"),
+                               vmap="PRISMA-ROUTING-MIB::prIpsecIkeState", tags=itag, triggers=[
+                                   trig(f"min({ref(ik('state'))},#2)<>1 and max({ref(ik('state'))},#2)<>1",
+                                        "Prisma Routing: IPsec {#IPSECTUNNEL}: no IKE SA",
+                                        "AVERAGE", "Nothing crosses the tunnel; its last failure says why.",
+                                        tags=[("scope", "availability")])], proto=True),
+                          item("IPsec {#IPSECTUNNEL}: peer", f"{P}.23.2.1.4.{{#SNMPINDEX}}", ik("peer"),
+                               "CHAR", "5m", tags=itag),
+                          item("IPsec {#IPSECTUNNEL}: IKE SA age", f"{P}.23.2.1.5.{{#SNMPINDEX}}", ik("age"),
+                               "FLOAT", units="s", tags=itag),
+                          item("IPsec {#IPSECTUNNEL}: last failure", f"{P}.23.2.1.11.{{#SNMPINDEX}}", ik("failure"),
+                               "CHAR", "5m", tags=itag),
                       ]))
 
     # ------------------------------------------------ PPPoE's RADIUS servers (#597)

@@ -7,9 +7,13 @@ A plan, built one sub-issue at a time
 2026-11-30): the tunnel as an interface - GRE and IPIP, its underlay table
 and its pair into Linux - shipped in 0.156.10
 ([#626](https://github.com/andrediashexa/hexarouting/issues/626),
-docs/routing.md *Tunnels*), and **WireGuard** as its third mode in 0.156.11
+docs/routing.md *Tunnels*), **WireGuard** as its third mode in 0.156.11
 ([#627](https://github.com/andrediashexa/hexarouting/issues/627)), with the
-crypto engines in the dataplane image; IPsec is not built yet. Prisma Routing will connect a company's headquarters and branches
+crypto engines in the dataplane image, and **IPsec IKEv2** as its fourth in
+0.156.12 ([#628](https://github.com/andrediashexa/hexarouting/issues/628)):
+strongSwan negotiates in a container of its own and a daemon of this
+product mirrors its SAs into the dataplane, chosen over VPP's own adapter by
+the table in section 2.1. Prisma Routing will connect a company's headquarters and branches
 with **route-based IPsec IKEv2** (any vendor) and **WireGuard**, run **eBGP**
 inside the tunnels with BFD, and move traffic off a link whose measured loss,
 latency or jitter breaks a threshold. Each box is configured on its own; there
@@ -279,6 +283,90 @@ compiled against strongSwan's source, and its README says only strongSwan
 drive a route-based tunnel rather than VPP's policy database is the first
 thing to measure.
 
+### 2.2 Measured for #628, on 2026-12-01: strongSwan driving the dataplane
+
+#625 recommended strongSwan for IKE and named VPP's adapter,
+`extras/strongswan/vpp_sswan`, as the first thing to measure. `lab/sdwan-sswan.sh`
+measures it beside the alternative the issue named - this product's own glue
+- with the same peer, the same rows and the same conditions as section 2.1:
+VPP 26.06-release with `vpp-crypto-engines`, strongSwan 5.9.8 (Debian 12) on
+both ends, the box's end route-based on VPP's IPsec interface (`ipsec itf`,
+renamed `tun0`, whose tunnel-mode SAs carry the outer addresses), the peer
+on an XFRM interface; 0.0.0.0/0 selectors both sides; IKE reaching charon
+through `linux_cp` (VPP punts UDP 500 as an unknown port, and the SPI-0
+packets of 4500 by the punt reason `ipsec4-spi-o-udp-0`, which linux_cp
+registers for). "Yes" means pings crossed both ways.
+
+| Candidate | What installs the SAs | What binds them to the tunnel |
+|---|---|---|
+| **adapter** | `vpp_sswan` (strongSwan's kernel interface replaced by VPP's API), built from VPP 26.06's tree against Debian 12's strongSwan 5.9.8 source | nothing in it: the adapter installs an SPD on the WAN and knows no tunnel interface. The lab binds with `lab/sdwan_sswan_bind.py`, the same rule as the glue, polling every 0.5 s |
+| **glue** | strongSwan's own `kernel-netlink`: the SAs go into Linux's XFRM table, where nothing uses them (no policy, `policies = no`) | `src/ike/ikesync.py`: reads the XFRM table (a dump on every XFRM event), puts each SA into VPP (`ipsec_sad_entry_add_v2`) and protects the interface of its `if_id` (`ipsec_tunnel_protect_update`) |
+
+| Row | adapter | glue |
+|---|---|---|
+| Built and loaded as shipped | **no**: `vac_create()` calls `clib_mem_init_thread_safe()`, which 26.06's libvppinfra no longer exports; the plugin links with it undefined. Patched to `clib_mem_init()` for the rows below | n/a (Debian's packages) |
+| PSK, either end initiating | yes | yes |
+| Certificates (RSA, a lab CA, strongSwan's default RFC 7427 signatures), either end initiating | yes | yes |
+| Proposals: AES-256-GCM with ECP-384, ECP-256, Curve25519; AES-256-CBC with SHA-256, SHA-384, SHA-512 and MODP-2048, ECP-384, ECP-521/MODP-4096 PFS; AES-128-GCM with MODP-3072 | yes, all seven | yes, all seven |
+| CHILD SA rekeyed every 15 s by the peer / by the box, 60 s of 0.1 s pings | 2 % / 3 % lost (the 0.5 s binder) | **1 % / 1 %** lost (bound on the XFRM event) |
+| CHILD rekeyed by the peer, the box responder; IKE SA rekeyed by either | 2 %; 0 %; 0 % | 0 %; 0 %; 0 % |
+| The peer's DPD (5 s) answered for 30 s | yes | yes |
+| The box's DPD: path cut, then back | dead after 24 s, traffic 1 s after the path returned | dead after 23 s, traffic 3 s after |
+| The peer restarted (charon killed, SAs flushed), the box initiator / responder | back after 4 s / 2 s | back after 3 s / 0 s |
+| NAT-T, the box behind a NAT whose UDP timeout is 20 s, idle 50 s | yes, **with charon's keepalive at 10 s**; with its default 20 s both candidates lost the mapping (0/5) | yes, the same |
+| The peer behind NAT, the box the hub (no destination) | **no**, 0/5: `add_sa` sends every UDP-encapsulated SA to port 4500, not the NAT's port (40384) | yes |
+| The peer's NAT mapping moves to another port | **no**: charon follows (`remote endpoint changed`), the adapter answers "update sa not supported" and the SA keeps the old port | yes: the SA updated in place (`ipsec_sad_entry_update`) |
+| A peer whose address changes, the box responding | yes | yes |
+
+Measured on the way, and each one is in the product:
+
+* **MOBIKE off.** charon updates a peer's address from its IKE messages
+  only without MOBIKE (`task_manager_v2.c`, "only do implicit updates without
+  MOBIKE"); with MOBIKE the trigger is the kernel's `XFRM_MSG_MAPPING`, sent
+  when ESP arrives from a new port - and here ESP never reaches the kernel.
+  Measured: with MOBIKE on, the hub answered the peer's DPD at its new port
+  and kept sending ESP to the old one, 0/5 both ways.
+* **A NAT keepalive of 10 s**, not charon's 20 s (the row above).
+* **The XFRM table needs no policy and sees no packet.** Its byte counters
+  stay at zero, so charon cannot tell idle from busy and sends a DPD every
+  interval regardless; harmless, and the counters the screens show are the
+  dataplane's.
+* The adapter is unpackaged, compiled against strongSwan's private headers
+  (`config.h` and libcharon's), tested upstream with 5.9.5 and 5.9.6 only,
+  and still needs a binder of its own to protect an interface.
+
+**Chosen: the glue** - Debian's strongSwan unmodified, and one daemon of
+this product (`src/ike/ikesync.py` and its vici client, 1,330 lines, held
+by 510 lines of tests) that reads
+the kernel's record and writes VPP's. The adapter fails the two rows a hub
+lives on (a branch behind NAT, a NAT mapping that moves) for two causes in
+its code, each a fork of VPP's tree to fix, and was not loadable as shipped.
+
+#### The product against other implementations (0.156.12)
+
+#625's table above, repeated for what ships: the VTY's `tunnel mode ipsec`,
+strongSwan in the `prisma-ike` container's configuration and
+`prisma-ike-sync`, against strongSwan 5.9.8 (`lab/ipsec.sh`, a peer on an
+XFRM interface behind a NAT; and `lab/sdwan-sswan.sh`'s glue rows) and
+against RouterOS 7.25.2 (`lab/ipsec-chr.sh`, MikroTik's CHR image from
+download.mikrotik.com, SHA-256 checked, unlicensed: 1 Mbit/s), RouterOS
+policy-based with 10.20.0.0/24 <-> 10.1.0.0/24 as it is usually set up.
+
+| Row | strongSwan 5.9.8 | RouterOS 7.25.2 | IOS-XE | FortiOS |
+|---|---|---|---|---|
+| PSK, the box initiates | yes | **with the default selectors (everything) no**: RouterOS "no policy found/generated", TS_UNACCEPTABLE to charon; **yes** with `local-selector 10.1.0.0/24`, `remote-selector 10.20.0.0/24` | not tested - needs equipment | not tested - needs equipment |
+| PSK, the peer initiates, the box with no destination | yes | yes (charon narrows to RouterOS's selectors) | not tested - needs equipment | not tested - needs equipment |
+| Certificates (RSA, a lab CA), either end initiating | yes | yes | not tested - needs equipment | not tested - needs equipment |
+| ESP AES-256-GCM | yes, agreed first | **no**: RouterOS answered "no policy found/generated" to `aes-256-gcm` (with `auth-algorithms` sha256 and null); AES-256-CBC with SHA-256 is agreed instead | not tested - needs equipment | not tested - needs equipment |
+| CHILD SA rekeyed by the peer | yes: every 20 s, 597/600 pings | yes: CHILD 1 min, IKE 3 min, 240/240 | not tested - needs equipment | not tested - needs equipment |
+| CHILD SA rekeyed by the box | yes: every 30 s, 600/600 (box to box) | yes: every 60 s, 240/240 | not tested - needs equipment | not tested - needs equipment |
+| The peer's DPD answered | yes (5 s, 30 s) | yes (8 s, 40 s) | not tested - needs equipment | not tested - needs equipment |
+| The box's DPD: path cut 60 s, then back | yes: dead in 21 s, back 3 s after | yes: dead in 18 s, back 2 s after | not tested - needs equipment | not tested - needs equipment |
+| The peer restarted | yes, 0 s | not tried | not tested - needs equipment | not tested - needs equipment |
+| NAT-T, the box behind NAT | yes (keepalive 10 s held a 20 s NAT through 50 s idle) | yes | not tested - needs equipment | not tested - needs equipment |
+| The peer behind NAT: its port, then its address, changes | yes: 12 s, 45 s | not tried | not tested - needs equipment | not tested - needs equipment |
+| Prisma to Prisma | PSK and GRE over IPsec, both ends initiating (two IKE SAs kept), rekeys, an IKE daemon restarted, save and load: yes | - | - | - |
+
 ## 3. Topology
 
 Hub-and-spoke with up to two hubs. Each site has one or more WAN links, and a
@@ -340,7 +428,7 @@ Cipher suites for IPsec MUST be AES-GCM, or AES-CBC with SHA-2, with DH group
 | Candidate | For | Against, measured (section 2.1) |
 |---|---|---|
 | VPP's `ikev2` plugin | Already in the image; PSK, NAT-T and answering the peer's DPD worked against strongSwan and RouterOS, and its own liveness and re-initiation against strongSwan (not tried against RouterOS) | **Every rekey the peer starts while VPP is the IKE initiator is never answered**, against both peers, and the peer then deletes the SA: an outage at every rekey the peer starts. Its own CHILD rekey never deletes the old SA and loses half the traffic. ECP groups 19 and 20 fail; no Curve25519; no PRF choice; as initiator it accepts only auth method 1 RSA signatures (SHA-1), sends no CERT payload, and pins the peer's certificate instead of trusting a CA. A peer whose address changes needs the plugin's own per-SA tunnel |
-| strongSwan, programming the dataplane's SAs | The reference implementation the table above was read against: its RFC 7427 signatures, ECP groups and rekeys were all exercised here as the peer. Curve25519 and MOBIKE it has, and were not exercised | A second daemon to ship and upgrade. The adapter, `vpp_sswan` in VPP's own source tree, is unpackaged, compiled against strongSwan's source, tested upstream only with 5.9.5 and 5.9.6, and **not built or measured here**; route-based operation through it is unknown |
+| strongSwan, programming the dataplane's SAs | The reference implementation the table above was read against: its RFC 7427 signatures, ECP groups and rekeys were all exercised here as the peer. Curve25519 it has (measured in 2.2) | A second daemon to ship and upgrade. Its SAs reach VPP through this product's glue - VPP's adapter, `vpp_sswan`, measured in 2.2, failed a hub's two NAT rows |
 
 **Recommendation: strongSwan as the IKE daemon, with VPP carrying ESP.**
 Rekeying is not an edge case: an SA with an hour's lifetime is rekeyed every
@@ -360,6 +448,13 @@ IPIP or IPsec interface paired through `linux_cp`, so that section 5 still
 holds), and the same interop rows as above. If it cannot drive a route-based
 tunnel, the fallback to be weighed is the `ikev2` plugin with those four
 defects fixed and offered upstream - not shipping it as measured.
+
+Measured and decided by #628 (section 2.2): `vpp_sswan` does not drive a
+route-based tunnel by itself and fails a hub behind which branches sit
+behind NAT; strongSwan's own kernel interface with this product's glue
+(`src/ike/ikesync.py`) passed every row. The `ikev2` plugin stays in the
+image, unused - it binds UDP 500 and 4500 only while a profile exists
+(`ikev2_bind()` in ikev2.c), and this product makes none.
 
 ## 5. Routing inside the tunnels
 
@@ -442,7 +537,7 @@ These bind each sub-issue and are not a phase of their own.
 | 1 | [#625](https://github.com/andrediashexa/hexarouting/issues/625) | Measurements: engines, IKE choice, routing and VRFs over tunnels, CGNAT interaction | - |
 | 2 | [#626](https://github.com/andrediashexa/hexarouting/issues/626) | Tunnel interfaces and underlay/overlay VRFs - **delivered in 0.156.10** (GRE and IPIP; docs/routing.md, *Tunnels*) | 1 |
 | 3 | [#627](https://github.com/andrediashexa/hexarouting/issues/627) | WireGuard - **delivered in 0.156.11** (`tunnel mode wireguard`, one peer per tunnel, keys made on the box and masked everywhere, the handshake on `show tunnel`, SNMP and the API; `vpp-crypto-engines` in the dataplane image; docs/routing.md, *WireGuard*) | 2 |
-| 4 | [#628](https://github.com/andrediashexa/hexarouting/issues/628) | IPsec IKEv2 | 2 |
+| 4 | [#628](https://github.com/andrediashexa/hexarouting/issues/628) | IPsec IKEv2 - **delivered in 0.156.12** (`tunnel mode ipsec`, and `tunnel protection ipsec` on GRE; strongSwan in the `prisma-ike` container, its SAs mirrored into the dataplane by `src/ike/ikesync.py`, section 2.2; PSK made on the box or certificates imported into a store outside the configuration; weak suites refused; `show tunnel`, `show ipsec`, `show log`, `prIpsecTunnelTable` and `ListTunnels`; docs/routing.md, *IPsec*) | 2 |
 | 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs | 3 or 4 |
 | 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality | 5 |
 | 7 | [#631](https://github.com/andrediashexa/hexarouting/issues/631) | DHCP client; PPPoE client study | 1 |

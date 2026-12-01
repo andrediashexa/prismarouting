@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 980 |
+| typed | 1014 |
 | text | 4 |
 | none | 0 |
 | n/a | 59 |
@@ -120,6 +120,9 @@ screen as text, for a console.
 | Command | Class | API | Who | Notes |
 |---|---|---|---|---|
 | `configure` | typed | ConfigService.OpenCandidate | every account |  |
+| `ipsec pki import certificate <name>` | typed | OperationalService.ImportIpsecPki | administrator | the PEM in the request (#628) |
+| `ipsec pki import ca <name>` | typed | OperationalService.ImportIpsecPki | administrator | the PEM in the request (#628) |
+| `ipsec pki delete <name>` | typed | OperationalService.DeleteIpsecPki | administrator | #628 |
 | `test policy <policy> [route\|rib] <prefix>` | typed | OperationalService.TestPolicy | every account |  |
 | `start shell` | n/a | - | administrator | never through the API: a shell is every capability at once |
 | `ping <host>` | typed | OperationalService.Ping (a stream) | every account | a reply per message, then the summary |
@@ -192,7 +195,8 @@ screen as text, for a console.
 | `show snmp mib` | typed | OperationalService.GetSnmpFile (KIND_MIB) | every account | the file, with the enterprise number in it |
 | `show snmp zabbix-template` | typed | OperationalService.GetSnmpFile (KIND_ZABBIX_TEMPLATE) | every account | the JSON Zabbix 7.0 imports |
 | `show lacp` | typed | OperationalService.ListBundles | every account |  |
-| `show tunnel [<tunnel>]` | typed | OperationalService.ListTunnels | every account | #626 |
+| `show tunnel <tunnel>` | typed | OperationalService.ListTunnels | every account | #626 |
+| `show ipsec pki` | typed | OperationalService.ListIpsecPki | every account | never a key (#628) |
 | `show policy [<policy> \| route <prefix>]` | typed | OperationalService.ListPolicies / GetPolicyCounters / TestPolicy | every account |  |
 | `show system cpu [cores]` | typed | OperationalService.GetSystem | every account | worker_load per worker; `cores`: cpu_topology, cpu_usage per CPU and cpu_cores_text, GetHistory cpus (#598) |
 | `show system memory` | typed | OperationalService.GetSystem | every account | memory_total/used/hugepages bytes |
@@ -978,6 +982,7 @@ Entered with `interface tun<n>`; `EditRequest.path` = `["interface tun<n>"]`; ch
 | `tunnel mode gre` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel mode ipip` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel mode wireguard` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel mode ipsec` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel source <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel destination <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel underlay vrf <0-4294967295>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
@@ -988,6 +993,20 @@ Entered with `interface tun<n>`; `EditRequest.path` = `["interface tun<n>"]`; ch
 | `tunnel wireguard allowed-prefix <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel wireguard keepalive <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel wireguard preshared-key <key> \| generate` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec preshared-key <key> \| generate` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec certificate <name>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec ca <name>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec local-id <id>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec remote-id <id>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec ike-version <1-2>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec ike-proposal <e.g. aes256gcm16-prfsha384-ecp384>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec esp-proposal <e.g. aes256gcm16>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec ike-lifetime <60-86400>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec sa-lifetime <20-86400>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec dpd <0-3600>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec local-selector <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel ipsec remote-selector <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel protection ipsec` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
@@ -1042,6 +1061,7 @@ Entered with `interface tun<n>`; `EditRequest.path` = `["interface tun<n>"]`; ch
 | `no tunnel mode gre` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel mode ipip` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel mode wireguard` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel mode ipsec` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel source <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel destination <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel underlay vrf <0-4294967295>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
@@ -1052,6 +1072,20 @@ Entered with `interface tun<n>`; `EditRequest.path` = `["interface tun<n>"]`; ch
 | `no tunnel wireguard allowed-prefix <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel wireguard keepalive <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel wireguard preshared-key <key> \| generate` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec preshared-key <key> \| generate` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec certificate <name>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec ca <name>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec local-id <id>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec remote-id <id>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec ike-version <1-2>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec ike-proposal <e.g. aes256gcm16-prfsha384-ecp384>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec esp-proposal <e.g. aes256gcm16>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec ike-lifetime <60-86400>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec sa-lifetime <20-86400>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec dpd <0-3600>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec local-selector <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel ipsec remote-selector <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel protection ipsec` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |

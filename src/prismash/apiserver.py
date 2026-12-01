@@ -1259,6 +1259,49 @@ def ts_ms(epoch):
     return ms // 1000, (ms % 1000) * 1000000
 
 
+def pki_item(row):
+    """An ipsec.pki_list() row as IpsecPkiItem's fields (#628)."""
+    return {"name": row.get("name", ""), "kind": row.get("kind", ""),
+            "subject": row.get("subject", ""), "issuer": row.get("issuer", ""),
+            "not_after": row.get("not_after", ""),
+            "sha256_fingerprint": row.get("sha256", ""),
+            "key_held": bool(row.get("key"))}
+
+
+def ipsec_pki_items():
+    """ListIpsecPki's items: the store as `show ipsec pki` reads it."""
+    import ipsec
+    return [pki_item(r) for r in ipsec.pki_list()]
+
+
+def ipsec_pki_change(sh, args):
+    """
+    ImportIpsecPki and DeleteIpsecPki through the account's Shell (#628):
+    {"item": ...} or {"error", "denied"}. Administrators only, the role
+    `ipsec pki` at the VTY asks for - a private key is configuration.
+    """
+    from prismash import CAP_ALL
+    if CAP_ALL not in getattr(sh, "caps", set()):
+        return {"error": "the IPsec store is changed by administrators only",
+                "denied": True}
+    if args.get("op") == "import":
+        row, why = sh.ipsec_pki_import(args.get("kind", ""),
+                                       args.get("name", ""),
+                                       args.get("pem", ""))
+    else:
+        row, why = sh.ipsec_pki_delete(args.get("name", ""))
+    if why:
+        return {"error": why, "denied": False}
+    return {"item": pki_item(row)}
+
+
+def pki_code(grpc, got):
+    """The status a refused PKI change carries: PERMISSION_DENIED for the
+    role, INVALID_ARGUMENT for what was sent."""
+    return (grpc.StatusCode.PERMISSION_DENIED if got.get("denied")
+            else grpc.StatusCode.INVALID_ARGUMENT)
+
+
 READERS = {
     "interfaces": lambda sh, a: interfaces_of(sh, a or ()),
     "pools": lambda sh, a: pools_of(sh),
@@ -1271,6 +1314,10 @@ READERS = {
     "tunnels": lambda sh, a: [{k: v for k, v in r.items()
                                if not k.startswith("_")}
                               for r in sh.tunnels_data(a or "")],
+    # #628: the IPsec certificate store, never a key; and its two changes,
+    # which ipsec_pki_change() holds to the account's role.
+    "ipsec_pki": lambda sh, a: ipsec_pki_items(),
+    "ipsec_pki_change": lambda sh, a: ipsec_pki_change(sh, a),
     # The host's name as the prompt reads it (#516): one question to the
     # host's door. `show running-config | include ^hostname`, which this used
     # to ask, answered nothing on the X520 bench (0.148.4), and the whole
@@ -4282,9 +4329,34 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
 
         # not a unit: an rpc, driven by lab/api-grpc.sh.
         def ListTunnels(self, req, context):
+            rows = self._ask(context, "tunnels", req.name)
+            for r in rows:
+                r["child_sas"] = [pb.IpsecChildSa(**c)
+                                  for c in r.get("child_sas", [])]
             return pb.ListTunnelsResponse(
-                tunnels=[pb.Tunnel(**r)
-                         for r in self._ask(context, "tunnels", req.name)])
+                tunnels=[pb.Tunnel(**r) for r in rows])
+
+        # not a unit: an rpc, driven by lab/api-grpc.sh and lab/ipsec.sh.
+        def ListIpsecPki(self, req, context):
+            return pb.ListIpsecPkiResponse(items=[
+                pb.IpsecPkiItem(**i) for i in self._ask(context, "ipsec_pki")])
+
+        # not a unit: an rpc, driven by lab/ipsec.sh.
+        def ImportIpsecPki(self, req, context):
+            got = self._ask(context, "ipsec_pki_change",
+                            {"op": "import", "kind": req.kind,
+                             "name": req.name, "pem": req.pem})
+            if got.get("error"):
+                context.abort(pki_code(grpc, got), got["error"])
+            return pb.IpsecPkiResponse(item=pb.IpsecPkiItem(**got["item"]))
+
+        # not a unit: an rpc, driven by lab/ipsec.sh.
+        def DeleteIpsecPki(self, req, context):
+            got = self._ask(context, "ipsec_pki_change",
+                            {"op": "delete", "name": req.name})
+            if got.get("error"):
+                context.abort(pki_code(grpc, got), got["error"])
+            return pb.IpsecPkiResponse(item=pb.IpsecPkiItem(**got["item"]))
 
         # not a unit: an rpc, driven by lab/api-grpc.sh.
         def ListPolicies(self, req, context):
