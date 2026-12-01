@@ -578,6 +578,24 @@ plugin has to win or no session can be created.
 | **IPv6 on PPPoE subscriber sessions: IPv6CP, the WAN /64 by SLAAC, DHCPv6-PD** - [#609](https://github.com/andrediashexa/hexarouting/issues/609), delivered in 0.155.12 and 0.155.13 | Follow-up of #597, which put IPv6 out of phase 1; docs/bng.md section 4 counts it among what a BNG cannot decline. `ipv6 prefix-pool`, `ipv6 delegated-pool <p> length <n>`, `ipv6 dns`, `ipv6 enable` under `pppoe` (none of them: `ipv6=deny`, as before); RADIUS Framed-IPv6-Prefix and Delegated-IPv6-Prefix honoured and both in accounting; the session's policer on IPv6 too; the prefixes in `show pppoe sessions`, the session trail (`show pppoe history address <IPv6>`) and the typed API, additively. Found first: VPP's pppoe plugin decapsulates every PPP-IPv6 frame into ip6-input, so the CPE's RS and DHCPv6 died in the dataplane and accel-ppp's answers died in pppoe-input; the PPPoE guard (`bpa_pppoe_guard.c`) now sends those few to the control plane and takes its answers off the TAP - no change to VPP. For 0.155.x, a patch. docs/bng.md 0.8. | M |
 | **Per-subscriber shaping: a queue per PPPoE session, not only a policer** - [#610](https://github.com/andrediashexa/hexarouting/issues/610), delivered in 0.155.15 and 0.155.16 | Asked by the operator on 2026-10-17, after #609; out of #597's phase 1 as its own issue. VPP 26.06 has a policer and no shaper (docs/bng.md 2.2), so a plan is enforced today by dropping, which #607 tuned until TCP holds it. A shaper in our own plugin - the download direction first - with the rate from the same RADIUS attributes, CoA and `rate-profile` the policer takes, shaper or policer chosen by the operator, the queue's depth, delay and drops on `show pppoe session`, the API and SNMP. Measured first: cost per packet and per session at 16,000, memory per queue, several workers, TCP and UDP against the policer on the bench. For 0.155.x, patches. **Built for 0.155.15** (docs/bng.md 0.9): a queue per session behind CoDel in the bpa plugin, `rate-limit download\|upload shaper\|policer` (download shaped by default, upload policed), the queue on `show pppoe session` and the API; at 16,000 sessions a shaped session costs 11-15 µs to set up and an idle one no CPU. On the bench's real card and seven workers with a real CPE: 19.3 Mbit/s on a 20 Mbit/s plan with 79 retransmits against the policer's 4928, at 16 ms of queueing while the plan is full. The shapers' totals over SNMP (`prBngShaper`) and the Zabbix items and triggers on them in 0.155.16; no row per session, measured too slow at 16,000. | L |
 
+### 3.7 SD-WAN, planned - [#624](https://github.com/andrediashexa/hexarouting/issues/624)
+
+Asked for by the maintainer on 2026-11-30: interconnect a company's
+headquarters and branches, with Prisma and third-party peers, configured box
+by box, with paths chosen by link quality. Nothing of it is built. Local
+internet breakout at the branch is left out and is the maintainer's to decide.
+
+| Item | Why | Effort |
+|---|---|---|
+| **SD-WAN, the whole feature** - [#624](https://github.com/andrediashexa/hexarouting/issues/624), open | Parent of the seven below, which are listed in the order they are worked. | L |
+| **SD-WAN 1: measure encryption, IKE and routing over tunnels** - [#625](https://github.com/andrediashexa/hexarouting/issues/625), open | The shipped dataplane image has no synchronous crypto engine and no tunnel has carried traffic here; it decides the size of two others. | M |
+| **SD-WAN 2: tunnel interfaces and underlay/overlay VRFs** - [#626](https://github.com/andrediashexa/hexarouting/issues/626), open | The object every VPN and the routing inside it hang on. | M |
+| **SD-WAN 3: WireGuard** - [#627](https://github.com/andrediashexa/hexarouting/issues/627), open | Prisma, RouterOS 7 and Linux peers. | M |
+| **SD-WAN 4: IPsec IKEv2, route-based** - [#628](https://github.com/andrediashexa/hexarouting/issues/628), open | Third-party peers; changes the dataplane image. | L |
+| **SD-WAN 5: BGP over the tunnels, BFD, two hubs** - [#629](https://github.com/andrediashexa/hexarouting/issues/629), open | eBGP with one private ASN per site; the hub needs a listen range. | M |
+| **SD-WAN 6: path selection by measured link quality** - [#630](https://github.com/andrediashexa/hexarouting/issues/630), open | STAMP toward Prisma, ICMP toward third parties, steering by BGP preference. | L |
+| **SD-WAN 7: a branch's WAN links (DHCP and PPPoE client)** - [#631](https://github.com/andrediashexa/hexarouting/issues/631), open | The VTY has neither on a dataplane interface. | M |
+
 ## 4. Deliberately out of scope
 
 * **Carrier-grade NAT for IPv6-to-IPv6 (NPTv6)** — no demand in the target
