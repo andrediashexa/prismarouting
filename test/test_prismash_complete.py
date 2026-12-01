@@ -8149,14 +8149,24 @@ _o, _, _ = sh._options("", False)
 check("tunnel" in _o and "tcp-mss" in _o and "member" not in _o,
       f"interface tun0 offers tunnel and tcp-mss, not a bundle's: {sorted(_o)}")
 _o, _, _ = sh._options("tunnel ", False)
-check(set(_o) == {"mode", "source", "destination", "underlay", "wireguard"},
-      f"tunnel offers its five words, wireguard's since #627: {sorted(_o)}")
+check(set(_o) == {"mode", "source", "destination", "underlay", "wireguard",
+                  "ipsec", "protection"},
+      f"tunnel offers its seven words, wireguard's since #627, ipsec's and "
+      f"protection since #628: {sorted(_o)}")
 _o, _, _ = sh._options("tunnel mode ", False)
-check(set(_o) == {"gre", "ipip", "wireguard"}
+check(set(_o) == {"gre", "ipip", "wireguard", "ipsec"}
       and "NOT encrypted" in _o["gre"] and "NOT" not in _o["wireguard"]
-      and "OSPF" in _o["wireguard"],
-      f"tunnel mode offers gre, ipip and wireguard, and says which encrypt "
-      f"and what OSPF needs over WireGuard: {_o}")
+      and "OSPF" in _o["wireguard"] and "IKEv2" in _o["ipsec"],
+      f"tunnel mode offers gre, ipip, wireguard and ipsec, and says which "
+      f"encrypt and what OSPF needs over WireGuard: {_o}")
+_o, _, _ = sh._options("tunnel ipsec ", False)
+check(set(_o) == {"preshared-key", "certificate", "ca", "local-id",
+                  "remote-id", "ike-version", "ike-proposal", "esp-proposal",
+                  "ike-lifetime", "sa-lifetime", "dpd", "local-selector",
+                  "remote-selector"},
+      f"tunnel ipsec offers its thirteen words (#628): {sorted(_o)}")
+_o, _, _ = sh._options("tunnel protection ", False)
+check(set(_o) == {"ipsec"}, f"tunnel protection offers ipsec (#628): {_o}")
 _o, _, _ = sh._options("tunnel wireguard ", False)
 check(set(_o) == {"listen-port", "private-key", "peer-public-key", "peer-port",
                   "allowed-prefix", "keepalive", "preshared-key"},
@@ -8182,7 +8192,11 @@ check("tun<n> a tunnel" in prismash.HINT_NOTES[prismash.ARG_INTERFACE_NEW],
 
 # At the prompt: what tunnel_statement refuses is refused where it is typed.
 for _l, _want in (("tunnel mode vxlan",
-                   "expected: tunnel mode <gre|ipip|wireguard>"),
+                   "expected: tunnel mode <gre|ipip|wireguard|ipsec>"),
+                  ("tunnel ipsec dpd 99999",
+                   "expected: tunnel ipsec dpd <0-3600>"),
+                  ("tunnel protection wireguard",
+                   "expected: tunnel protection ipsec"),
                   ("tunnel wireguard keepalive 0",
                    "expected: tunnel wireguard keepalive <1-65535>"),
                   ("tunnel source nowhere", "expected: tunnel source"),

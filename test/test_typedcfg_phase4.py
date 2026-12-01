@@ -270,7 +270,13 @@ _tc.tunnels = {"tun0": {"mode": "gre", "source": "192.0.2.1",
 _tc.tcp_mss = {"tun0": 1300}
 _WGNONE = {"listen_port": 0, "peer_public_key": "", "peer_port": 0,
            "allowed_prefixes": [], "keepalive": 0, "private_key_set": False,
-           "preshared_key_set": False, "public_key": ""}
+           "preshared_key_set": False, "public_key": "",
+           # IPsec's (#628), empty on a tunnel IPsec does not protect.
+           "ike_preshared_key_set": False, "ike_certificate": "",
+           "ike_ca": "", "ike_local_id": "", "ike_remote_id": "",
+           "ike_proposals": [], "esp_proposals": [], "ike_lifetime": 0,
+           "sa_lifetime": 0, "dpd": -1, "protection": "",
+           "ike_local_selectors": [], "ike_remote_selectors": []}
 check(T.tunnels_typed(_tc) == [
         dict({"name": "tun0", "mode": "gre", "source": "192.0.2.1",
               "destination": "192.0.2.2", "underlay_vrf": 10,

@@ -214,6 +214,9 @@ class Values:
             # never off VPP's `show wireguard peer`, which prints the
             # preshared key.
             "wg": parse_bpa_wireguard(vppctl("show bpa wireguard") or ""),
+            # #628: the IPsec tunnels, off the IKE daemon's sas.json (no key
+            # is in it; 0644 in a 0755 directory, so Debian-snmp reads it).
+            "ipsec": ipsec_rows(read_ike_state(), time.time()),
             "ip": ip_rows(prefixes, if_indexes(sorted(prefixes))),
         }
         self.data = d
@@ -498,6 +501,19 @@ def more_rows(base, extra):
                           (8, "counter64", "tx-bytes")):
         for n, r in enumerate(wg, 1):
             out.append((f"{base}.23.1.1.{col}.{n}", typ, r[key]))
+    for col, typ, key in ((2, "string", "interface"),
+                          (3, "integer", "state"),
+                          (4, "string", "peer"),
+                          (5, "integer", "age"),
+                          (6, "gauge", "child_sas"),
+                          (7, "counter64", "in_octets"),
+                          (8, "counter64", "out_octets"),
+                          (9, "counter64", "in_packets"),
+                          (10, "counter64", "out_packets"),
+                          (11, "string", "failure"),
+                          (12, "integer", "failure_age")):
+        for n, r in enumerate(extra.get("ipsec", []), 1):
+            out.append((f"{base}.23.2.1.{col}.{n}", typ, r[key]))
     ident = extra.get("identity")
     if ident is not None:
         out += [(f"{base}.15.1.0", "gauge", ident["entries"]),
@@ -506,6 +522,61 @@ def more_rows(base, extra):
                 (f"{base}.15.4.0", "counter64", ident["applied"]),
                 (f"{base}.15.5.0", "counter64", ident["refused"])]
     return out
+
+
+#: The IKE daemon's account of the IPsec tunnels (#628), written by
+#: prisma-ike-sync in the prisma-ike container.
+IKE_STATE = os.environ.get("PRISMA_IKE_STATE",
+                           "/run/prisma-routing/ike/sas.json")
+#: A state older than this is a daemon that stopped: no row is served.
+IKE_STALE = 30
+#: prIpsecIkeState's numbers, by charon's word for the IKE SA.
+IKE_STATES = {"ESTABLISHED": 1, "CONNECTING": 2, "": 3}
+
+
+def read_ike_state(path=None):
+    """sas.json as a dict, {} when there is none or it is not JSON."""
+    import json
+    try:
+        with open(path or IKE_STATE) as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def ipsec_rows(state, now):
+    """
+    [{interface, state, peer, age, child_sas, in/out octets and packets,
+    failure, failure_age}] for prIpsecTunnelTable (#628), one per tunnel
+    the generated configuration has (`configured`), sorted by name - the
+    order the rows are numbered in. A stale or missing state serves no row:
+    an IKE daemon that stopped must not read as tunnels that are fine.
+    """
+    if not state or now - float(state.get("at", 0)) > IKE_STALE:
+        return []
+    tunnels = state.get("tunnels") or {}
+    rows = []
+    for name in sorted(set(state.get("configured") or []) | set(tunnels),
+                       key=lambda n: int(n[3:]) if n[3:].isdigit() else 0):
+        t = tunnels.get(name) or {}
+        ike = (t.get("ike") or [{}])[0]
+        sas = t.get("sas") or []
+        f = t.get("failure") or {}
+        rows.append({
+            "interface": name,
+            "state": IKE_STATES.get(ike.get("state", ""), 4),
+            "peer": (f"{ike['remote_host']}:{ike.get('remote_port', 0)}"
+                     if ike.get("remote_host") else ""),
+            "age": int(ike.get("established", -1)) if ike else -1,
+            "child_sas": len(sas),
+            "in_octets": sum(int(c.get("bytes_in", 0)) for c in sas),
+            "out_octets": sum(int(c.get("bytes_out", 0)) for c in sas),
+            "in_packets": sum(int(c.get("packets_in", 0)) for c in sas),
+            "out_packets": sum(int(c.get("packets_out", 0)) for c in sas),
+            "failure": f.get("text", ""),
+            "failure_age": int(now - f["t"]) if f.get("t") else -1})
+    return rows
 
 
 #: prWgPeerState's numbers, by the word the plugin prints.
