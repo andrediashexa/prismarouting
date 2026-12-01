@@ -211,6 +211,9 @@ OPERATIONAL_RULES = [
      "OperationalService.ListIsisAdjacencies", ""),
     (["show", "lacp"], "typed", "OperationalService.ListBundles", ""),
     (["show", "tunnel"], "typed", "OperationalService.ListTunnels", "#626"),
+    # #631: each lease is ListInterfaces' Interface.dhcp.
+    (["show", "dhcp", "client"], "typed", "OperationalService.ListInterfaces",
+     "Interface.dhcp, the lease (#631)"),
     # #628: the IPsec tunnels' IKE and CHILD SAs are ListTunnels' fields;
     # the certificate store has its own three.
     (["show", "ipsec", "pki"], "typed", "OperationalService.ListIpsecPki",
@@ -282,11 +285,13 @@ TYPED_CONFIG = {
                          "mac-address", "cgnat", "ipv4", "ipv6 address",
                          "ipv6 nd", "shutdown", "mtu", "urpf",
                          # #626: InterfaceConfig.tcp_mss.
-                         "tcp-mss"),
+                         "tcp-mss",
+                         # #631: InterfaceConfig.ipv4_dhcp, dhcp_distance.
+                         "dhcp"),
     "interface (bundle)": ("description", "vlan", "vrf", "linux-name",
                            "mac-address",
                            "cgnat", "ipv4", "ipv6 address", "ipv6 nd",
-                           "shutdown", "mtu", "urpf", "tcp-mss"),
+                           "shutdown", "mtu", "urpf", "tcp-mss", "dhcp"),
     "interface (tunnel)": ("description", "vlan", "vrf", "linux-name",
                            "mac-address",
                            "cgnat", "ipv4", "ipv6 address", "ipv6 nd",

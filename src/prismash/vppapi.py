@@ -621,7 +621,8 @@ FORCE_VAT2 = os.environ.get("PRISMA_API", "") == "vat2"
 #: for every message it sends and fails if one would take that way.
 # gre and mss_clamp for the tunnels (#626), wireguard for its mode (#627);
 # ipip is VPP's core, already read.
-API_PLUGINS = ("bpa", "gre", "lcp", "mss_clamp", "urpf", "vrrp", "wireguard")
+API_PLUGINS = ("bpa", "dhcp", "gre", "lcp", "mss_clamp", "urpf", "vrrp",
+               "wireguard")
 
 
 class _PapiTeardown(logging.Filter):
@@ -702,6 +703,11 @@ def encode(message, args, fieldtypes, types):
     # not a unit: a closure inside encode, driven through encode() by
     # test/test_vppapi.py on enums, flag lists, structs and arrays.
     def conv(tname, value):
+        # A byte array written as vat2 takes it, "0x" and hex (#631: the
+        # DHCP client's id), packed as the bytes vpp_papi takes.
+        if tname == "u8" and isinstance(value, str) \
+                and value.startswith("0x"):
+            return bytes.fromhex(value[2:])
         t = types.get(tname)
         if t is None:
             return value
@@ -991,6 +997,8 @@ VTY_MESSAGES = frozenset({
     "ipsec_itf_create", "ipsec_itf_delete", "ipsec_itf_dump",
     # and the blocking SAs it is protected by until IKE has agreed some.
     "ipsec_sad_entry_add_v2", "ipsec_tunnel_protect_update",
+    # A branch's WAN (#631): the dataplane's DHCP client on an interface.
+    "dhcp_client_config",
 })
 
 #: The definition sections vpp_papi reads, and how a type is named in each.

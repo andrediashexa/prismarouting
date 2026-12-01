@@ -774,6 +774,7 @@ ok("the pair's members are one interface, and only one of them acts")
 # what was asked; the machine running this is touched by none of it.
 # ===================================================================
 import contextlib     # noqa: E402
+import copy           # noqa: E402
 import io             # noqa: E402
 import stat           # noqa: E402
 
@@ -9408,10 +9409,10 @@ check(_config._is_lcp_tap("tun4096") and _config._is_lcp_tap("tun5000")
 check(_config.new_tunnel() == {"mode": "", "source": "", "destination": "",
                                "underlay": 0, "port": 0, "private": "",
                                "peer": "", "peer_port": 0, "allowed": [],
-                               "keepalive": 0, "psk": "",
+                               "keepalive": 0, "psk": "", "source_if": "",
                                **__import__("ipsec").new_ipsec()},
       "new_tunnel: nothing said yet, WireGuard's and IPsec's statements "
-      "included")
+      "included, and no interface its source follows (#631)")
 check(_config._tunnel_address("2001:DB8::0001") == "2001:db8::1"
       and _config._tunnel_address("192.0.2.1") == "192.0.2.1"
       and _config._tunnel_address("224.0.0.5") is None
@@ -11115,6 +11116,241 @@ check("seconds takes 1-86400" in text, f"do_monitor: monitor log: {text!r}")
 rv, text = driven(lambda: _sh.do_monitor(["weather"]))
 check("'log'" in text, f"do_monitor: says what there is: {text!r}")
 ok("monitor log follows the record from now, with show log's filters")
+
+# ------------------------------------------------- a branch's WAN (#631)
+print("\n=== a branch's WAN: the lease, its route, the tunnels that follow ===")
+import wan as _wan    # noqa: E402
+_wan.WAN_PATH = os.path.join(_root, "wan.json")
+_LEASES = ("[0] w1 state DHCP_BOUND installed 1 addr 192.0.2.100/24 gw "
+           "192.0.2.1 server 192.0.2.1 dns 192.0.2.53\n"
+           " lease: lifetime:120 renewal-interval:60 expires:150.00 "
+           "(now:50.00)\n"
+           "[1] w2 state DHCP_DISCOVER installed 0 no address\n")
+_sh = shell(dp=RecDp({"show dhcp client verbose": (0, _LEASES)}))
+_l = _sh.device_dhcp()
+check(set(_l) == {"w1", "w2"} and _l["w1"]["expires_in"] == 100,
+      f"device_dhcp: the dataplane's clients, by wan.parse_clients: {_l}")
+check(shell(dp=RecDp({"show dhcp client verbose": (1, "")})).device_dhcp()
+      == {}, "device_dhcp: nothing when the dataplane cannot be asked")
+
+# write_wan_config and read_wan_config: what the commit keeps, read back.
+# Mutations shown red: the leased address left in the addresses; a
+# distance kept for an interface with no client.
+_t = Config.parse("interface w1\n ipv4 address dhcp\n"
+                  " dhcp default-route distance 10\n exit\n"
+                  "interface w3\n ipv4 address dhcp\n exit\n"
+                  "interface tun0\n tunnel mode gre\n tunnel source w1\n"
+                  " tunnel destination 203.0.113.2\n exit\n")
+rv, text = driven(_sh.write_wan_config, _t)
+check(rv and _wan.read_wan()["dhcp"] == {"w1": 10, "w3": 0}
+      and _wan.read_wan()["sources"] == {"tun0": "w1"},
+      f"write_wan_config: the distances and the sources: {text!r}")
+_run = Config()
+_run.addresses = {"w1": ["192.0.2.100/24", "2001:db8::1/64"],
+                  "w2": ["10.0.0.1/24"]}
+_run.tunnels = {"tun0": _config.new_tunnel()}
+_sh.read_wan_config(_run, _l)
+check(_run.dhcp == {"w1": 10, "w2": 0}
+      and _run.addresses == {"w1": ["2001:db8::1/64"], "w2": ["10.0.0.1/24"]}
+      and _run.tunnels["tun0"]["source_if"] == "w1",
+      f"read_wan_config: clients, distances, the lease out of the addresses, "
+      f"the source: {_run.dhcp} {_run.addresses}")
+_saved = _wan.WAN_PATH
+_wan.WAN_PATH = os.path.join(_root, "no-such-dir", "x", "wan.json")
+os.makedirs(os.path.join(_root, "no-such-dir"), exist_ok=True)
+os.chmod(os.path.join(_root, "no-such-dir"), 0o500)
+rv, text = driven(_sh.write_wan_config, _t)
+os.chmod(os.path.join(_root, "no-such-dir"), 0o700)
+_wan.WAN_PATH = _saved
+check((not rv and "could not be written" in text) or os.geteuid() == 0,
+      f"write_wan_config: a file it cannot write is an error: {text!r}")
+
+# set_dhcp_client: the message, and a refusal said.
+_api = RecApi(refuse=())
+_api.interface_index = lambda n: 7 if n == "w1" else None
+_sh = shell(api=_api)
+rv, text = driven(_sh.set_dhcp_client, "w1", True)
+_m, _a = _api.calls[-1]
+check(rv and _m == "dhcp_client_config" and _a["is_add"]
+      and _a["client"]["sw_if_index"] == 7 and _a["client"]["id"] == "0x00"
+      and _a["client"]["set_broadcast_flag"],
+      f"set_dhcp_client: the client on, by index, its id in vat2's hex: {_a}")
+_api.refuse = {"dhcp_client_config"}
+rv, text = driven(_sh.set_dhcp_client, "w1", True)
+check(not rv and "interface w1: DHCP client:" in text,
+      f"set_dhcp_client: a refusal is said: {text!r}")
+rv, text = driven(_sh.set_dhcp_client, "w1", False)
+check(rv, "set_dhcp_client: already gone is what was asked")
+
+# resolve_tunnel_sources: the lease's address, a typed one, and none.
+# Mutations shown red: the running tunnel's source ignored when nothing
+# resolves (a rebuild at every commit), the destination's family ignored.
+_sh = shell()
+_sh.device_addresses = lambda: {"w1": ["192.0.2.100/24"]}
+_tg = Config.parse("interface w1\n ipv4 address dhcp\n exit\n"
+                   "interface w2\n ipv4 address 198.51.100.5/24\n exit\n"
+                   "interface w4\n ipv4 address dhcp\n exit\n"
+                   "interface tun0\n tunnel mode gre\n tunnel source w1\n"
+                   " tunnel destination 203.0.113.2\n exit\n"
+                   "interface tun1\n tunnel mode gre\n tunnel source w2\n"
+                   " tunnel destination 203.0.113.2\n exit\n"
+                   "interface tun2\n tunnel mode gre\n tunnel source w4\n"
+                   " tunnel destination 2001:db8::2\n exit\n"
+                   "interface tun3\n tunnel mode ipip\n tunnel source w4\n"
+                   " tunnel destination 203.0.113.2\n exit\n")
+_rn = Config()
+_rn.tunnels = {"tun3": dict(_config.new_tunnel(), mode="ipip",
+                            source="192.0.2.9")}
+_sh.resolve_tunnel_sources(_tg, _rn)
+check([_tg.tunnels[n]["source"] for n in ("tun0", "tun1", "tun2", "tun3")]
+      == ["192.0.2.100", "198.51.100.5", "100::3", "192.0.2.9"],
+      "resolve_tunnel_sources: leased, typed, unresolved in the "
+      "destination's family, and the running one kept")
+rv, text = driven(_sh.wan_warnings, _tg)
+check("warning: interface tun2: no address on its source yet" in text
+      and "warning: interface tun0: the far end is not told a new lease"
+      in text and "tun1: the far end" not in text,
+      f"wan_warnings: waiting, and a GRE far end on a lease: {text!r}")
+_tv = Config.parse("interface w1\n vrf 7\n ipv4 address dhcp\n exit\n")
+rv, text = driven(_sh.wan_warnings, _tv)
+check("interface w1: the lease's default route is not given" in text,
+      f"wan_warnings: a lease in a table FRR has no VRF for: {text!r}")
+
+# Frr.lease_routes and wan_sync: FRR's lease routes made what the leases
+# say. Mutation shown red: the routes FRR has never asked for.
+_TAG = _wan.DHCP_ROUTE_TAG
+_frr = RecFrr(shows={"show running-config": (0, (
+    f"ip route 0.0.0.0/0 192.0.2.9 w1 tag {_TAG} 254\n"
+    "ip route 10.0.0.0/8 192.0.2.1\n"))})
+check(_frr.lease_routes() == {"": [f"ip route 0.0.0.0/0 192.0.2.9 w1 tag "
+                                   f"{_TAG} 254"]},
+      "Frr.lease_routes: the tagged routes FRR holds")
+check(RecFrr().lease_routes() == {}, "Frr.lease_routes: none when FRR "
+      "cannot be asked")
+_applied = []
+_frr.apply_lines = lambda lines: _applied.append(list(lines)) or (0, "")
+_sh = shell(frr=_frr, dp=RecDp({"show lcp": (0, "itf-pair: [0] w1 tap4096 "
+                                                "w1 5 type tap\n")}))
+_c = Config.parse("interface w1\n ipv4 address dhcp\n"
+                  " dhcp default-route distance 10\n exit\n")
+rv = _sh.wan_sync(_c, {"w1": {"address": "192.0.2.100/24",
+                              "router": "192.0.2.1"}})
+check(rv and _applied == [[f"no ip route 0.0.0.0/0 192.0.2.9 w1 tag {_TAG} "
+                           "254"],
+                          [f"ip route 0.0.0.0/0 192.0.2.1 w1 tag {_TAG} 10"]],
+      f"wan_sync: the stale route out, the lease's in: {_applied}")
+check(not shell(frr=RecFrr(up=False)).wan_sync(_c, {}),
+      "wan_sync: nothing when FRR does not answer")
+
+# wan_dns: the preferred lease's resolvers, unless `dns server` owns it.
+_rootdir = os.path.join(_root, "dnsroot")
+os.makedirs(os.path.join(_rootdir, "etc"), exist_ok=True)
+_rc = os.path.join(_rootdir, "etc", "resolv.conf")
+with open(_rc, "w") as f:
+    f.write("nameserver 9.9.9.9\n")
+_sh = shell()
+_sh.sys.root = _rootdir
+_dl = {"w1": {"address": "192.0.2.100/24", "dns": ["192.0.2.53"]}}
+check(_sh.wan_dns(_dl, {"w1": 0}) and open(_rc).read()
+      == _wan.resolv_text("w1", ["192.0.2.53"]),
+      "wan_dns: the lease's resolvers written")
+check(not _sh.wan_dns(_dl, {"w1": 0}), "wan_dns: the same again is no write")
+with open(_rc, "w") as f:
+    f.write(system.DNS_OWNED + "\nnameserver 1.1.1.1\n")
+check(not _sh.wan_dns(_dl, {"w1": 0}) and "1.1.1.1" in open(_rc).read(),
+      "wan_dns: the file `dns server` owns is left alone")
+check(not _sh.wan_dns({}, {}), "wan_dns: no lease, nothing")
+
+# wan_tick: events, the routes and resolvers made, the follow run when an
+# address it follows moved. Mutation shown red: the follow run every tick.
+with open(_wan.WAN_PATH, "w") as f:
+    f.write(_wan.wan_text({"w1": 0}, {"tun0": "w1"}))
+_sh = shell()
+_did = []
+_sh.wan_sync = lambda leases=None, cfg=None: _did.append("sync")
+_sh.wan_dns = lambda leases, dhcp: _did.append("dns")
+_sh.device_dhcp = lambda: {"w1": {"address": "192.0.2.100/24",
+                                  "router": "192.0.2.1", "server": "s"}}
+_addrs = {"w1": ["192.0.2.100/24"]}
+_sh.device_addresses = lambda: _addrs
+_runs = []
+st = _sh.wan_tick({}, 1000, follow=lambda: _runs.append(1) or 0)
+check(_did == ["sync", "dns"] and _runs == [1]
+      and st["leases"]["w1"]["address"] == "192.0.2.100/24",
+      f"wan_tick: the first pass syncs and runs the follow: {_did} {_runs}")
+_ev0 = len(prismash.events.read_events())
+_sh.device_dhcp = lambda: {"w1": {"address": "192.0.2.120/24",
+                                  "router": "192.0.2.1", "server": "s"}}
+_addrs = {"w1": ["192.0.2.120/24"]}
+st = _sh.wan_tick(st, 1001, follow=lambda: _runs.append(1) or 1)
+_evs = prismash.events.read_events()[_ev0:]
+check(len(_runs) == 2 and st["follow"]["failed"]
+      and any("address changed from 192.0.2.100/24 to 192.0.2.120/24"
+              in e["text"] and e.get("kind") == "dhcp" for e in _evs),
+      f"wan_tick: a change said, the follow run again: {_evs}")
+st2 = _sh.wan_tick(st, 1002, follow=lambda: _runs.append(1) or 0)
+check(len(_runs) == 2, "wan_tick: not again within FOLLOW_RETRY")
+os.unlink(_wan.WAN_PATH)
+check(_sh.wan_tick({"x": 1}, 1003) == {"x": 1},
+      "wan_tick: nothing to watch, nothing read")
+_sh.wan_tick = lambda st: (_ for _ in ()).throw(ValueError("boom"))
+rv, text = driven(lambda: _sh.watch_wan({"y": 2}))
+check(rv == {"y": 2}, "watch_wan: a pass that raised keeps the state")
+
+# follow_wan: the configuration put back when a followed source moved.
+_sh = shell()
+_ft = Config.parse("interface w1\n ipv4 address dhcp\n exit\n"
+                   "interface tun0\n tunnel mode gre\n tunnel source w1\n"
+                   " tunnel destination 203.0.113.2\n exit\n")
+_ft.tunnels["tun0"]["source"] = "192.0.2.100"
+_sh.running_config = lambda: copy.deepcopy(_ft)
+_sh.device_addresses = lambda: {"w1": ["192.0.2.100/24"]}
+_back = []
+_sh.reapply = lambda: _back.append(1)
+check(_sh.follow_wan() == 0 and not _back,
+      "follow_wan: nothing moved, nothing put back")
+_sh.device_addresses = lambda: {"w1": ["192.0.2.120/24"]}
+_ev0 = len(prismash.events.read_events())
+rc = _sh.follow_wan()
+_evs = prismash.events.read_events()[_ev0:]
+check(rc == 1 and _back == [1]
+      and "tunnel tun0 could not follow w1 to 192.0.2.120" in _evs[-1]["text"],
+      f"follow_wan: put back, and a tunnel still elsewhere said: {_evs}")
+
+# dhcp_data, show_dhcp_client, dhcp_rows, tunnel_source_row.
+with open(_wan.WAN_PATH, "w") as f:
+    f.write(_wan.wan_text({"w1": 10, "w2": 5}, {"tun0": "w1"}))
+_sh = shell(dp=RecDp({"show dhcp client verbose": (0, _LEASES)}))
+_dd = _sh.dhcp_data()
+check([(r["interface"], r["distance"], r["preferred"]) for r in _dd]
+      == [("w1", 10, True), ("w2", 5, False)]
+      and _dd[0]["followed_by"] == ["tun0"] and _dd[0]["expires_in_seconds"]
+      == 100, f"dhcp_data: a lease bound is the preferred one: {_dd}")
+rv, text = driven(_sh.show_dhcp_client, [])
+check("  w1  bound" in text and "192.0.2.1, default route at distance 10, "
+      "preferred" in text and "followed by   tun0" in text
+      and "  w2  asking: no lease" in text,
+      f"show_dhcp_client: {text!r}")
+rv, text = driven(_sh.show_dhcp_client, ["w9"])
+check("no DHCP client on w9" in text, f"show_dhcp_client w9: {text!r}")
+check(prismash.dhcp_rows({"interface": "x", "state": "request",
+                          "address": "", "router": "", "server": "",
+                          "dns": [], "lease_seconds": 0,
+                          "renewal_seconds": 0, "expires_in_seconds": 0,
+                          "distance": 254, "preferred": False,
+                          "followed_by": []})
+      == ["  x  asking for its lease", "    address       -",
+          "    router        - (distance 254)", "    server        -",
+          "    resolvers     -"], "dhcp_rows: a lease being asked for")
+check(prismash.tunnel_source_row({"source": "192.0.2.1"}) == "192.0.2.1"
+      and prismash.tunnel_source_row({"source": "192.0.2.1",
+                                      "source_if": "w1"})
+      == "192.0.2.1, w1's, followed"
+      and prismash.tunnel_source_row({"source": "0.0.0.0", "source_if": "w1"})
+      == "none yet: follows w1, which has no address"
+      and prismash.tunnel_source_row({}) == "-", "tunnel_source_row")
+os.unlink(_wan.WAN_PATH)
+ok("a branch's WAN: lease, route, resolvers, events, follow")
 
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
