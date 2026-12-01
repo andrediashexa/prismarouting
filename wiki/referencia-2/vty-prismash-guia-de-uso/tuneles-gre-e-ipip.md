@@ -4,7 +4,7 @@ Cómo se configura un túnel GRE o IPIP en el equipo, qué hace cada una de sus 
 
 
 :::warning
-**GRE e IPIP no cifran nada.** Lo que pasa por el túnel atraviesa la red de abajo en claro. En un circuito privado (MPLS, una fibra propia) ese es el diseño; por internet, quien esté en el camino lee y altera el tráfico. El equipo dice `NOT ENCRYPTED` en toda pantalla que muestra un túnel así. Para un túnel cifrado, `tunnel mode wireguard` tiene página propia, *Túneles WireGuard*.
+**GRE e IPIP no cifran nada.** Lo que pasa por el túnel atraviesa la red de abajo en claro. En un circuito privado (MPLS, una fibra propia) ese es el diseño; por internet, quien esté en el camino lee y altera el tráfico. El equipo dice `NOT ENCRYPTED` en toda pantalla que muestra un túnel así. Para un túnel cifrado, `tunnel mode wireguard` tiene página propia, [Túneles WireGuard](/s/wiki-es/doc/tuneles-wireguard-0QIN26leO0).
 
 :::
 
