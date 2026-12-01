@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.156.7 - The spill is the log volume it was sold as
+
+### Fixed
+
 * **The export spill is the log volume it was sold as.**
   ([#616](https://github.com/andrediashexa/hexarouting/issues/616))
   Each TCP stream's spill file stopped at 256 MB whatever the log volume
