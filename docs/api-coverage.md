@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 846 |
+| typed | 848 |
 | text | 4 |
 | none | 0 |
 | n/a | 58 |
@@ -329,6 +329,8 @@ Entered with `nat > cgnat`; `EditRequest.path` = `["nat","cgnat"]`; changed by: 
 | `timeout tcp-transitory <1-4294967295>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area cgnat_globals: read as fields since 0.149.24; written as lines - a RADIUS identity source carries a secret |
 | `timeout tcp-established <1-4294967295>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area cgnat_globals: read as fields since 0.149.24; written as lines - a RADIUS identity source carries a secret |
 | `block-holddown <1-4294967295>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area cgnat_globals: read as fields since 0.149.24; written as lines - a RADIUS identity source carries a secret |
+| `rebalance enable` | typed | ConfigService.GetConfig (other) / Edit (lines) | area cgnat_globals: read verbatim in its `other`, no field of its own; written as lines |
+| `rebalance disable` | typed | ConfigService.GetConfig (other) / Edit (lines) | area cgnat_globals: read verbatim in its `other`, no field of its own; written as lines |
 | `logging enable` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `logging disable` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `logging udp <collector> src <source> [port <n>] \| disable` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |

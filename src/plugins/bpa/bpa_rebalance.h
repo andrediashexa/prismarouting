@@ -93,4 +93,14 @@ u32 bpa_rebalance_plan (const bpa_rebalance_slice_t *slices, u32 n_slices,
  */
 u32 bpa_rebalance_spare (u32 n_local, u32 n_alloc, u32 n_lent, u32 peak);
 
+/**
+ * The line `show bpa blocks` opens with: whether blocks are lent, and what
+ * that means on this box (#633).
+ *
+ * Three answers and not two, because "on" with one worker is a switch that
+ * does nothing - bpa_rebalance_tick() returns before it reads a counter - and
+ * an operator who turned it on to cure a refusal must not read it as working.
+ */
+const char *bpa_rebalance_state (u8 on, u32 n_workers);
+
 #endif /* __included_bpa_rebalance_h__ */

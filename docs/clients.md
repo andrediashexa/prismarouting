@@ -27,6 +27,12 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.156.8 - lending blocks between workers is configuration
+
+* **Contract:** unchanged (`prisma.proto` sha256 `9b298af151af06689e5e694c5b2e5b832d9b154241567f64fa5c1cf303e8ce32`, the same as 0.156.7). No message, field or number changes.
+* **`rebalance enable|disable` is a new statement under `nat` > `cgnat`** (#633): whether a dynamic pool's worker whose slice ran out may borrow a block from another worker's. Off by default, and off is said by its absence: `GetRunning` and `ShowCandidate` carry `  rebalance enable` inside the `nat` / `cgnat` block only while it is on. **There is no typed field for it**: `GetConfig`'s area `cgnat_globals` returns it verbatim in `other` (`"cgnat rebalance enable"`), and a client writes it as a line through `ConfigService.Edit` at path `nat`, `cgnat`. A field of its own would be a contract change and is not made in a patch release. `cgnat_globals` is not written by `SetConfig` (it is read as fields and written as lines, as before), so no typed write can drop it.
+* **`Show` of `show cgnat blocks` gains a first line** on a box with a dynamic pool: `rebalance off: ...`, `rebalance on: ...` or `rebalance on, and idle: ...` (one worker). A client parsing that text line by line should ignore a line it does not know; the typed reading of the screen is unchanged. A patch release: the API is down only for the usual upgrade window.
+
 ## 0.156.7 - the export spill is the log volume it was sold as
 
 * **Contract:** unchanged (`prisma.proto` sha256 `9b298af151af06689e5e694c5b2e5b832d9b154241567f64fa5c1cf303e8ce32`, the same as 0.156.6). No message, field or number changes.

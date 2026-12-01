@@ -100,7 +100,7 @@ That is why `show cgnat pool` shows, below the capacity, the number the pool **g
 
 
 :::info
-There is a mechanism that lends a free block from one worker to another, in the one-second cycle in which the box already expires idle blocks. It works, but **it ships off**, and it is not switched on from the VTY. Measured with subscribers that retry on their own, it nearly removes the refusals of the slice that ran out, at the cost of a few first-attempt refusals on the workers that lend; under an even load it has not been measured yet. Size by the floor.
+There is a mechanism that lends a free block from one worker to another, in the one-second cycle in which the box already expires idle blocks. It works, but **it ships off**; `rebalance enable`, under `nat` > `cgnat`, turns it on. Measured with subscribers that retry on their own, it nearly removes the refusals of the slice that ran out, at the cost of a few first-attempt refusals on the workers that lend; under an even load it does not help and can make things slightly worse, which is why it ships off. Size by the floor.
 
 :::
 

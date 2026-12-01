@@ -52,6 +52,7 @@
 #include "bpa_errors.h"
 #include "bpa_log.h"
 #include "bpa_exhaust.h"
+#include "bpa_rebalance.h"
 #include <vnet/fib/fib_table.h>
 #include <vnet/fib/fib_entry.h>
 #include <vnet/ipfix-export/flow_report.h>
@@ -2874,6 +2875,24 @@ bpa_show_blocks_command_fn (vlib_main_t *vm, unformat_input_t *input,
   u32 i;
   int any = 0;
 
+  /*
+   * WHETHER BLOCKS MOVE, above the slices they would move between (#633).
+   * Only where there is a dynamic pool: a deterministic reserve is never
+   * lent, and a line about lending over it would be about nothing. First,
+   * not after the pools, because cgnatshow.parse_blocks() reads nothing
+   * before the first pool header - so the line moves no reader's numbers.
+   */
+  pool_foreach (p, bm->pools)
+    {
+      if (p->mode == BPA_MODE_DYNAMIC)
+	{
+	  vlib_cli_output (vm, "%s",
+			   bpa_rebalance_state (bm->rebalance_on,
+						bm->n_workers));
+	  break;
+	}
+    }
+
   pool_foreach (p, bm->pools)
     {
       u32 pi = p - bm->pools;
@@ -3090,6 +3109,11 @@ bpa_logging_command_fn (vlib_main_t *vm, unformat_input_t *input,
  * free next door, and it does that by lending a block the lender's own next
  * subscriber may want. Both were measured in lab/dynamic.sh, and which side
  * an operator wants is a decision about their traffic.
+ *
+ * AN OPERATOR DOES NOT TYPE THIS ONE. The setting is `rebalance enable` at
+ * the VTY's `nat` > `cgnat`, which reaches the plugin as bpa_rebalance_set
+ * and comes back in `show bpa config` (#633); this command stays for the
+ * labs, which drive the dataplane without a VTY.
  */
 /* not a unit: a VLIB_CLI_COMMAND body, driven by the labs - see the header */
 static clib_error_t *
@@ -3098,11 +3122,14 @@ bpa_rebalance_command_fn (vlib_main_t *vm, unformat_input_t *input,
 {
   bpa_main_t *bm = &bpa_main;
 
+  /* Nothing typed reads the state, the way `bpa block-holddown` does: a lab
+   * asserting the setting came back after a restart has to be able to ask
+   * (#633), and an error for a question is not an answer to it. */
   if (unformat (input, "enable"))
     bm->rebalance_on = 1;
   else if (unformat (input, "disable"))
     bm->rebalance_on = 0;
-  else
+  else if (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     return clib_error_return (0, "say 'enable' or 'disable'");
 
   vlib_cli_output (vm, "rebalance %s",
@@ -3112,7 +3139,7 @@ bpa_rebalance_command_fn (vlib_main_t *vm, unformat_input_t *input,
 
 VLIB_CLI_COMMAND (bpa_rebalance_command, static) = {
   .path = "bpa rebalance",
-  .short_help = "bpa rebalance <enable|disable> (move blocks between workers)",
+  .short_help = "bpa rebalance [enable|disable] (move blocks between workers)",
   .function = bpa_rebalance_command_fn,
 };
 
@@ -3730,6 +3757,15 @@ bpa_show_config_command_fn (vlib_main_t *vm, unformat_input_t *input,
     s = format (s, "cgnat timeout tcp-established %u\n", bm->timeouts.tcp_estab);
   if (bm->block_holddown != BPA_BLOCK_HOLDDOWN)
     s = format (s, "cgnat block-holddown %u\n", bm->block_holddown);
+  /*
+   * Only when on, because off is the default and every default here is
+   * left unsaid. It used to be said nowhere at all: `bpa rebalance enable`
+   * was a command and not a setting, so the running configuration the VTY
+   * reads from here had no line for it, `save` wrote none, and a dataplane
+   * restart turned it off without a word (#633).
+   */
+  if (bm->rebalance_on)
+    s = format (s, "cgnat rebalance enable\n");
   /*
    * VPP's own UDP exporter. It is core state, not this plugin's - prismash
    * sets it with VPP's set_ipfix_exporter message, because libvnet exports
