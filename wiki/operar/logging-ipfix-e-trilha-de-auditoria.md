@@ -11,7 +11,7 @@ flowchart TD
 
 
 :::info
-**A caixa não guarda os registros de conexão: ela os exporta, e quem guarda o ano de guarda é o seu coletor.** O volume de log da caixa tem só duas coisas: a trilha de configuração e o transbordo do exportador, os registros que um coletor fora do ar ainda não recebeu. O transbordo de cada transporte para em 256 MB, seja qual for o tamanho do volume: é esse teto que diz quanto tempo a caixa aguenta exportando para um coletor inalcançável, e nada ali é histórico.
+**A caixa não guarda os registros de conexão: ela os exporta, e quem guarda o ano de guarda é o seu coletor.** O volume de log da caixa tem só duas coisas: a trilha de configuração e o transbordo do exportador, os registros que um coletor fora do ar ainda não recebeu. O transbordo de cada transporte para num teto tirado do tamanho desse volume — nos 30 GB padrão, cerca de 267 dias de IPFIX sobre TCP a 200 mil assinantes — ou em 256 MB quando o transbordo não está num volume próprio: é esse teto que diz quanto tempo a caixa aguenta exportando para um coletor inalcançável, e nada ali é histórico.
 
 :::
 
@@ -143,7 +143,7 @@ Uma linha `exporter` com endereço é a prova de que existe destino; `exporter n
 
 A mesma tela tem uma parte para o transporte TCP e outra para o syslog. Cada uma diz o coletor e se está `connected`, `connecting` ou `disconnected`, quanto já foi enviado e quanto está pendente, e a linha `spill`: bytes no disco, quantos já voltaram ao coletor e quantos foram descartados. Um transporte desligado aparece como `disabled`.
 
-Acima das duas, uma linha diz quem carrega os fluxos TCP: `TCP streams carried by the log container`, o contêiner de log da caixa, ou `TCP streams carried by the dataplane` quando ele não está no ar. Na parte do UDP, a linha `sender` diz o mesmo para o IPFIX sobre UDP e, quando é o dataplane, por quê. E a linha `file` de cada transporte diz quantos bytes o arquivo de transbordo tem agora, o teto dele (256 MB) e quanto o teto já recusou.
+Acima das duas, uma linha diz quem carrega os fluxos TCP: `TCP streams carried by the log container`, o contêiner de log da caixa, ou `TCP streams carried by the dataplane` quando ele não está no ar. Na parte do UDP, a linha `sender` diz o mesmo para o IPFIX sobre UDP e, quando é o dataplane, por quê. E a linha `file` de cada transporte diz quantos bytes o arquivo de transbordo tem agora, o teto dele e quanto o teto já recusou; a linha `ceiling` embaixo dela diz de onde veio o teto — o volume de log, o que fica reservado e quantos transportes o dividem, ou os 256 MB fixos — e quantos dias de coletor fora do ar ele aguenta a 200 mil assinantes.
 
 O autoteste de boot também confere isso, e compara duas coisas diferentes: o que a caixa foi mandada fazer e o que o dataplane realmente tem. Se a configuração pede exportação e o dataplane está sem ela, o boot falha e diz qual das duas metades não pegou — porque uma configuração recusada é indistinguível de uma que está funcionando quando se olha só para o arquivo.
 
@@ -443,13 +443,13 @@ As liberações são escritas no instante da parada, mas o coletor pode não est
 * um coletor lento, ou que parou de ler sem fechar a conexão;
 * uma caixa com **muitos blocos segurados**. A parada escreve uma liberação por bloco, de uma só vez, e isso é mais do que cabe no socket em uma passada.
 
-Nos dois casos os bytes que sobraram **não são perdidos** enquanto houver onde escrever: vão para um arquivo no disco da própria caixa, `/var/log/prisma-routing/ipfix-spill.bin` para o IPFIX sobre TCP e `/var/log/prisma-routing/syslog-spill.bin` para o syslog, e voltam na próxima conexão com o coletor, na ordem em que foram escritos. São os mesmos arquivos que cobrem um coletor fora do ar, e cada um para em 256 MB.
+Nos dois casos os bytes que sobraram **não são perdidos** enquanto houver onde escrever: vão para um arquivo no disco da própria caixa, `/var/log/prisma-routing/ipfix-spill.bin` para o IPFIX sobre TCP e `/var/log/prisma-routing/syslog-spill.bin` para o syslog, e voltam na próxima conexão com o coletor, na ordem em que foram escritos. São os mesmos arquivos que cobrem um coletor fora do ar, e cada um para no seu teto.
 
 O que isso muda para quem opera:
 
 * depois de um reboot, parte das liberações pode chegar ao coletor **alguns segundos depois de a caixa voltar**, e não no instante da parada. O carimbo de cada registro continua sendo o instante da parada, que é o que responde a uma ordem judicial;
 * enquanto a exportação por TCP não voltar a conectar, o arquivo fica no disco. Uma caixa desligada em definitivo deixa esses registros lá - copie o arquivo antes de descomissionar;
-* o estado da exportação mostra, por transporte, quantos bytes foram para o arquivo, quantos já voltaram e quantos foram descartados. Descarte só acontece quando não há onde escrever ou quando o arquivo chegou ao teto de 256 MB, e é contado - nunca silencioso. Um descarte na própria parada, quando o contador morre junto com o processo, é dito no registro do sistema com quantos bytes não puderam ser escritos.
+* o estado da exportação mostra, por transporte, quantos bytes foram para o arquivo, quantos já voltaram e quantos foram descartados. Descarte só acontece quando não há onde escrever ou quando o arquivo chegou ao seu teto, e é contado - nunca silencioso. Um descarte na própria parada, quando o contador morre junto com o processo, é dito no registro do sistema com quantos bytes não puderam ser escritos.
 
 ```
 show cgnat logging
@@ -469,7 +469,7 @@ Uma caixa que perde energia, que é morta pelo kernel por falta de memória ou q
 
 ## O marcador de reinício
 
-Para separar os dois casos, a caixa anuncia **quando esta encarnação do dataplane começou**, em um segundo template, no campo `systemInitTimeMilliseconds` (IE 160) - que o IANA registra exatamente como *"o instante absoluto da última (re)inicialização do dispositivo IPFIX"*. O anúncio sai a cada 30 segundos no UDP, e uma vez por boot, no começo do fluxo, no TCP e no syslog.
+Para separar os dois casos, a caixa anuncia **quando esta encarnação do dataplane começou**, em um segundo template, no campo `systemInitTimeMilliseconds` (IE 160) - que o IANA registra exatamente como *"o instante absoluto da última (re)inicialização do dispositivo IPFIX"*. O anúncio sai a cada 30 segundos no UDP, e uma vez por boot, no começo do fluxo, no TCP e no syslog — e mais uma vez logo depois de entregue um transbordo cujo teto descartou registros, já que o anúncio pode ter estado entre eles.
 
 Com isso, uma alocação sem liberação passa a ter três leituras, e não duas:
 

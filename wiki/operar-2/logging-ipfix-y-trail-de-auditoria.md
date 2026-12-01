@@ -11,7 +11,7 @@ flowchart TD
 
 
 :::info
-**El equipo no guarda los registros de conexión: los exporta, y quien guarda el año de retención es su colector.** El volumen de log del equipo tiene solo dos cosas: el trail de configuración y el spill (desborde) del exportador, los registros que un colector caído todavía no recibió. El spill de cada transporte se detiene en 256 MB, sea cual sea el tamaño del volumen: ese techo es lo que dice cuánto tiempo aguanta el equipo exportando hacia un colector inalcanzable, y nada ahí es historial.
+**El equipo no guarda los registros de conexión: los exporta, y quien guarda el año de retención es su colector.** El volumen de log del equipo tiene solo dos cosas: el trail de configuración y el spill (desborde) del exportador, los registros que un colector caído todavía no recibió. El spill de cada transporte se detiene en un techo tomado del tamaño de ese volumen — en los 30 GB por defecto, cerca de 267 días de IPFIX sobre TCP a 200 mil suscriptores — o en 256 MB cuando el spill no está en un volumen propio: ese techo es lo que dice cuánto tiempo aguanta el equipo exportando hacia un colector inalcanzable, y nada ahí es historial.
 
 :::
 
@@ -143,7 +143,7 @@ Una línea `exporter` con dirección es la prueba de que existe un destino; `exp
 
 La misma pantalla tiene una parte para el transporte TCP y otra para el syslog. Cada una dice el colector y si está `connected`, `connecting` o `disconnected`, cuánto se envió ya y cuánto está pendiente, y la línea `spill`: bytes en el disco, cuántos ya volvieron al colector y cuántos se descartaron. Un transporte desactivado aparece como `disabled`.
 
-Encima de las dos, una línea dice quién lleva los flujos TCP: `TCP streams carried by the log container`, el contenedor de log del equipo, o `TCP streams carried by the dataplane` cuando no está en marcha. En la parte del UDP, la línea `sender` dice lo mismo para el IPFIX sobre UDP y, cuando es el dataplane, por qué. Y la línea `file` de cada transporte dice cuántos bytes tiene ahora el archivo de spill, su techo (256 MB) y cuánto ya rechazó el techo.
+Encima de las dos, una línea dice quién lleva los flujos TCP: `TCP streams carried by the log container`, el contenedor de log del equipo, o `TCP streams carried by the dataplane` cuando no está en marcha. En la parte del UDP, la línea `sender` dice lo mismo para el IPFIX sobre UDP y, cuando es el dataplane, por qué. Y la línea `file` de cada transporte dice cuántos bytes tiene ahora el archivo de spill, su techo y cuánto ya rechazó el techo; la línea `ceiling` debajo de ella dice de dónde vino el techo — el volumen de log, lo que queda reservado y cuántos transportes lo comparten, o los 256 MB fijos — y cuántos días de colector caído aguanta a 200 mil suscriptores.
 
 El autotest de arranque también verifica esto, y compara dos cosas diferentes: lo que se le ordenó hacer al equipo y lo que el dataplane realmente tiene. Si la configuración pide exportación y el dataplane no la tiene, el arranque falla y dice cuál de las dos mitades no funcionó — porque una configuración rechazada es indistinguible de una que está funcionando cuando se mira solo el archivo.
 
@@ -443,13 +443,13 @@ Las liberaciones se escriben en el instante de la detención, pero el colector p
 * un colector lento, o que dejó de leer sin cerrar la conexión;
 * un equipo con **muchos bloques retenidos**. La detención escribe una liberación por bloque, de una sola vez, y eso es más de lo que cabe en el socket en una pasada.
 
-En los dos casos los bytes que sobraron **no se pierden** mientras haya dónde escribir: van a un archivo en el disco del propio equipo, `/var/log/prisma-routing/ipfix-spill.bin` para el IPFIX sobre TCP y `/var/log/prisma-routing/syslog-spill.bin` para el syslog, y vuelven en la próxima conexión con el colector, en el orden en que se escribieron. Son los mismos archivos que cubren un colector caído, y cada uno se detiene en 256 MB.
+En los dos casos los bytes que sobraron **no se pierden** mientras haya dónde escribir: van a un archivo en el disco del propio equipo, `/var/log/prisma-routing/ipfix-spill.bin` para el IPFIX sobre TCP y `/var/log/prisma-routing/syslog-spill.bin` para el syslog, y vuelven en la próxima conexión con el colector, en el orden en que se escribieron. Son los mismos archivos que cubren un colector caído, y cada uno se detiene en su techo.
 
 Lo que esto cambia para quien opera:
 
 * después de un reinicio, parte de las liberaciones puede llegar al colector **algunos segundos después de que el equipo vuelva**, y no en el instante de la detención. La marca de cada registro sigue siendo el instante de la detención, que es lo que responde a una orden judicial;
 * mientras la exportación por TCP no vuelva a conectarse, el archivo queda en el disco. Un equipo apagado en forma definitiva deja esos registros ahí - copie el archivo antes de dar de baja el equipo;
-* el estado de la exportación muestra, por transporte, cuántos bytes fueron al archivo, cuántos ya volvieron y cuántos se descartaron. El descarte solo ocurre cuando no hay dónde escribir o cuando el archivo llegó a su techo de 256 MB, y se cuenta - nunca es silencioso. Un descarte en la propia detención, cuando el contador muere junto con el proceso, se informa en el registro del sistema con cuántos bytes no pudieron escribirse.
+* el estado de la exportación muestra, por transporte, cuántos bytes fueron al archivo, cuántos ya volvieron y cuántos se descartaron. El descarte solo ocurre cuando no hay dónde escribir o cuando el archivo llegó a su techo, y se cuenta - nunca es silencioso. Un descarte en la propia detención, cuando el contador muere junto con el proceso, se informa en el registro del sistema con cuántos bytes no pudieron escribirse.
 
 ```
 show cgnat logging
@@ -469,7 +469,7 @@ Por eso la detención ordenada por sí sola **no** resuelve el problema. Cierra 
 
 ## El marcador de reinicio
 
-Para separar los dos casos, el equipo anuncia **cuándo comenzó esta encarnación del dataplane**, en un segundo template, en el campo `systemInitTimeMilliseconds` (IE 160) - que la IANA registra exactamente como *"el instante absoluto de la última (re)inicialización del dispositivo IPFIX"*. El anuncio sale cada 30 segundos por UDP, y una vez por boot, al comienzo del flujo, por TCP y por syslog.
+Para separar los dos casos, el equipo anuncia **cuándo comenzó esta encarnación del dataplane**, en un segundo template, en el campo `systemInitTimeMilliseconds` (IE 160) - que la IANA registra exactamente como *"el instante absoluto de la última (re)inicialización del dispositivo IPFIX"*. El anuncio sale cada 30 segundos por UDP, y una vez por boot, al comienzo del flujo, por TCP y por syslog — y una vez más justo después de entregado un spill cuyo techo descartó registros, ya que el anuncio pudo estar entre ellos.
 
 Con eso, una asignación sin liberación pasa a tener tres lecturas, y no dos:
 
