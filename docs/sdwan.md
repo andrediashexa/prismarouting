@@ -13,7 +13,11 @@ crypto engines in the dataplane image, and **IPsec IKEv2** as its fourth in
 0.156.12 ([#628](https://github.com/andrediashexa/hexarouting/issues/628)):
 strongSwan negotiates in a container of its own and a daemon of this
 product mirrors its SAs into the dataplane, chosen over VPP's own adapter by
-the table in section 2.1. Prisma Routing will connect a company's headquarters and branches
+the table in section 2.1. **eBGP over the tunnels with two hubs** followed in
+0.156.13 ([#629](https://github.com/andrediashexa/hexarouting/issues/629)):
+a hub accepts its branches from a `bgp listen range`, and section 5.1 is the
+worked design - BFD moved traffic off a cut tunnel or a dead hub in under a
+second - with the policy that keeps overlay and underlay apart. Prisma Routing will connect a company's headquarters and branches
 with **route-based IPsec IKEv2** (any vendor) and **WireGuard**, run **eBGP**
 inside the tunnels with BFD, and move traffic off a link whose measured loss,
 latency or jitter breaks a threshold. Each box is configured on its own; there
