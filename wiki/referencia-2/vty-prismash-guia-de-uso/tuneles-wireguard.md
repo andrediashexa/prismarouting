@@ -2,6 +2,7 @@
 
 Cómo se configura un túnel WireGuard en el equipo, cómo se hacen y se guardan sus claves, y qué muestran sobre él las pantallas, el SNMP y la API de gestión. Para quien va a unir dos equipos - o el equipo y un servidor Linux, un router de otro fabricante o una sucursal detrás de NAT - por un túnel cifrado y correr BGP dentro de él.
 
+
 :::info
 Un túnel WireGuard es la misma interfaz `tun<n>` de un túnel GRE o IPIP, con `tunnel mode wireguard`. Direcciones, VRF, MTU, MSS y enrutamiento funcionan como en la página *Túneles GRE e IPIP*; esta página trata de lo que es distinto.
 
@@ -44,11 +45,11 @@ Del otro lado el túnel es el espejo: su propia clave, la clave pública de este
 | `tunnel wireguard listen-port <1-65535>` | el puerto UDP en que escucha este extremo | `51820`; un túnel por puerto |
 | `tunnel wireguard private-key <clave>` o `generate` | la clave de este extremo | ninguna; obligatoria |
 | `tunnel wireguard peer-public-key <clave>` | la clave pública del par | ninguna; obligatoria |
-| `tunnel wireguard peer-port <1-65535>` | el puerto del par, cuando hay destino | `51820` |
+| `tunnel wireguard peer-port <1-65535>` | el puerto del par, cuando hay destino | `51820`     |
 | `tunnel wireguard allowed-prefix <prefijo>` | un prefijo desde donde el par puede enviar; puede repetirse | cualquier dirección |
-| `tunnel wireguard keepalive <1-65535>` | segundos entre keepalives | apagado |
-| `tunnel wireguard preshared-key <clave>` o `generate` | una segunda clave opcional, igual en los dos extremos | ninguna |
-| `no tunnel wireguard ...` | quita la línea |  |
+| `tunnel wireguard keepalive <1-65535>` | segundos entre keepalives | apagado     |
+| `tunnel wireguard preshared-key <clave>` o `generate` | una segunda clave opcional, igual en los dos extremos | ninguna     |
+| `no tunnel wireguard ...` | quita la línea |             |
 
 **Un par por túnel.** Cada túnel es un enlace punto a punto con contadores propios; un hub con varias sucursales tiene un túnel por sucursal, cada uno en su puerto.
 
@@ -56,19 +57,21 @@ Del otro lado el túnel es el espejo: su propia clave, la clave pública de este
 
 ## Las claves
 
+
 :::warning
 **La clave privada y la clave precompartida nunca aparecen.** Toda pantalla - `show running-config`, `show configuration`, `show this`, `show configuration compare` - escribe `<set, not shown>` en su lugar, y la API de gestión nunca las devuelve: dice solo si cada una está definida y entrega la clave pública. Una clave cambiada en el candidato aparece en `show configuration compare` como una línea `-` y una `+`, las dos enmascaradas.
 
 :::
 
-* **`private-key generate`** se escribe en el prompt y muestra solo la clave pública. El archivo de configuración guarda la clave en sí, para que el equipo la cargue en el arranque; el archivo solo lo leen los administradores del equipo.
-* **`preshared-key generate`** muestra la clave **una vez**, en ese prompt: el otro lado necesita la misma clave, y ninguna pantalla la vuelve a mostrar.
+* `**private-key generate**` se escribe en el prompt y muestra solo la clave pública. El archivo de configuración guarda la clave en sí, para que el equipo la cargue en el arranque; el archivo solo lo leen los administradores del equipo.
+* `**preshared-key generate**` muestra la clave **una vez**, en ese prompt: el otro lado necesita la misma clave, y ninguna pantalla la vuelve a mostrar.
 * La clave también puede escribirse entera - 44 caracteres en base64, el formato de `wg genkey` y de otros fabricantes.
 * `show tunnel` da la clave pública de este extremo en cualquier momento.
 
 ## Detrás de NAT
 
 El lado detrás del NAT es el que tiene `tunnel destination` y `keepalive`; el lado con dirección pública puede dejar fuera `tunnel destination` y aprende la dirección y el puerto del NAT en el primer handshake.
+
 
 :::tip
 **Detrás de NAT, el keepalive es lo que mantiene el túnel alcanzable.** Un NAT olvida un flujo parado después de su tiempo límite de UDP, y desde entonces el lado de afuera ya no alcanza al de adentro. Medido en laboratorio, con un NAT de 20 segundos de tiempo límite y el túnel parado durante 45 segundos: con `keepalive 10` en el lado detrás del NAT, pasaron 5 de 5 pings; sin keepalive, 0 de 5. Use un keepalive menor que el tiempo límite del NAT - 25 segundos es el valor usual.
@@ -85,9 +88,9 @@ router bgp 4200000001
  exit
 ```
 
-* **Las direcciones del túnel son `/30` o `/31`** (`/126` o `/127` en IPv6): el equipo alcanza al par por la otra dirección de esa subred, y el `commit check` rechaza cualquier otro tamaño.
+* **Las direcciones del túnel son** `**/30**` **o** `**/31**` (`/126` o `/127` en IPv6): el equipo alcanza al par por la otra dirección de esa subred, y el `commit check` rechaza cualquier otro tamaño.
 * **Los hellos comunes de OSPF no cruzan WireGuard**: van a una dirección multicast, que el túnel no lleva. OSPF funciona con `ip ospf network non-broadcast` en el túnel y un `neighbor` en `router ospf`; el `commit check` avisa cuando eso falta. BGP no necesita nada.
-* **`tunnel underlay vrf` se rechaza**: el túnel WireGuard envía y recibe en la tabla principal, así que su WAN tiene que estar en la tabla principal.
+* `**tunnel underlay vrf**` **se rechaza**: el túnel WireGuard envía y recibe en la tabla principal, así que su WAN tiene que estar en la tabla principal.
 
 Medido en laboratorio: eBGP entre dos equipos y entre un equipo y un servidor Linux detrás de NAT, las rutas en la tabla de reenvío y tráfico entre las redes de cada lado - y de nuevo, igual, después de `save`, los dos equipos reiniciados y la configuración guardada cargada, con las mismas claves públicas.
 

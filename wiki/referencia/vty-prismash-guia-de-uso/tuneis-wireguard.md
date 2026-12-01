@@ -2,6 +2,7 @@
 
 Como se configura um túnel WireGuard na caixa, como as chaves dele são feitas e guardadas, e o que as telas, o SNMP e a API de gerência mostram sobre ele. Para quem vai ligar duas caixas - ou a caixa e um servidor Linux, um roteador de outro fabricante ou uma filial atrás de NAT - por um túnel cifrado e rodar BGP dentro dele.
 
+
 :::info
 Um túnel WireGuard é a mesma interface `tun<n>` de um túnel GRE ou IPIP, com `tunnel mode wireguard`. Endereços, VRF, MTU, MSS e roteamento funcionam como na página *Túneis GRE e IPIP*; esta página trata do que é diferente.
 
@@ -48,7 +49,7 @@ Do outro lado o túnel é o espelho: a chave dele, a chave pública desta caixa 
 | `tunnel wireguard allowed-prefix <prefixo>` | um prefixo de onde o par pode enviar; pode repetir | qualquer endereço |
 | `tunnel wireguard keepalive <1-65535>` | segundos entre keepalives | desligado |
 | `tunnel wireguard preshared-key <chave>` ou `generate` | uma segunda chave opcional, igual nas duas pontas | nenhuma |
-| `no tunnel wireguard ...` | remove a linha |  |
+| `no tunnel wireguard ...` | remove a linha |        |
 
 **Um par por túnel.** Cada túnel é um enlace ponto a ponto com contadores próprios; um hub com várias filiais tem um túnel por filial, cada um na sua porta.
 
@@ -56,19 +57,21 @@ Do outro lado o túnel é o espelho: a chave dele, a chave pública desta caixa 
 
 ## As chaves
 
+
 :::warning
 **A chave privada e a chave pré-compartilhada nunca aparecem.** Toda tela - `show running-config`, `show configuration`, `show this`, `show configuration compare` - escreve `<set, not shown>` no lugar delas, e a API de gerência nunca as devolve: diz só se cada uma está definida e entrega a chave pública. Uma chave trocada no candidato aparece em `show configuration compare` como uma linha `-` e uma `+`, as duas mascaradas.
 
 :::
 
-* **`private-key generate`** é digitado no prompt e mostra só a chave pública. O arquivo de configuração guarda a chave em si, para a caixa carregá-la no boot; o arquivo só é legível pelos administradores da caixa.
-* **`preshared-key generate`** mostra a chave **uma vez**, naquele prompt: o outro lado precisa da mesma chave, e nenhuma tela a mostra de novo.
+* `**private-key generate**` é digitado no prompt e mostra só a chave pública. O arquivo de configuração guarda a chave em si, para a caixa carregá-la no boot; o arquivo só é legível pelos administradores da caixa.
+* `**preshared-key generate**` mostra a chave **uma vez**, naquele prompt: o outro lado precisa da mesma chave, e nenhuma tela a mostra de novo.
 * A chave também pode ser digitada inteira - 44 caracteres em base64, o formato do `wg genkey` e de outros fabricantes.
 * `show tunnel` dá a chave pública desta ponta a qualquer momento.
 
 ## Atrás de NAT
 
 O lado atrás do NAT é o que tem `tunnel destination` e `keepalive`; o lado com endereço público pode deixar `tunnel destination` de fora e aprende o endereço e a porta do NAT no primeiro handshake.
+
 
 :::tip
 **Atrás de NAT, é o keepalive que mantém o túnel alcançável.** Um NAT esquece um fluxo parado depois do seu tempo limite de UDP, e a partir daí o lado de fora não alcança mais o de dentro. Medido em laboratório, com um NAT de 20 segundos de tempo limite e o túnel parado por 45 segundos: com `keepalive 10` no lado de trás do NAT, 5 de 5 pings passaram; sem keepalive, 0 de 5. Use um keepalive menor que o tempo limite do NAT - 25 segundos é o valor usual.
@@ -85,9 +88,9 @@ router bgp 4200000001
  exit
 ```
 
-* **Os endereços do túnel são `/30` ou `/31`** (`/126` ou `/127` em IPv6): a caixa alcança o par pelo outro endereço dessa sub-rede, e o `commit check` recusa qualquer outro tamanho.
+* **Os endereços do túnel são** `**/30**` **ou** `**/31**` (`/126` ou `/127` em IPv6): a caixa alcança o par pelo outro endereço dessa sub-rede, e o `commit check` recusa qualquer outro tamanho.
 * **Os hellos comuns do OSPF não atravessam o WireGuard**: vão para um endereço multicast, que o túnel não leva. O OSPF funciona com `ip ospf network non-broadcast` no túnel e um `neighbor` em `router ospf`; o `commit check` avisa quando isso falta. O BGP não precisa de nada.
-* **`tunnel underlay vrf` é recusado**: o túnel WireGuard envia e recebe na tabela principal, então a WAN dele precisa estar na tabela principal.
+* `**tunnel underlay vrf**` **é recusado**: o túnel WireGuard envia e recebe na tabela principal, então a WAN dele precisa estar na tabela principal.
 
 Medido em laboratório: eBGP entre duas caixas e entre uma caixa e um servidor Linux atrás de NAT, as rotas na tabela de encaminhamento e tráfego entre as redes de cada lado - e de novo, igual, depois de `save`, as duas caixas reiniciadas e a configuração salva carregada, com as mesmas chaves públicas.
 
