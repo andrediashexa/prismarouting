@@ -127,7 +127,41 @@ When completing `neighbor` with TAB, the box shows the existing neighbors with t
 
 ## Removing a neighbor
 
-`no neighbor <neighbor>` removes the whole neighbor: its statements in each address family first, and `remote-as` and its peer-group membership last, in one commit. A peer group a member still names is refused, with the members: the routing would take the members with the group. The `no` applies in the block it is typed in - the same address in `router bgp 65000` and in `router bgp 65000 vrf red` is two neighbors.
+`no neighbor <neighbor>` removes the whole neighbor: its statements in each address family first, and `remote-as` and its peer-group membership last, in one commit. A peer group a member still names is refused, with the members: the routing would take the members with the group. So is a group a listen range still names (below), with the range. The `no` applies in the block it is typed in - the same address in `router bgp 65000` and in `router bgp 65000 vrf red` is two neighbors.
+
+## Accepting neighbors from a range
+
+A hub with one session per branch would need one `neighbor` per branch, typed on the hub every time a branch is added. A **listen range** turns it around: the hub accepts a session opened **from** any address in a prefix, and that session becomes a member of a peer group - it takes the group's AS, BFD, timers and policy.
+
+```
+router bgp 4200000001
+ neighbor SPOKES peer-group
+ neighbor SPOKES remote-as external
+ neighbor SPOKES bfd
+ bgp listen range 10.255.1.0/24 peer-group SPOKES
+ bgp listen limit 10
+ address-family ipv4 unicast
+  neighbor SPOKES import OVERLAY-IN
+  neighbor SPOKES export OVERLAY-OUT
+  neighbor SPOKES maximum-prefix 100
+  exit-address-family
+ exit
+```
+
+| Command | What it does | Default |
+|---------|--------------|---------|
+| `bgp listen range <prefix> peer-group <group>` | accepts sessions from any address in the prefix, as members of the group; IPv4 or IPv6; may repeat | none |
+| `bgp listen limit <1-65535>` | the most sessions all the ranges together may hold; one more is refused | 100 |
+
+`remote-as external` on the group accepts whatever AS the branch announces, as long as it is not this box's own. The hub never opens these sessions: each branch configures the hub as an ordinary neighbor. TAB completes the group's name after `peer-group`.
+
+`commit check` refuses, before routing is touched:
+
+* a range whose group was not declared, or has no `remote-as` - the sessions take their AS from it;
+* a prefix with host bits, such as `10.9.9.1/24` - routing would keep `10.9.9.0/24`, and the box says to write that;
+* two ranges of the same router that overlap - an address belongs to one range only.
+
+In `show bgp summary` a session accepted from a range is marked with `*`, and a last line counts them against the limit (see *Operating the session*).
 
 # BGP in a VRF
 
@@ -479,9 +513,9 @@ In `show rpki cache-connection`, the header line `**Connected to group 1**` stay
 
 ```
 prisma> show bgp summary
-  Neighbour          AS       State          Prefixes  Up
-  200.150.0.2        65001    Established    412       03:11:55
-  200.150.1.2        65002    Established    398       01:02:37
+  Neighbour          AS         State          Prefixes  Up
+  200.150.0.2        65001      Established    412       03:11:55
+  200.150.1.2        65002      Established    398       01:02:37
 
   2 session(s), 2 established
   all 810 BGP prefix(es) are in the forwarding table
@@ -497,6 +531,15 @@ The last line is the one that exists only here. An Established session carrying 
 ```
 
 The count is of the total, not per session. The forwarding table does not record which session the route came through, and putting a per-neighbor number there would be putting a number that does not hold up.
+
+On a hub, the sessions accepted from a listen range come marked with `*`, and one more line counts them against the limit:
+
+```
+  *10.255.1.2        4200000011 Established    2         00:05:20
+  *10.255.1.6        4200000012 Established    2         00:05:18
+  ...
+  * accepted from a listen range: 2 of at most 10
+```
 
 ## Routes the box is not keeping
 
@@ -591,3 +634,4 @@ Check by the effect, not by the text: `show bgp <prefix>` on the neighbor should
 * [Routing, SSH, users and SNMP](/s/wiki-en/doc/routing-ssh-users-and-snmp-jjxcPssV72) — prefix-lists, policies and a pool's public prefix
 * [Routing policy](/s/wiki-en/doc/routing-policy-policy-options-WXZOz2enzp) — everything `policy-options` takes, and where a policy applies
 * [commit, rollback and save](/s/wiki-en/doc/commit-rollback-and-save-HVsz5GElE1) — how a change is applied and undone
+* *SD-WAN: hub and branches with BGP* — a worked design with listen ranges, BFD, two hubs and the policy that keeps the overlay apart
