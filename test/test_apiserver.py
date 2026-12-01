@@ -1533,6 +1533,11 @@ class _FPB:
 _ip = A.interface_pb(_FPB, _tc["interfaces"][0])
 check(_ip.name == "ens18" and _ip.mtu == 9000 and _ip.ipv4 == ["10.0.0.1/24"],
       "interface_pb: every field of the dict")
+# #626: the clamp crosses both ways - it was missing from INTERFACE_KEYS, and
+# GetConfig answered 0 while SetConfig dropped the field (lab/api-grpc.sh).
+_ip = A.interface_pb(_FPB, dict(_tc["interfaces"][0], tcp_mss=1360))
+check(_ip.tcp_mss == 1360 and "tcp_mss" in A.INTERFACE_KEYS,
+      "interface_pb and interface_dict carry tcp_mss")
 _pp = A.pool_pb(_FPB, _tc["pools"][0])
 check(_pp.name == "A" and not hasattr(_pp, "vrf") and _pp.forwards == [],
       "pool_pb: an unset VRF stays unset - every VRF, not VRF 0")
