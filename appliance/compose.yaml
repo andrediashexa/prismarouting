@@ -349,6 +349,48 @@ services:
     stop_grace_period: 20s
     restart: unless-stopped
 
+  # IKE FOR THE IPSEC TUNNELS (#628): strongSwan's charon and prisma-ike-
+  # sync, which mirrors each SA charon agrees into the dataplane and
+  # protects the tunnel interface it belongs to (docs/routing.md, IPsec).
+  # A container of its own for #597's reasons: restarted or upgraded alone,
+  # its memory its own, and no IKE daemon or key in the dataplane's image.
+  #
+  # ALWAYS STARTED, unlike bng: with no IPsec tunnel charon loads an empty
+  # configuration, and the container holds 41 MiB (charon and the daemon's
+  # Python, measured idle with `docker stats` on the image as built), and a
+  # commit that adds a tunnel then needs no container started - the daemon
+  # sees the configuration change and loads it.
+  #
+  # WHAT IT SHARES, each for one reason:
+  #   network_mode: host    IKE arrives through linux_cp, on the pairs in the
+  #                         host's namespace; charon's SAs go into that
+  #                         namespace's XFRM table, which the daemon reads
+  #   NET_ADMIN             XFRM and the UDP-encapsulation socket option
+  #   /run/vpp              the dataplane's API and stats sockets
+  #   /etc/prisma-routing/ike, read-only: swanctl.conf and the certificates
+  #                         the VTY writes
+  #   /run/prisma-routing/ike  charon's vici socket and sas.json, which the
+  #                         VTY, the API and the SNMP agent read
+  #   /var/log/prisma-routing/ike  charon's log
+  ike:
+    image: prisma-ike:${PRISMA_VERSION:-latest}
+    network_mode: host
+    init: true
+    depends_on:
+      - vpp
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - /run/vpp:/run/vpp
+      - /etc/prisma-routing/ike:/etc/prisma-routing/ike:ro
+      - /run/prisma-routing/ike:/run/prisma-routing/ike
+      - /var/log/prisma-routing/ike:/var/log/prisma-routing/ike
+      - /etc/localtime:/etc/localtime:ro
+    mem_limit: 256m
+    # charon sends DELETE to every peer on SIGTERM.
+    stop_grace_period: 20s
+    restart: unless-stopped
+
   # PPPOE SUBSCRIBER TERMINATION (#597): accel-ppp-ng and its RADIUS client,
   # driving VPP's pppoe plugin. A container of its own, decided on #597:
   #   * a crash, a leak or an OOM in accel-ppp must not take forwarding,

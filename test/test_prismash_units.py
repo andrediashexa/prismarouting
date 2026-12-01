@@ -9397,8 +9397,10 @@ check(_config._is_lcp_tap("tun4096") and _config._is_lcp_tap("tun5000")
 check(_config.new_tunnel() == {"mode": "", "source": "", "destination": "",
                                "underlay": 0, "port": 0, "private": "",
                                "peer": "", "peer_port": 0, "allowed": [],
-                               "keepalive": 0, "psk": ""},
-      "new_tunnel: nothing said yet, WireGuard's statements included")
+                               "keepalive": 0, "psk": "",
+                               **__import__("ipsec").new_ipsec()},
+      "new_tunnel: nothing said yet, WireGuard's and IPsec's statements "
+      "included")
 check(_config._tunnel_address("2001:DB8::0001") == "2001:db8::1"
       and _config._tunnel_address("192.0.2.1") == "192.0.2.1"
       and _config._tunnel_address("224.0.0.5") is None
@@ -9979,6 +9981,300 @@ _sh = shell(dp=Dp({"show crypto engines":
 rv, text = driven(lambda: _sh.check_wireguard("tun0", _tgt))
 check(rv is True and text == "", f"and a /30 with an engine is clean: {text!r}")
 ok("WireGuard: statements, checks, calls, readback and screens")
+
+# ------------------------------------------------ IPsec on a tunnel (#628)
+print("\n=== IPsec: the interface, the generated files, the store, screens (#628) ===")
+import ipsec as _ipsec  # noqa: E402
+_ipsec_mod = _ipsec
+import eventwatch as _ew  # noqa: E402
+import typedcfg as _tc  # noqa: E402
+import apiserver as _as  # noqa: E402
+import builtins as _bi  # noqa: E402
+_PSK = "lab-preshared-key-0123456789"
+_ips = _config.new_tunnel()
+_ips.update(mode="ipsec", source="192.0.2.1", ike_psk=_PSK,
+            ike_remote_id="branch1.example")
+_api = _TunApi({"tun4": 31}, fields={"ipsec_itf_create": {"sw_if_index": 31}})
+rv, text = driven(lambda: shell(api=_api).create_tunnel("tun4", _ips))
+check(rv is True and _api.calls[0] == ("ipsec_itf_create", {"itf": {
+    "user_instance": 4, "mode": "TUNNEL_API_MODE_P2P",
+    "sw_if_index": 0xFFFFFFFF}})
+      and _api.calls[1][1] == {"sw_if_index": 31, "name": "tun4"},
+      f"create_ipsec: the interface at tun4's instance, renamed: {_api.calls}")
+for refused, said in (("ipsec_itf_create", "could not create tun4"),
+                      ("sw_interface_set_interface_name",
+                       "could not name tun4")):
+    _api = _TunApi({}, fields={"ipsec_itf_create": {"sw_if_index": 31}},
+                   refuse={refused})
+    rv, text = driven(lambda: shell(api=_api).create_ipsec("tun4"))
+    check(rv is False and said in text, f"{refused} refused: {text!r}")
+_api = _TunApi({"tun5": 33})
+rv, text = driven(lambda: shell(api=_api).block_ipsec("tun5"))
+_bko, _bki = _ipsec_mod.block_sa_ids("tun5")
+check(rv is True and [m for m, _ in _api.calls] ==
+      ["ipsec_sad_entry_add_v2", "ipsec_sad_entry_add_v2",
+       "ipsec_tunnel_protect_update"]
+      and _api.calls[0][1]["entry"]["crypto_algorithm"] ==
+      "IPSEC_API_CRYPTO_ALG_NONE"
+      and _api.calls[2][1]["tunnel"] == {"sw_if_index": 33, "nh": "0.0.0.0",
+                                         "sa_out": _bko, "n_sa_in": 1,
+                                         "sa_in": [_bki]},
+      f"block_ipsec: two algorithm-less SAs, the tunnel protected by them: "
+      f"{_api.calls}")
+_api = _TunApi({"tun5": 33}, refuse={"ipsec_tunnel_protect_update"})
+rv, text = driven(lambda: shell(api=_api).block_ipsec("tun5"))
+check(rv is False and "could not protect tun5" in text,
+      f"a protection refused is said: {text!r}")
+rv, text = driven(lambda: shell(api=_TunApi({})).block_ipsec("tun5"))
+check(rv is False, "and a tunnel the dataplane has not got")
+_gp5 = dict(_config.new_tunnel(), mode="gre", source="192.0.2.1",
+            destination="198.51.100.2", protection="ipsec")
+_api = _TunApi({"tun5": 33}, fields={"gre_tunnel_add_del": {"sw_if_index": 33}})
+_api = _TunApi({"tun4": 31})
+rv, text = driven(lambda: shell(api=_api).delete_tunnel("tun4", _ips))
+check(rv is True and _api.calls[-1] == ("ipsec_itf_delete",
+                                        {"sw_if_index": 31}),
+      "delete_tunnel: an IPsec tunnel by its index")
+
+_tmp = tempfile.mkdtemp()
+_old = (_ipsec.IKE_DIR, prismash.IPSEC_RECORD_PATH, _ipsec.IKE_STATE)
+_ipsec.IKE_DIR = os.path.join(_tmp, "ike")
+prismash.IPSEC_RECORD_PATH = os.path.join(_ipsec.IKE_DIR, "tunnels.json")
+_ipsec.IKE_STATE = os.path.join(_tmp, "sas.json")
+_sh = shell()
+check(_sh.ipsec_record() == {}, "ipsec_record: none written")
+_gp = dict(_config.new_tunnel(), mode="gre", source="192.0.2.1",
+           destination="198.51.100.2", protection="ipsec", ike_psk=_PSK)
+check(_sh.write_ipsec({"tun4": _ips, "tun5": _gp,
+                       "tun6": dict(_config.new_tunnel(), mode="ipip")})
+      is True, "write_ipsec")
+_conf = open(os.path.join(_ipsec.IKE_DIR, "swanctl.conf")).read()
+check("  tun4 {" in _conf and "  tun5 {" in _conf and "tun6" not in _conf
+      and f'secret = "{_PSK}"' in _conf,
+      "swanctl.conf: both protected tunnels, the key in its secrets")
+check(sorted(_sh.ipsec_record()) == ["tun4", "tun5"]
+      and _sh.ipsec_record()["tun4"]["ike_remote_id"] == "branch1.example"
+      and _sh.ipsec_record()["tun5"]["destination"] == "198.51.100.2",
+      "the record: statements and ends")
+check(all(os.path.isdir(os.path.join(_ipsec.IKE_DIR, d))
+          for d in ("x509", "x509ca", "private")), "and the store's directories")
+_api = _TunApi({}, rows={"ipsec_itf_dump": [{"itf": {"sw_if_index": 31}},
+                                            {"itf": {"sw_if_index": 32}}]})
+_sh = shell(api=_api)
+_sh.interface_names_by_index = lambda: {31: "tun4", 32: "ipsec9"}
+_d = _sh.device_ipsec()
+check(list(_d) == ["tun4"] and _d["tun4"]["mode"] == "ipsec",
+      f"device_ipsec: the IPsec interfaces named tun<n>: {_d}")
+check(shell(api=_TunApi({})).device_ipsec() == {}, "and none")
+
+_ipsec.IKE_DIR = os.path.join(_tmp, "nowhere-file")
+open(_ipsec.IKE_DIR, "w").close()
+rv, text = driven(lambda: shell().write_ipsec({"tun4": _ips}))
+check(rv is False and "could not be written" in text,
+      f"a directory that cannot be made is said: {text!r}")
+_ipsec.IKE_DIR = os.path.join(_tmp, "ike")
+
+rv, text = driven(lambda: prismash.Shell.ipsec_generate(
+    "tun4", ["tunnel", "ipsec", "preshared-key", "generate"]))
+check(rv[:3] == ["tunnel", "ipsec", "preshared-key"]
+      and _ipsec.psk_error(rv[3]) is None and rv[3] in text
+      and "only time" in text,
+      f"ipsec_generate: a key made here, shown once: {text!r}")
+check(prismash.Shell.ipsec_generate("tun4", ["tunnel", "mode", "ipsec"])
+      == ["tunnel", "mode", "ipsec"], "anything else passes")
+
+_tgt = _config.Config.parse(
+    "interface tun4\n tunnel mode ipsec\n tunnel source 192.0.2.1\n"
+    " tunnel ipsec certificate hub\n tunnel ipsec ca lab-ca\n exit\n")
+_tgt.routing = ["ip route 10.20.0.0/24 tun4"]
+_sh = shell(dp=Dp({"show crypto engines":
+                   "Name Prio Description\nsw_scheduler 100 SW\n"}))
+rv, text = driven(lambda: _sh.check_ipsec("tun4", _tgt))
+check(rv is False and "a certificate this box does not hold" in text
+      and "a ca this box does not hold" in text and "lab-ca" in text
+      and "a route into it with no next hop" in text
+      and "no IKE daemon answers" in text and "no crypto engine" in text,
+      f"check_ipsec: certificates not held, no daemon, no engine: {text!r}")
+with open(_ipsec.IKE_STATE, "w") as _f:
+    _json.dump({"at": time.time(), "charon": "up"}, _f)
+for _n, _k in (("hub", "certificate"), ("lab-ca", "ca")):
+    with open(_ipsec.pki_paths(_n)[_k], "w") as _f:
+        _f.write("x")
+_sh = shell(dp=Dp({"show crypto engines":
+                   "Name Prio Description\nipsecmb 80 x\n"}))
+_tgt.routing = ["ip route 10.20.0.0/24 10.255.9.2"]
+rv, text = driven(lambda: _sh.check_ipsec("tun4", _tgt))
+check(rv is True and text == "", f"and held, with a daemon: clean: {text!r}")
+for _p in _ipsec.pki_paths("hub").values():
+    if os.path.exists(_p):
+        os.unlink(_p)
+os.unlink(_ipsec.pki_paths("lab-ca")["ca"])
+
+_state = {"at": time.time(), "charon": "up", "sas": [], "tunnels": {"tun4": {
+    "ike": [{"state": "ESTABLISHED", "established": 30,
+             "remote_host": "203.0.113.9", "remote_port": 31234,
+             "nat_remote": True, "alg": "AES_GCM_16-256/PRF_HMAC_SHA2_384/"
+             "ECP_384"}],
+    "sas": [{"state": "INSTALLED", "spi_in": "c1", "spi_out": "c2",
+             "installed": 20, "rekey_in": 3000, "alg": "AES_GCM_16-256",
+             "bytes_in": 10, "bytes_out": 20, "packets_in": 1,
+             "packets_out": 2}],
+    "failure": {"when": "2026-12-01 10:00:00", "text": "the peer said x",
+                "t": 1}}}}
+_f = prismash.Shell.ipsec_fields("tun4", _state, "")
+check(_f["ike_state"] == "ESTABLISHED" and _f["ike_peer"] ==
+      "203.0.113.9:31234" and _f["ike_peer_behind_nat"]
+      and _f["child_sas"][0]["bytes_out"] == 20
+      and _f["last_failure"] == "the peer said x" and _PSK not in
+      _json.dumps(_f), f"ipsec_fields: no key: {_f}")
+_f = prismash.Shell.ipsec_fields("tun4", _state, "no daemon")
+check(_f["ike_state"] == "" and _f["child_sas"] == [] and
+      _f["ike_unreadable"] == "no daemon", "unreadable: empty, and why")
+
+with open(_ipsec.IKE_STATE, "w") as _f:
+    _json.dump(_state, _f)
+_sh = shell()
+_sh.device_tunnels = lambda: {"tun4": _ips}
+rv, text = driven(lambda: _sh.show_ipsec([]))
+check("tun4" in text and "ESTABLISHED" in text and "203.0.113.9" in text
+      and _PSK not in text and max(len(r) for r in text.splitlines()) <= 79,
+      f"show ipsec: {text!r}")
+
+_ca = os.path.join(_tmp, "ca")
+os.makedirs(_ca)
+
+
+def _ossl(*a):
+    import subprocess as _sp
+    _sp.run(["openssl", *a], cwd=_ca, capture_output=True, check=True)
+
+
+_ossl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key",
+      "-out", "ca.pem", "-days", "2", "-subj", "/CN=unit CA 628")
+_ossl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "hub.key", "-out",
+      "hub.csr", "-subj", "/CN=hub.example")
+_ossl("x509", "-req", "-in", "hub.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+      "-CAcreateserial", "-out", "hub.pem", "-days", "2")
+_r = lambda n: open(os.path.join(_ca, n)).read()
+_sh = shell()
+_sh.device_tunnels = lambda: {}
+row, why = _sh.ipsec_pki_import("certificate", "hub",
+                                _r("hub.pem") + _r("hub.key"))
+check(why == "" and row["subject"].endswith("CN=hub.example")
+      and row["key"] is True, f"ipsec_pki_import: a certificate and its key: "
+      f"{row} {why}")
+check(os.path.exists(_ipsec.pki_paths("hub")["key"]), "its key in private/")
+row, why = _sh.ipsec_pki_import("ca", "lab-ca", _r("ca.pem"))
+check(why == "" and row["kind"] == "ca", "and a CA")
+check("not the certificate's" in _sh.ipsec_pki_import(
+    "certificate", "x", _r("hub.pem") + _r("ca.key"))[1],
+      "a key of another certificate is refused")
+check("a name is" in _sh.ipsec_pki_import("ca", "../x", _r("ca.pem"))[1],
+      "a name with a path in it is refused")
+check("expected" in _sh.ipsec_pki_import("key", "x", "")[1],
+      "and a kind it does not know")
+check("cannot read" in _sh.ipsec_pki_import(
+    "ca", "bad", "-----BEGIN CERTIFICATE-----\nAAAA\n"
+    "-----END CERTIFICATE-----\n")[1], "and a certificate openssl cannot read")
+_sh.device_tunnels = lambda: {"tun4": dict(_ips, ike_cert="hub",
+                                           ike_ca="lab-ca")}
+check("tun4 uses it" in _sh.ipsec_pki_delete("hub")[1],
+      "ipsec_pki_delete: one a tunnel names stays")
+_sh.device_tunnels = lambda: {}
+row, why = _sh.ipsec_pki_delete("hub")
+check(why == "" and not os.path.exists(_ipsec.pki_paths("hub")["key"]),
+      "one none names goes, key and all")
+check("no certificate named" in _sh.ipsec_pki_delete("hub")[1],
+      "and a name not held")
+
+_feed = iter(_r("hub.pem").splitlines() + _r("hub.key").splitlines() + [""])
+_bi_input = _bi.input
+_bi.input = lambda *a: next(_feed)
+try:
+    rv, text = driven(lambda: _sh.do_ipsec(["pki", "import", "certificate",
+                                            "hub2"]))
+finally:
+    _bi.input = _bi_input
+check("paste the PEM" in text and "hub2  certificate, private key held, "
+      "not shown" in text and "PRIVATE KEY" not in text.split("\n", 1)[1],
+      f"do_ipsec: import, the key never echoed: {text!r}")
+rv, text = driven(lambda: _sh.do_ipsec(["pki", "delete", "hub2"]))
+check("removed from the store: hub2" in text, f"do_ipsec delete: {text!r}")
+rv, text = driven(lambda: _sh.do_ipsec(["pki"]))
+check("usage" in text, "do_ipsec: usage")
+_ro = shell(api=None)
+_ro.caps = set()
+rv, text = driven(lambda: _ro.do_ipsec(["pki", "delete", "x"]))
+check("permission" in text or "administrator" in text,
+      f"do_ipsec: an account that is not an administrator: {text!r}")
+rv, text = driven(lambda: _sh.show_ipsec(["pki"]))
+check("lab-ca  ca" in text, f"show ipsec pki: {text!r}")
+
+check(_config.tunnel_encrypted(_ips) and _config.tunnel_encrypted(_gp)
+      and not _config.tunnel_encrypted(dict(_gp, protection="")),
+      "tunnel_encrypted: ipsec, and GRE with protection")
+check(_config.tunnel_dataplane(dict(_ips, ike_psk="x"))
+      == _config.tunnel_dataplane(_ips)
+      and _config.tunnel_dataplane(_ips)["source"] == "",
+      "tunnel_dataplane: an IPsec statement is not the dataplane's, nor an "
+      "ipsec tunnel's ends")
+check(_config._ipsec_conf({"tun4": _ips}) == _ipsec.swanctl_conf(
+    {"tun4": _ips}), "_ipsec_conf")
+_ty = _tc.ipsec_typed(_ips)
+check(_ty["ike_preshared_key_set"] is True and _ty["ike_remote_id"] ==
+      "branch1.example" and _ty["dpd"] == -1 and _PSK not in _json.dumps(_ty),
+      f"ipsec_typed: the key only as set: {_ty}")
+
+_items = _as.ipsec_pki_items()
+check([i["name"] for i in _items] == ["lab-ca"] and
+      _items[0]["key_held"] is False, f"ipsec_pki_items: {_items}")
+check(_as.pki_item({"name": "a", "key": True})["key_held"] is True, "pki_item")
+check(_as.ipsec_pki_change(_ro, {"op": "delete", "name": "x"})["denied"],
+      "ipsec_pki_change: refused to a non-administrator")
+check(_as.ipsec_pki_change(_sh, {"op": "delete", "name": "nope"})["error"]
+      .startswith("no certificate"), "and the VTY's reason")
+check(_as.ipsec_pki_change(_sh, {"op": "import", "kind": "ca", "name": "c2",
+                                 "pem": _r("ca.pem")})["item"]["kind"] == "ca",
+      "an import through it")
+
+
+class _G:
+    class StatusCode:
+        PERMISSION_DENIED, INVALID_ARGUMENT = "denied", "invalid"
+
+
+check(_as.pki_code(_G, {"denied": True}) == "denied" and
+      _as.pki_code(_G, {"denied": False}) == "invalid", "pki_code")
+
+_rd = _ew.ipsec_reading(_state)
+check(_rd["tun4"]["up"] and _rd["tun4"]["peer"] == "203.0.113.9:31234",
+      f"ipsec_reading: {_rd}")
+check(_ew.ipsec_reading(dict(_state, at=1)) is None and
+      _ew.ipsec_reading({}) is None, "a stale or missing state is no reading")
+_down = {"tun4": {"up": False, "peer": "", "failure": "the peer did not "
+                  "answer (3 retransmits)", "failure_t": 5}}
+_ch = _ew.ipsec_changes(_rd, _down)
+check(len(_ch) == 1 and "IKE SA gone: the peer did not answer" in
+      _ch[0]["text"] and _ch[0]["severity"] == "warning",
+      f"ipsec_changes: down, with why: {_ch}")
+_ch = _ew.ipsec_changes(_down, _rd)
+check("established with 203.0.113.9:31234" in _ch[0]["text"],
+      f"and up, with the peer: {_ch}")
+_again = {"tun4": dict(_down["tun4"], failure_t=9, failure="the preshared "
+                       "keys differ")}
+check("negotiation failed: the preshared keys differ" in
+      _ew.ipsec_changes(_down, _again)[0]["text"], "and a new failure")
+check(_ew.ipsec_standing(_down)[0]["text"].startswith("IPsec tun4 has no "
+                                                      "IKE SA"),
+      "ipsec_standing")
+_sh = shell(dp=Dp({"show interface":
+    "              Name               Idx    State  MTU (L3/IP4/IP6/MPLS)\n"
+    "host-a-u                          1      up          9000/0/0/0\n"
+    "tun1                              2      up          1400/0/0/0\n"}))
+check(_sh.dyn_tunnels() == {"tun1": "tunnel (up)"},
+      f"dyn_tunnels: the tunnels, for show tunnel's ?: {_sh.dyn_tunnels()}")
+_ipsec.IKE_DIR, prismash.IPSEC_RECORD_PATH, _ipsec.IKE_STATE = _old
+ok("IPsec: interface, files, checks, store, screens, events")
 
 # ------------------------------------------------ agentx follows snmp (#502)
 print("\n=== agentx: the box's, carried, and following snmp enabled (#502) ===")

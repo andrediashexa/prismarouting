@@ -3901,12 +3901,15 @@ def bundle_statement(bundle: dict, w) -> str:
 
 #: Tunnels (#626): `interface tun<n>`, created by being named like a loopback
 #: or a bundle, its kind given by `tunnel mode`. GRE and IPIP first, then
-#: WireGuard (#627); IPsec (#628) is a further mode of the same object, which
+#: WireGuard (#627) and IPsec (#628), further modes of the same object, which
 #: is why the mode is a statement and not the name.
-TUNNEL_MODES = ("gre", "ipip", "wireguard")
+TUNNEL_MODES = ("gre", "ipip", "wireguard", "ipsec")
 #: Whether a mode encrypts what it carries. GRE and IPIP do not, and the
-#: screens that show one say so (docs/sdwan.md section 4); WireGuard does.
-TUNNEL_ENCRYPTED = {"gre": False, "ipip": False, "wireguard": True}
+#: screens that show one say so (docs/sdwan.md section 4); WireGuard and
+#: IPsec do - and so does a GRE tunnel with `tunnel protection ipsec`
+#: (tunnel_encrypted()).
+TUNNEL_ENCRYPTED = {"gre": False, "ipip": False, "wireguard": True,
+                    "ipsec": True}
 #: tun0 to tun1023. linux_cp names the DATAPLANE end of a TUN pair tun<n>
 #: from 4096 up - measured on VPP 26.06: `lcp create ipip0 host-if tun3 tun`
 #: made `tun4096` - so the ceiling keeps the operator's names and the pair's
@@ -3918,13 +3921,22 @@ TUNNEL_LCP_BASE = 4096
 #: WireGuard's UDP header (8) and its own 32 (a 16-byte data header and the
 #: 16-byte Poly1305 tag), which is where the 1420 every WireGuard
 #: implementation defaults to comes from.
+#: IPsec (#628): the outer header, UDP when a NAT is between (8), ESP's
+#: header (8), AES-GCM's IV (8), the trailer (up to 3 bytes of padding and
+#: 2) and the ICV (16) - the most AES-GCM costs. AES-CBC costs up to 20 more
+#: (a 16-byte IV, padding to 16 bytes).
 TUNNEL_OVERHEAD = {("gre", 4): 24, ("gre", 6): 44,
                    ("ipip", 4): 20, ("ipip", 6): 40,
-                   ("wireguard", 4): 60, ("wireguard", 6): 80}
+                   ("wireguard", 4): 60, ("wireguard", 6): 80,
+                   ("ipsec", 4): 65, ("ipsec", 6): 85}
+#: What IPsec adds inside a GRE tunnel's outer header when it protects one
+#: (transport mode): the same UDP, ESP, IV, trailer and ICV.
+IPSEC_TRANSPORT_OVERHEAD = 45
 #: The tunnel statements and what each is called in a refusal.
-TUNNEL_USAGE = ("tunnel mode <gre|ipip|wireguard> | tunnel source <address>"
-                " | tunnel destination <address> | tunnel underlay vrf <id>"
-                " | tunnel wireguard ...")
+TUNNEL_USAGE = ("tunnel mode <gre|ipip|wireguard|ipsec> | tunnel source "
+                "<address> | tunnel destination <address> | tunnel underlay "
+                "vrf <id> | tunnel wireguard ... | tunnel ipsec ... | "
+                "tunnel protection ipsec")
 #: A WireGuard tunnel's own statements (#627), `tunnel wireguard <word>`,
 #: and the key each is kept under in the tunnel's dict. ONE PEER PER TUNNEL:
 #: a tunnel is a point-to-point interface of the product, routed over like a
@@ -3960,9 +3972,13 @@ def new_tunnel() -> dict:
     """A tunnel nothing has been said about: no mode, no ends, table 0, and
     none of WireGuard's statements (#627) - which a GRE or IPIP tunnel
     carries empty, so its read-back compares equal."""
-    return {"mode": "", "source": "", "destination": "", "underlay": 0,
-            "port": 0, "private": "", "peer": "", "peer_port": 0,
-            "allowed": [], "keepalive": 0, "psk": ""}
+    import ipsec
+    t = {"mode": "", "source": "", "destination": "", "underlay": 0,
+         "port": 0, "private": "", "peer": "", "peer_port": 0,
+         "allowed": [], "keepalive": 0, "psk": ""}
+    # IPsec's (#628), empty the same way on every other tunnel.
+    t.update(ipsec.new_ipsec())
+    return t
 
 
 def _tunnel_address(value: str):
@@ -4023,6 +4039,19 @@ def tunnel_statement(tunnel: dict, w) -> str:
         return ""
     if what == "wireguard":
         return wireguard_statement(tunnel, val, neg)
+    if what == "ipsec":
+        import ipsec
+        return ipsec.ipsec_statement(tunnel, val, neg)
+    # GRE over IPsec (#628): a GRE tunnel protected by IPsec in transport
+    # mode, for a peer that expects GRE (docs/sdwan.md 4).
+    if what == "protection":
+        if neg:
+            tunnel["protection"] = ""
+            return ""
+        if val != ["ipsec"]:
+            return "expected: tunnel protection ipsec"
+        tunnel["protection"] = "ipsec"
+        return ""
     return f"expected: {TUNNEL_USAGE}"
 
 
@@ -4091,21 +4120,44 @@ def tunnel_error(tunnel: dict):
     by `commit check`: the dataplane takes a tunnel whole, with both ends
     and its kind, so one missing any of them is a statement it cannot hold.
     """
+    import ipsec
     wg = tunnel.get("mode") == "wireguard"
     said = [k for k, v in WG_WORDS.items() if tunnel.get(v)]
     if said and tunnel.get("mode") and not wg:
         return (f"tunnel wireguard {said[0]} on a {tunnel['mode']} tunnel",
                 "only a tunnel in mode wireguard takes the wireguard "
                 "statements")
+    if tunnel.get("protection") and tunnel.get("mode") not in ("", "gre"):
+        return (f"tunnel protection ipsec on a {tunnel['mode']} tunnel",
+                "protection is for GRE; an IPsec tunnel is 'tunnel mode "
+                "ipsec'")
+    isaid = ipsec.said(tunnel)
+    if isaid and tunnel.get("mode") and not ipsec.protected(tunnel):
+        return (f"tunnel ipsec {isaid[0]} on a {tunnel['mode']} tunnel",
+                "only 'tunnel mode ipsec', or a GRE tunnel with 'tunnel "
+                "protection ipsec', takes the ipsec statements")
     if wg:
         return wireguard_error(tunnel)
+    if tunnel.get("mode") == "ipsec":
+        # The far end is the SA's, not the interface's: a hub's tunnel to a
+        # branch behind NAT or on a dynamic address has no destination.
+        if not tunnel.get("source"):
+            return ("no tunnel source",
+                    "an IPsec tunnel is created with its source, the "
+                    "address IKE listens on")
+        if tunnel.get("destination"):
+            why = _tunnel_ends_error(tunnel)
+            if why:
+                return why
+        return ipsec.ipsec_error(tunnel)
     missing = [w for w in ("mode", "source", "destination")
                if not tunnel.get(w)]
     if missing:
         return (f"no tunnel {missing[0]}",
                 "a tunnel is created with its mode, its source and its "
                 "destination, and this one lacks " + ", ".join(missing))
-    return _tunnel_ends_error(tunnel)
+    return _tunnel_ends_error(tunnel) or (
+        ipsec.ipsec_error(tunnel) if ipsec.protected(tunnel) else None)
 
 
 def _tunnel_ends_error(tunnel: dict):
@@ -4166,6 +4218,11 @@ def tunnel_twins(tunnels: dict) -> list:
         t = tunnels[name]
         if not t.get("mode") or not t.get("source"):
             continue
+        if t["mode"] == "ipsec":
+            # An IPsec interface has no ends in the dataplane: its SAs
+            # carry them, so two never collide there (#628). The IKE
+            # daemon's own twins are ipsec.ipsec_twins().
+            continue
         keys = [(t["mode"], t["source"], t.get("destination"),
                  int(t.get("underlay") or 0))]
         if t["mode"] == "wireguard":
@@ -4193,7 +4250,36 @@ def tunnel_overhead(tunnel: dict) -> int:
     if not tunnel.get("mode") or not tunnel.get("source"):
         return 0
     family = 6 if ":" in tunnel["source"] else 4
-    return TUNNEL_OVERHEAD.get((tunnel["mode"], family), 0)
+    extra = IPSEC_TRANSPORT_OVERHEAD if tunnel.get("protection") == "ipsec" \
+        else 0
+    return TUNNEL_OVERHEAD.get((tunnel["mode"], family), 0) + extra
+
+
+def tunnel_encrypted(tunnel: dict) -> bool:
+    """Does `tunnel` encrypt what it carries: its mode does, or it is GRE
+    protected by IPsec (#628)?"""
+    return bool(TUNNEL_ENCRYPTED.get(tunnel.get("mode", ""))) or \
+        tunnel.get("protection") == "ipsec"
+
+
+def tunnel_dataplane(tunnel: dict) -> dict:
+    """
+    What of `tunnel` the dataplane holds (#628): every statement but the
+    IPsec ones, which only the IKE daemon reads - so a new preshared key,
+    proposal or identity rewrites strongSwan's configuration and leaves the
+    interface, its addresses and its routing alone. An `ipsec` tunnel is
+    VPP's IPsec interface, which has no ends of its own (its SAs carry
+    them): its source and destination are the IKE daemon's too.
+    """
+    import ipsec
+    # `protection` stays: a GRE tunnel that gains or loses it is made again,
+    # so that its protection - blocking, then negotiated - is never taken
+    # off a tunnel that keeps carrying traffic.
+    out = {k: v for k, v in tunnel.items()
+           if k not in ipsec.IPSEC_WORDS.values()}
+    if tunnel.get("mode") == "ipsec":
+        out["source"] = out["destination"] = ""
+    return out
 
 
 def tunnel_source_held(cfg, tunnel: dict) -> bool:
@@ -4232,7 +4318,17 @@ def tunnel_lines(tunnel: dict) -> list:
             out += [f" tunnel wireguard allowed-prefix {p}" for p in v or []]
         elif v:
             out.append(f" tunnel wireguard {word} {v}")
+    # IPsec's (#628), the preshared key whole for the same reason.
+    import ipsec
+    out += ipsec.ipsec_lines(tunnel)
     return out
+
+
+def _ipsec_conf(tunnels: dict) -> str:
+    """strongSwan's configuration for `tunnels` (ipsec.swanctl_conf), the
+    text a commit compares to tell whether it changed."""
+    import ipsec
+    return ipsec.swanctl_conf(tunnels)
 
 
 def ospf_on_interface(routing, ifname: str, addresses) -> tuple:
@@ -6553,8 +6649,12 @@ class Config:
         - ipip_add_tunnel and gre_tunnel_add_del take them at creation and
         have no update - so such a tunnel is deleted and created again.
         """
+        # What the dataplane holds of each (#628): an IPsec statement
+        # changed is strongSwan's configuration, not a rebuilt interface.
         return sorted(k for k, v in other.tunnels.items()
-                      if k in self.tunnels and self.tunnels[k] != v)
+                      if k in self.tunnels and
+                      tunnel_dataplane(self.tunnels[k])
+                      != tunnel_dataplane(v))
 
     def delta_to(self, other: "Config", rebuilt=None) -> dict:
         """
@@ -6841,6 +6941,10 @@ class Config:
             "member_del": member_del,
             "tunnel_add": tunnel_add,
             "tunnel_del": tunnel_del,
+            # IPsec (#628): strongSwan's configuration, written whole when
+            # what it is generated from changed.
+            "ipsec_changed": _ipsec_conf(self.tunnels)
+            != _ipsec_conf(other.tunnels),
             "mss_set": mss_set,
             "mss_del": mss_del,
             "lcp_set": lcp_set,

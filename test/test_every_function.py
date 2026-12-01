@@ -15,7 +15,7 @@ names is printed by name on every run.
 
 WHAT A FUNCTION IS, per language, measured against this tree:
 
-  python  every `def` the `ast` module finds in src/prismash/*.py and in the
+  python  every `def` the `ast` module finds in src/prismash/*.py, src/ike/*.py and in the
           scripts under appliance/ whose shebang names python3, methods and
           nested functions included, harness files (test_*) excluded.
   c       the plugin's own definition shape in src/plugins/bpa/*.c: a return
@@ -358,6 +358,13 @@ def python_files():
             first = fh.readline()
         if first.startswith(b"#!") and b"python" in first:
             out.append(p)
+    # The IKE container's daemon and its vici client (#628): shipped in the
+    # prisma-ike image, outside src/prismash because the VTY does not load
+    # them.
+    idir = os.path.join(REPO, "src", "ike")
+    if os.path.isdir(idir):
+        out += sorted(os.path.join(idir, f) for f in os.listdir(idir)
+                      if f.endswith(".py"))
     # The lab collector (#491): not shipped, and still the thing that answers
     # who held an address on the bench, so its functions are held to the
     # same rule as the product's.

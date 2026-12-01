@@ -284,6 +284,7 @@ Nothing you type reaches a shell: the box builds the argument list and executes 
 | `interface <name>` | enters the configuration of an interface, or creates a sub-interface, a loopback or a LACP bundle |
 | `interface tun<n>` — GRE and IPIP tunnels: mode, ends, underlay table | [GRE and IPIP tunnels](/s/wiki-en/doc/gre-and-ipip-tunnels-HVTdzZtzsV) |
 | `interface tun<n>` with `tunnel mode wireguard` — an encrypted tunnel: keys, peer, keepalive | [WireGuard tunnels](/s/wiki-en/doc/wireguard-tunnels-XwOVnIMyo2) |
+| `interface tun<n>` with `tunnel mode ipsec` — an IKEv2 tunnel for other vendors: keys, certificates, proposals | [IPsec tunnels](/s/wiki-en/doc/ipsec-tunnels-ldcUgBR7wA) |
 | `router static` | enters the static routes block |
 | `router bgp <AS>` / `router ospf [vrf <name>]` / `router ospf6` / `router isis <name>` | routing protocols (FRR) |
 | `rpki`  | origin validation: the caches this box queries |

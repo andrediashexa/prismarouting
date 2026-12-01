@@ -1195,8 +1195,9 @@ _SECRET = re.compile(r"^(\s*(?:no\s+)?neighbor\s+\S+\s+password)\s+.*$")
 #: A WireGuard tunnel's two secrets (#627): write-only to a client, as a
 #: neighbour's password is.
 _WG_SECRET = re.compile(
-    r"^(\s*(?:no\s+)?tunnel\s+wireguard\s+(?:private|preshared)-key)"
-    r"\s+\S.*$")
+    r"^(\s*(?:no\s+)?tunnel\s+(?:wireguard\s+(?:private|preshared)|"
+    r"ipsec\s+preshared)-key)\s+\S.*$")
+#: (#628) The same expression masks an IPsec tunnel's preshared key.
 
 
 def shown_lines(lines):
@@ -1677,7 +1678,7 @@ def tunnels_typed(cfg):
     encrypts - read only, false for GRE and IPIP, so a client can say what
     the box's own screens say.
     """
-    from config import TUNNEL_ENCRYPTED
+    from config import tunnel_encrypted
     import wgkeys
     # WireGuard's (#627): the private and preshared keys are WRITE-ONLY - a
     # client learns whether each is set, never the key - and the public key
@@ -1685,7 +1686,7 @@ def tunnels_typed(cfg):
     return [{"name": n, "mode": t["mode"], "source": t["source"],
              "destination": t["destination"],
              "underlay_vrf": int(t["underlay"] or 0),
-             "encrypted": bool(TUNNEL_ENCRYPTED.get(t["mode"], False)),
+             "encrypted": tunnel_encrypted(t),
              "listen_port": int(t.get("port") or 0),
              "peer_public_key": t.get("peer", ""),
              "peer_port": int(t.get("peer_port") or 0),
@@ -1693,8 +1694,31 @@ def tunnels_typed(cfg):
              "keepalive": int(t.get("keepalive") or 0),
              "private_key_set": bool(t.get("private")),
              "preshared_key_set": bool(t.get("psk")),
-             "public_key": wgkeys.public_key(t.get("private", ""))}
+             "public_key": wgkeys.public_key(t.get("private", "")),
+             **ipsec_typed(t)}
             for n, t in sorted(getattr(cfg, "tunnels", {}).items())]
+
+
+def ipsec_typed(t):
+    """
+    TunnelConfig's IPsec fields of tunnel `t` (#628). The preshared key is
+    WRITE-ONLY, as WireGuard's keys are: whether it is set, never the key.
+    A certificate and a CA are names in the box's store (`show ipsec pki`),
+    and their private key is in no configuration at all.
+    """
+    return {"ike_preshared_key_set": bool(t.get("ike_psk")),
+            "ike_certificate": t.get("ike_cert") or "",
+            "ike_ca": t.get("ike_ca") or "",
+            "ike_local_id": t.get("ike_local_id") or "",
+            "ike_remote_id": t.get("ike_remote_id") or "",
+            "ike_proposals": list(t.get("ike_proposals") or []),
+            "esp_proposals": list(t.get("esp_proposals") or []),
+            "ike_lifetime": int(t.get("ike_life") or 0),
+            "sa_lifetime": int(t.get("sa_life") or 0),
+            "dpd": int(-1 if t.get("dpd") is None else t.get("dpd", -1)),
+            "protection": t.get("protection") or "",
+            "ike_local_selectors": list(t.get("local_ts") or []),
+            "ike_remote_selectors": list(t.get("remote_ts") or [])}
 
 
 #: The system fields a typed edit may set, flattened: a nested setting is

@@ -987,6 +987,10 @@ VTY_MESSAGES = frozenset({
     "ip_route_add_del", "wireguard_interface_create",
     "wireguard_interface_delete", "wireguard_interface_dump",
     "wireguard_peer_add_v2", "wireguard_peers_v2_dump",
+    # IPsec (#628): the tunnel interface; its SAs are prisma-ike-sync's.
+    "ipsec_itf_create", "ipsec_itf_delete", "ipsec_itf_dump",
+    # and the blocking SAs it is protected by until IKE has agreed some.
+    "ipsec_sad_entry_add_v2", "ipsec_tunnel_protect_update",
 })
 
 #: The definition sections vpp_papi reads, and how a type is named in each.

@@ -611,6 +611,11 @@ def redact(lines):
               and w[2 + (w[:1] == ["no"])] in ("private-key",
                                                "preshared-key")):
             secret = 3 + (w[:1] == ["no"])
+        # An IPsec tunnel's preshared key (#628): with it anybody is either
+        # end to the other.
+        elif (w[w[:1] == ["no"]:][:3] == ["tunnel", "ipsec", "preshared-key"]
+              and len(w) >= 4 + (w[:1] == ["no"])):
+            secret = 3 + (w[:1] == ["no"])
         # RIP's own inline form. `ip rip authentication key-chain KC-CORE`
         # names a chain and must survive; only `string` carries the secret,
         # which is why the fourth word is named rather than assumed.

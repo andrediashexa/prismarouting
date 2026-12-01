@@ -86,7 +86,7 @@ TICK = 10
 #: for ListTransceivers is minutes, not seconds.
 CADENCE = {"link": 10, "bfd": 10, "bgp": 10, "collector": 10, "login": 10,
            "pool": 30, "transceiver": 60, "bng": 10, "radius": 10,
-           "trail": 60}
+           "trail": 60, "ipsec": 10}
 #: The kinds read from the dataplane, and from the routing daemons: within
 #: SETTLE of that component's start they are not compared.
 DATAPLANE_KINDS = ("link", "transceiver", "pool", "collector")
@@ -1310,10 +1310,78 @@ def collector_standing(cur):
 
 
 #: Each kind's standing conditions. Logins are records, not a state.
+# ------------------------------------------------------------------- IPsec
+
+def ipsec_reading(state):
+    """
+    The IKE daemon's sas.json (#628) as {tunnel: {"up", "peer", "failure",
+    "failure_t"}}: whether its IKE SA is established, the peer as seen,
+    and the last failed negotiation with its time. None for a state that
+    is missing or stale (the daemon did not answer: not "every tunnel
+    down"). Read from the file the daemon writes, never from charon's log.
+    """
+    import time as _t
+    if not state or _t.time() - float(state.get("at", 0)) > 30:
+        return None
+    tunnels = state.get("tunnels") or {}
+    out = {}
+    for name in sorted(set(state.get("configured") or []) | set(tunnels)):
+        t = tunnels.get(name) or {}
+        ike = [i for i in t.get("ike") or [] if i.get("state")
+               == "ESTABLISHED"]
+        f = t.get("failure") or {}
+        out[name] = {"up": bool(ike),
+                     "peer": (f"{ike[0].get('remote_host')}:"
+                              f"{ike[0].get('remote_port')}" if ike else ""),
+                     "failure": f.get("text", ""),
+                     "failure_t": int(f.get("t") or 0)}
+    return out
+
+
+def ipsec_changes(prev, cur):
+    """
+    What changed between two ipsec_reading()s: a tunnel whose IKE SA came
+    up (with the peer as seen - a hub learns a branch's address this way),
+    one whose IKE SA went (with its last failure, when there is one), and a
+    negotiation that failed since the last reading.
+    """
+    out = []
+    for name in sorted(set(prev) & set(cur)):
+        p, c = prev[name], cur[name]
+        base = {"key": "ipsec:" + name, "source": "routing", "kind": "ipsec",
+                "subject": name, "what": f"IPsec {name}",
+                "state": "up" if c["up"] else "down"}
+        if c["up"] and not p["up"]:
+            out.append(dict(base, severity="notice", reason="",
+                            text=f"IPsec {name}: IKE SA established with "
+                                 f"{c['peer']}"))
+        elif p["up"] and not c["up"]:
+            out.append(dict(base, severity="warning", reason=c["failure"],
+                            text=f"IPsec {name}: IKE SA gone"
+                            + (f": {c['failure']}" if c["failure"] and
+                               c["failure_t"] != p["failure_t"] else "")))
+        elif c["failure_t"] > p["failure_t"] and c["failure"]:
+            out.append(dict(base, severity="warning", reason=c["failure"],
+                            key="ipsec-failure:" + name,
+                            text=f"IPsec {name}: negotiation failed: "
+                                 f"{c['failure']}"))
+    return out
+
+
+def ipsec_standing(cur):
+    """A tunnel with no IKE SA at the watcher's first reading of a boot."""
+    return [{"key": "ipsec:" + n, "source": "routing", "kind": "ipsec",
+             "subject": n, "severity": "warning", "reason": c["failure"],
+             "text": f"IPsec {n} has no IKE SA"
+             + (f": {c['failure']}" if c["failure"] else "")}
+            for n, c in sorted(cur.items()) if not c["up"]]
+
+
 STANDING_OF = {"link": link_standing, "transceiver": module_standing,
                "bgp": bgp_standing, "bfd": bfd_standing,
                "pool": pool_standing, "collector": collector_standing,
-               "bng": bng_standing, "radius": radius_standing}
+               "bng": bng_standing, "radius": radius_standing,
+               "ipsec": ipsec_standing}
 
 
 def standing_due(stood, kind, boot, start, now):
@@ -1500,7 +1568,8 @@ COMPARE = {"link": (link_changes, True), "transceiver": (module_changes,
            "bgp": (bgp_changes, True), "bfd": (bfd_changes, True),
            "pool": (pool_changes, True), "collector": (collector_changes,
                                                        False),
-           "radius": (radius_changes, False)}
+           "radius": (radius_changes, False),
+           "ipsec": (ipsec_changes, False)}
 
 
 def tick(state, readings, starts, now, logins=None, record=None, run=None):
