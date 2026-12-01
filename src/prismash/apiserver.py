@@ -1267,6 +1267,10 @@ READERS = {
     "isis": lambda sh, a: isis_of(sh),
     "vrrp": lambda sh, a: vrrp_of(sh),
     "bundles": lambda sh, a: bundles_of(sh),
+    # #626: `show tunnel`'s reading, without the screen's own two keys.
+    "tunnels": lambda sh, a: [{k: v for k, v in r.items()
+                               if not k.startswith("_")}
+                              for r in sh.tunnels_data(a or "")],
     # The host's name as the prompt reads it (#516): one question to the
     # host's door. `show running-config | include ^hostname`, which this used
     # to ask, answered nothing on the X520 bench (0.148.4), and the whole
@@ -3358,6 +3362,7 @@ OTHER_FIELDS = {"system": ("system", "SystemConfig", False),
                 "vrfs": ("vrfs", "VrfDeviceConfig", True),
                 "vrrp": ("vrrp", "VrrpConfig", True),
                 "bundles": ("bundles", "BundleConfig", True),
+                "tunnels": ("tunnels", "TunnelConfig", True),
                 "cgnat_globals": ("cgnat_globals", "CgnatGlobalsConfig",
                                   False)}
 
@@ -3429,7 +3434,10 @@ def dict_from_msg(m):
 INTERFACE_KEYS = ("name", "kind", "description", "mtu", "shutdown", "ipv4",
                   "ipv6", "cgnat_role", "vrf", "linux_name", "vlan_outer",
                   "vlan_inner", "mac_address", "urpf", "router_advertisements",
-                  "pref64")
+                  "pref64",
+                  # #626: `tcp-mss`. Missing here, GetConfig answered 0 and
+                  # SetConfig dropped the field - lab/api-grpc.sh's phase 4.
+                  "tcp_mss")
 POOL_SCALARS = ("name", "block_size", "port_first", "port_last", "policy",
                 "mode", "max_blocks", "initial_allocation", "block_stride",
                 "reserve", "utilisation_alarm", "max_sessions",
@@ -4271,6 +4279,12 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
         def ListBundles(self, req, context):
             return pb.ListBundlesResponse(
                 bundles=[pb.Bundle(**r) for r in self._ask(context, "bundles")])
+
+        # not a unit: an rpc, driven by lab/api-grpc.sh.
+        def ListTunnels(self, req, context):
+            return pb.ListTunnelsResponse(
+                tunnels=[pb.Tunnel(**r)
+                         for r in self._ask(context, "tunnels", req.name)])
 
         # not a unit: an rpc, driven by lab/api-grpc.sh.
         def ListPolicies(self, req, context):

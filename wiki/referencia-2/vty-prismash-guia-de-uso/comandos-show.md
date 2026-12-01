@@ -611,6 +611,7 @@ Quien los verifica todos es el **autotest de arranque**, una vez por arranque, c
 | `show interface transceiver`, `show interface <nombre> transceiver` | el módulo de cada puerto: identidad, temperatura, tensión, bias, potencias de TX y RX y los límites del módulo (arriba) |
 | `show hardware` | las placas de red físicas del equipo, con dirección PCI, driver, enlace y **cuál de ellas lleva la ruta por defecto** |
 | `show lacp` | los bundles LACP: cada miembro y si está en el bundle |
+| `show tunnel [<túnel>]` | los túneles: tipo, extremos, tablas, MTU, MSS, y si cifran - GRE e IPIP aparecen como `NOT ENCRYPTED` |
 | `show system cpu` | qué núcleos hacen qué: lo configurado y lo vigente |
 | `show system cpu cores` | cada CPU lógica, una por línea: socket, núcleo, nodo NUMA, hermanos de HT, el plano al que sirve en este arranque (plano de control, hilo principal, worker N o ninguno) y cuán ocupada está, con el steal aparte, medido en un segundo. Una CPU donde un hilo del VPP hace polling marca `polling` — aparece cerca del 100% ocupada sin importar lo que reenvíe — y, en un worker, el busy del propio VPP al lado, que es la carga real |
 | `show system memory` | la RAM por rol: lo configurado y lo vigente |

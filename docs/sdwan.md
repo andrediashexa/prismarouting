@@ -2,9 +2,12 @@
 
 ## TL;DR
 
-A plan, not a feature: **nothing described here is built**
+A plan, built one sub-issue at a time
 ([#624](https://github.com/andrediashexa/hexarouting/issues/624), asked for on
-2026-11-30). Prisma Routing will connect a company's headquarters and branches
+2026-11-30): the tunnel as an interface - GRE and IPIP, its underlay table
+and its pair into Linux - shipped in 0.156.10
+([#626](https://github.com/andrediashexa/hexarouting/issues/626),
+docs/routing.md *Tunnels*); **nothing encrypted is built yet**. Prisma Routing will connect a company's headquarters and branches
 with **route-based IPsec IKEv2** (any vendor) and **WireGuard**, run **eBGP**
 inside the tunnels with BFD, and move traffic off a link whose measured loss,
 latency or jitter breaks a threshold. Each box is configured on its own; there
@@ -435,7 +438,7 @@ These bind each sub-issue and are not a phase of their own.
 | # | Issue | Delivers | After |
 |---|---|---|---|
 | 1 | [#625](https://github.com/andrediashexa/hexarouting/issues/625) | Measurements: engines, IKE choice, routing and VRFs over tunnels, CGNAT interaction | - |
-| 2 | [#626](https://github.com/andrediashexa/hexarouting/issues/626) | Tunnel interfaces and underlay/overlay VRFs | 1 |
+| 2 | [#626](https://github.com/andrediashexa/hexarouting/issues/626) | Tunnel interfaces and underlay/overlay VRFs - **delivered in 0.156.10** (GRE and IPIP; docs/routing.md, *Tunnels*) | 1 |
 | 3 | [#627](https://github.com/andrediashexa/hexarouting/issues/627) | WireGuard | 2 |
 | 4 | [#628](https://github.com/andrediashexa/hexarouting/issues/628) | IPsec IKEv2 | 2 |
 | 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs | 3 or 4 |

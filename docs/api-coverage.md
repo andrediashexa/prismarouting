@@ -21,10 +21,10 @@
 
 | Class | Commands |
 |---|---|
-| typed | 848 |
+| typed | 964 |
 | text | 4 |
 | none | 0 |
-| n/a | 58 |
+| n/a | 59 |
 
 Configuration statements are counted one per grammar path. Every one
 is written as the line it is at the prompt, at the level `path`
@@ -192,6 +192,7 @@ screen as text, for a console.
 | `show snmp mib` | typed | OperationalService.GetSnmpFile (KIND_MIB) | every account | the file, with the enterprise number in it |
 | `show snmp zabbix-template` | typed | OperationalService.GetSnmpFile (KIND_ZABBIX_TEMPLATE) | every account | the JSON Zabbix 7.0 imports |
 | `show lacp` | typed | OperationalService.ListBundles | every account |  |
+| `show tunnel [<tunnel>]` | typed | OperationalService.ListTunnels | every account | #626 |
 | `show policy [<policy> \| route <prefix>]` | typed | OperationalService.ListPolicies / GetPolicyCounters / TestPolicy | every account |  |
 | `show system cpu [cores]` | typed | OperationalService.GetSystem | every account | worker_load per worker; `cores`: cpu_topology, cpu_usage per CPU and cpu_cores_text, GetHistory cpus (#598) |
 | `show system memory` | typed | OperationalService.GetSystem | every account | memory_total/used/hugepages bytes |
@@ -736,6 +737,7 @@ Entered with `interface <name>`; `EditRequest.path` = `["interface <name>"]`; ch
 | `vrf <1-4294967295>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `linux-name <name>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `mac-address <xx:xx:xx:xx:xx:xx>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `ipv4 address <A.B.C.D/M>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
@@ -786,6 +788,7 @@ Entered with `interface <name>`; `EditRequest.path` = `["interface <name>"]`; ch
 | `no vrf <1-4294967295>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no linux-name <name>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no mac-address <xx:xx:xx:xx:xx:xx>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no ipv4 address <A.B.C.D/M>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
@@ -853,6 +856,7 @@ Entered with `interface bond<n>`; `EditRequest.path` = `["interface bond<n>"]`; 
 | `load-balance l2` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area bundles: read as fields since 0.149.24; written as lines - written as lines, read as fields |
 | `load-balance l23` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area bundles: read as fields since 0.149.24; written as lines - written as lines, read as fields |
 | `load-balance l34` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area bundles: read as fields since 0.149.24; written as lines - written as lines, read as fields |
+| `tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `ipv4 address <A.B.C.D/M>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
@@ -911,6 +915,128 @@ Entered with `interface bond<n>`; `EditRequest.path` = `["interface bond<n>"]`; 
 | `no load-balance l2` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area bundles: read as fields since 0.149.24; written as lines - written as lines, read as fields |
 | `no load-balance l23` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area bundles: read as fields since 0.149.24; written as lines - written as lines, read as fields |
 | `no load-balance l34` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area bundles: read as fields since 0.149.24; written as lines - written as lines, read as fields |
+| `no tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no ipv4 address <A.B.C.D/M>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no ip ospf area <area>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf cost <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf network point-to-point` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf network broadcast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf hello-interval <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf dead-interval <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf priority <0-255>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf authentication message-digest` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf authentication null` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf authentication-key <key>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf message-digest-key <1-255> md5 <key>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf passive` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf bfd [profile <name>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip ospf mtu-ignore` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ip router isis <isis-instance>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis circuit-type level-1` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis circuit-type level-2-only` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis circuit-type level-1-2` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis network point-to-point` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis metric <0-16777215> [level-1\|level-2]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis passive` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis hello-interval <1-600>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis hello-multiplier <2-100>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis password [clear\|md5] <password>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no isis bfd [profile <name>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ipv6 address <X:X::X:X/M>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no ipv6 nd suppress-ra` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no ipv6 nd nat64 [<X:X::X:X/M>]` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no ipv6 ospf6 area <area>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ipv6 ospf6 cost <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ipv6 ospf6 network point-to-point` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ipv6 ospf6 network broadcast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ipv6 ospf6 passive` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ipv6 ospf6 bfd [profile <name>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ipv6 ospf6 mtu-ignore` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no ipv6 router isis <isis-instance>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `no shutdown` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no mtu <576-9216>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no urpf strict` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no urpf loose` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no urpf off` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no vrrp <1-255> address <A.B.C.D \| X:X::X:X> \| <1-255> priority <1-254> \| <1-255> track <interface> decrement <1-254>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area vrrp: read as fields since 0.149.24; written as lines - written as lines, read as fields |
+
+## Configuration: interface (tunnel)
+
+Entered with `interface tun<n>`; `EditRequest.path` = `["interface tun<n>"]`; changed by: administrator.
+
+*the shared statements are typed through GetConfig/SetConfig; tunnel is lines, read in area tunnels.*
+
+| Statement | Class | API | Notes |
+|---|---|---|---|
+| `description <text>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `vlan <1-4094> [inner <1-4094>]` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `vrf <1-4294967295>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `linux-name <name>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `mac-address <xx:xx:xx:xx:xx:xx>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `tunnel mode gre` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel mode ipip` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel source <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel destination <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel underlay vrf <0-4294967295>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `ipv4 address <A.B.C.D/M>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `ip ospf area <area>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf cost <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf network point-to-point` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf network broadcast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf hello-interval <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf dead-interval <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf priority <0-255>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf authentication message-digest` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf authentication null` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf authentication-key <key>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf message-digest-key <1-255> md5 <key>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf passive` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf bfd [profile <name>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip ospf mtu-ignore` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ip router isis <isis-instance>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis circuit-type level-1` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis circuit-type level-2-only` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis circuit-type level-1-2` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis network point-to-point` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis metric <0-16777215> [level-1\|level-2]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis passive` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis hello-interval <1-600>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis hello-multiplier <2-100>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis password [clear\|md5] <password>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `isis bfd [profile <name>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ipv6 address <X:X::X:X/M>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `ipv6 nd suppress-ra` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `ipv6 nd nat64 [<X:X::X:X/M>]` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `ipv6 ospf6 area <area>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ipv6 ospf6 cost <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ipv6 ospf6 network point-to-point` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ipv6 ospf6 network broadcast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ipv6 ospf6 passive` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ipv6 ospf6 bfd [profile <name>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ipv6 ospf6 mtu-ignore` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `ipv6 router isis <isis-instance>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `shutdown` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `mtu <576-9216>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `urpf strict` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `urpf loose` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `urpf off` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `vrrp <1-255> address <A.B.C.D \| X:X::X:X> \| <1-255> priority <1-254> \| <1-255> track <interface> decrement <1-254>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area vrrp: read as fields since 0.149.24; written as lines - written as lines, read as fields |
+| `exit` | n/a | - | the session's |
+| `no description <text>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no vrf <1-4294967295>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no linux-name <name>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no mac-address <xx:xx:xx:xx:xx:xx>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
+| `no tunnel mode gre` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel mode ipip` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel source <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel destination <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel underlay vrf <0-4294967295>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no ipv4 address <A.B.C.D/M>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |

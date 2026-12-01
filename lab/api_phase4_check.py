@@ -27,7 +27,7 @@ from prisma.v1 import prisma_pb2 as pb, prisma_pb2_grpc as rpc  # noqa: E402
 CERTS, TARGET = sys.argv[2], sys.argv[3]
 PHASE4 = ["system", "users", "snmp_users", "policy", "route_maps",
           "frr_lists", "rpki", "routing_attachments", "vrfs", "vrrp",
-          "bundles", "cgnat_globals"]
+          "bundles", "tunnels", "cgnat_globals"]
 
 
 def channel(who):
@@ -266,7 +266,51 @@ def check_schema_covers_running():
            f"words {words[:3]} choices {choices[:3]}")
 
 
+def check_tunnel():
+    """#626: a tunnel staged as lines is read back as fields - its kind on
+    InterfaceConfig, its own statements as TunnelConfig, not encrypted -
+    a clamp is written as InterfaceConfig.tcp_mss, and ListTunnels answers
+    (empty on this box, whose dataplane has no tunnel)."""
+    def mssreq(cid):
+        return pb.SetConfigRequest(
+            candidate_id=cid, fields=["tcp_mss"],
+            interface=pb.InterfaceConfig(name="tun7", tcp_mss=1360))
+    cid, t, text, replies = staged([
+        (["interface tun7"], ["tunnel mode gre", "tunnel source 192.0.2.1",
+                              "tunnel destination 192.0.2.2",
+                              "tunnel underlay vrf 10",
+                              "ipv4 address 10.77.0.1/30"])], [mssreq])
+    try:
+        tl = lines_of(text)
+        tu = [x for x in t.tunnels if x.name == "tun7"]
+        ifc = [x for x in t.interfaces if x.name == "tun7"]
+        ops = rpc.OperationalServiceStub(root)
+        listed = ops.ListTunnels(pb.ListTunnelsRequest(), timeout=30)
+        checks = {
+            "TunnelConfig tun7: gre, its ends and table, not encrypted":
+                bool(tu) and tu[0].mode == "gre"
+                and tu[0].source == "192.0.2.1"
+                and tu[0].destination == "192.0.2.2"
+                and tu[0].underlay_vrf == 10 and not tu[0].encrypted,
+            "InterfaceConfig tun7: kind tunnel, its address, the clamp":
+                bool(ifc) and ifc[0].kind == "tunnel"
+                and list(ifc[0].ipv4) == ["10.77.0.1/30"]
+                and ifc[0].tcp_mss == 1360,
+            "SetConfig tcp_mss staged `tcp-mss 1360`, in the text":
+                list(replies[0].lines) == ["tcp-mss 1360"]
+                and "tcp-mss 1360" in tl and "tunnel mode gre" in tl,
+            "ListTunnels answers from the dataplane: none here":
+                not any(x.name == "tun7" for x in listed.tunnels),
+        }
+        bad = [k for k, v in checks.items() if not v]
+        result("phase4-tunnel", not bad, f"failed: {bad}" if bad else
+               "TunnelConfig, InterfaceConfig kind and tcp_mss, ListTunnels")
+    finally:
+        close(cid)
+
+
 run("phase4-schema-covers-running", check_schema_covers_running)
+run("phase4-tunnel", check_tunnel)
 run("phase4-running-read", check_running_read)
 run("phase4-candidate-read", check_staged_read)
 run("phase4-typed-edits", check_typed_edits)

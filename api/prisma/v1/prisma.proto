@@ -401,7 +401,8 @@ message GetConfigRequest {
   string candidate_id = 1;
   // "interfaces", "pools", "logging", and the routing half (#558 phase 3):
   // "static", "bgp", "ospf", "ospf6", "isis", "interface_routing"; the
-  // BNG's (#597): "pppoe" and "aaa". Empty is every area.
+  // BNG's (#597): "pppoe" and "aaa"; the tunnels (#626): "tunnels". Empty
+  // is every area.
   repeated string areas = 2;
 }
 
@@ -409,7 +410,8 @@ message GetConfigRequest {
 // default is a statement the block does not have.
 message InterfaceConfig {
   string name = 1;
-  // "port", "loopback", "bundle" or "subinterface" (read only).
+  // "port", "loopback", "bundle", "tunnel" or "subinterface" (read only).
+  // A tunnel's own statements are its TunnelConfig (area "tunnels").
   string kind = 2;
   string description = 3;
   // 0: no `mtu` statement, the box's default.
@@ -436,6 +438,10 @@ message InterfaceConfig {
   // as PREF64 (RFC 8781), RFC 5952 form, sorted. Each must be a NAT64
   // pool's nat64-prefix, and router_advertisements must be true.
   repeated string pref64 = 16;
+  // `tcp-mss <n>` (#626): the MSS a TCP handshake crossing the interface is
+  // lowered to, both ways, 536-9000; IPv6 handshakes get 20 less. 0: no
+  // statement, nothing clamped.
+  uint32 tcp_mss = 17;
 }
 
 message PortForwardConfig {
@@ -628,6 +634,8 @@ message TypedConfig {
   // authorization client's secret are `password_set` / `secret_set`.
   PppoeConfig pppoe = 31;
   AaaConfig aaa = 32;
+  // The tunnels (#626), area "tunnels".
+  repeated TunnelConfig tunnels = 33;
 }
 
 // The `pppoe` block (#597). A field at its default is a statement the block
@@ -1138,6 +1146,26 @@ message BundleConfig {
   string hash = 5;
 }
 
+// A tunnel (#626): the `tunnel` statements of an `interface tun<n>` block.
+// Everything else about it - addresses, vrf (the overlay's table), mtu,
+// tcp_mss, shutdown - is its InterfaceConfig, kind "tunnel". Read as fields
+// (GetConfig area "tunnels"), written as lines through Edit.
+message TunnelConfig {
+  string name = 1;
+  // "gre" or "ipip"; "" while the block has no `tunnel mode`.
+  string mode = 2;
+  // The outer packets' addresses, canonical (RFC 5952 for IPv6); "" while
+  // not set. A tunnel is created only with both, of one family.
+  string source = 3;
+  string destination = 4;
+  // `tunnel underlay vrf`: the table the outer packets are routed in. 0 is
+  // the default table and no statement.
+  uint32 underlay_vrf = 5;
+  // Read only: whether the mode encrypts what it carries. False for "gre"
+  // and "ipip", which the box's screens call NOT ENCRYPTED.
+  bool encrypted = 6;
+}
+
 // A static route. Top level is `router static` on the VTY's screens, with
 // the description this box keeps for it; `vrf` set is a VRF's own route.
 message StaticRouteConfig {
@@ -1588,6 +1616,9 @@ service OperationalService {
   rpc ListIsisAdjacencies(ListIsisAdjacenciesRequest) returns (ListIsisAdjacenciesResponse);
   rpc ListVrrp(ListVrrpRequest) returns (ListVrrpResponse);
   rpc ListBundles(ListBundlesRequest) returns (ListBundlesResponse);
+  // The tunnels (#626): `show tunnel`, what each is, its state and what it
+  // costs a packet - and whether it encrypts.
+  rpc ListTunnels(ListTunnelsRequest) returns (ListTunnelsResponse);
   // Routing policy (#538). Every policy-statement the box runs, with its
   // terms, its text as typed under `policy-options` and where it is
   // applied: `show policy`.
@@ -3591,6 +3622,45 @@ message Bundle {
 
 message ListBundlesResponse {
   repeated Bundle bundles = 1;
+}
+
+message ListTunnelsRequest {
+  // Empty is every tunnel; set, that one ("tun0").
+  string name = 1;
+}
+
+// A tunnel as the dataplane has it (#626), read back like `show tunnel`.
+// Its configuration is TunnelConfig and InterfaceConfig; this is what is.
+message Tunnel {
+  string name = 1;
+  // "gre" or "ipip".
+  string mode = 2;
+  string source = 3;
+  string destination = 4;
+  // The table the outer packets are routed in; 0 is the default table.
+  uint32 underlay_vrf = 5;
+  // False for "gre" and "ipip": what the tunnel carries crosses the
+  // underlay in clear. The box's screens say NOT ENCRYPTED.
+  bool encrypted = 6;
+  // "up" or "down", as `show interface` says it.
+  string state = 7;
+  // Addresses with prefix length, both families.
+  repeated string addresses = 8;
+  // The tunnel's L3 MTU, and what it adds to every packet on the underlay
+  // (24 bytes for GRE over IPv4, 20 for IPIP; 44 and 40 over IPv6).
+  uint32 mtu = 9;
+  uint32 overhead_bytes = 10;
+  // The IPv4 MSS clamp (`tcp-mss`); 0: none. IPv6's is 20 less.
+  uint32 tcp_mss = 11;
+  // The names of its linux_cp pair, as `show interface`'s Linux column.
+  string linux_name = 12;
+  // True on a box with a CGNAT pool: a subscriber's traffic into the tunnel
+  // is translated unless the pool has `bypass destination` for the far side.
+  bool cgnat_translates = 13;
+}
+
+message ListTunnelsResponse {
+  repeated Tunnel tunnels = 1;
 }
 
 message ListPoliciesRequest {}

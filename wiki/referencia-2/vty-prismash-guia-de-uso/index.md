@@ -282,6 +282,7 @@ Nada de lo que usted escribe llega a un shell: el equipo arma la lista de argume
 |---------|----------|
 | `nat`   | entra en la jerarquía de NAT; dentro de ella, `cgnat` contiene pools, logging, timeouts y la memoria del CGNAT, y `nat64` contiene los pools NAT64 |
 | `interface <nombre>` | entra en la configuración de una interfaz, o crea una subinterfaz, un loopback o un bundle LACP |
+| `interface tun<n>` — túneles GRE e IPIP: modo, extremos, tabla de abajo | [Túneles GRE e IPIP](/s/wiki-es/doc/tuneles-gre-e-ipip-yWOBnXRzat) |
 | `router static` | entra en el bloque de rutas estáticas |
 | `router bgp <AS>` / `router ospf [vrf <nombre>]` / `router ospf6` / `router isis <nombre>` | protocolos de enrutamiento (FRR) |
 | `rpki`  | validación de origen: las cachés que consulta este equipo |
@@ -500,6 +501,7 @@ prisma# [edit interface enp1s0] ?
   replace      a regular expression substituted across this level
   show         display information
   shutdown     take the interface administratively down
+  tcp-mss      lower the MSS of TCP handshakes crossing this interface, both ways; IPv6 gets 20 less
   top          go to the top of the configuration
   traceroute   the path to a host, one row per hop
   up           go up one level, or <n> levels

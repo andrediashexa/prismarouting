@@ -65,6 +65,11 @@ from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
                     is_static_route, static_route, static_route_key,
                     _address_family_error, _is_loopback, _is_lcp_tap, is_card_name,
                     _is_bundle, new_bundle, bundle_statement,
+                    _is_tunnel, new_tunnel, tunnel_statement, tunnel_error,
+                    _tunnel_address, tunnel_source_held, tunnel_twins,
+                    tunnel_overhead, TUNNEL_MODES, TUNNEL_ENCRYPTED,
+                    TUNNEL_MAX, tcp_mss_error, IFACE_MSS_MIN, IFACE_MSS_MAX,
+                    IFACE_MSS_V6_LESS,
                     prefix_error, prefix6_error, nat64_prefix_error,
                     pref64_value, pref64_remove, pref64_sorted,
                     with_pref64, take_pref64,
@@ -1803,6 +1808,72 @@ def hot_card_notes(names, path=None):
             "moves it to DPDK"]
 
 
+def tunnel_kind(tunnel):
+    """
+    What a tunnel is, in the words every screen that shows one uses (#626):
+    `gre, NOT ENCRYPTED`. docs/sdwan.md section 4 says an unencrypted tunnel
+    MUST be named as one where it is shown: what it carries crosses the
+    underlay in clear, which on a private circuit is the design and on the
+    internet is a finding.
+    """
+    mode = tunnel.get("mode") or "no mode"
+    if not tunnel.get("mode"):
+        return mode
+    return mode + ("" if TUNNEL_ENCRYPTED.get(mode) else ", NOT ENCRYPTED")
+
+
+def tunnel_notes(names, tunnels):
+    """
+    The rows `show interface` prints under its count for the tunnels among
+    `names` (#626), one each, saying what each is - an unencrypted one says
+    so on the screen read most often - and pointing at `show tunnel`.
+    """
+    shown = [n for n in sorted(names) if n in tunnels]
+    return [f"  {n}: tunnel, {tunnel_kind(tunnels[n])}; 'show tunnel' says "
+            f"more" for n in shown]
+
+
+def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False):
+    """
+    `show tunnel`'s rows for one tunnel (#626): its kind, ends and tables,
+    and what it costs a packet. `state` is the `show interface` entry
+    (routes.parse_interfaces) when the dataplane has the tunnel, None when
+    it does not; `mss` its clamp, 0 for none; `cgnat` whether this box
+    translates, which is when traffic sent into the tunnel by a subscriber
+    is translated unless a pool exempts it - measured for #625 on all
+    twelve rows of lab/sdwan-cgnat.sh.
+    """
+    out = [f"  {name}  {tunnel_kind(tunnel)}",
+           f"    source        {tunnel.get('source') or '-'}",
+           f"    destination   {tunnel.get('destination') or '-'}",
+           f"    underlay vrf  {tunnel.get('underlay') or '0 (default)'}"]
+    if state is None:
+        out.append("    state         not on the dataplane")
+    else:
+        out.append(f"    state         {state['state']}")
+        out.append(f"    addresses     "
+                   f"{', '.join(state['addresses']) or '-'}")
+        over = tunnel_overhead(tunnel)
+        mtu = state.get("mtu")
+        if over and is_number(str(mtu)):
+            out.append(f"    mtu           {mtu}, {int(mtu) + over} on the "
+                       f"underlay ({over} bytes of {tunnel['mode']})")
+        else:
+            out.append(f"    mtu           {mtu}")
+        if state.get("host"):
+            out.append(f"    linux         {state['host']}")
+    out.append(f"    tcp-mss       {mss or 'not clamped'}")
+    if tunnel.get("mode") and not TUNNEL_ENCRYPTED.get(tunnel["mode"]):
+        out.append("    encryption    none: what this tunnel carries crosses "
+                   "the underlay in clear")
+    if cgnat:
+        out.append("    cgnat         a subscriber's traffic into this tunnel "
+                   "is translated")
+        out.append("                  unless the pool has 'bypass "
+                   "destination <far side>'")
+    return out
+
+
 def version_tuple(text):
     """
     (X, Y, Z) out of the front of `text`, or None when it is not one.
@@ -2345,8 +2416,9 @@ HINT_NOTES = {
     ARG_INTERFACE_NEW:
         "a name this box has not got is how one is made: <parent>.<tag> "
         "creates a VLAN sub-interface - its parent has to exist - "
-        "loop<n> creates a loopback, and ae<n> an LACP bundle. Anything else "
-        "is refused at the commit, naming what the box has.",
+        "loop<n> creates a loopback, ae<n> an LACP bundle and tun<n> a "
+        "tunnel. Anything else is refused at the commit, naming what the box "
+        "has.",
 }
 #: The card as LINUX names it, which is a different question from
 #: ARG_INTERFACE and has to be: before the dataplane has been given a card it
@@ -2635,6 +2707,9 @@ SHOW = {
                             "enterprise number filled in, to import", None)}),
     "lacp": ("LACP bundles: each member and whether it is in the bundle",
              None),
+    # #626: what each tunnel is and costs, an unencrypted one said as such.
+    "tunnel": ("tunnels: kind, ends, tables, and whether they encrypt",
+               "[<tunnel>]"),
     "policy": ("routing policies: each one, its terms, where it is "
                "applied; named, what each term matched; route <prefix>, "
                "which decided it", "[<policy> | route <prefix>]"),
@@ -2981,6 +3056,26 @@ INTERFACE_BLOCK = {
     "load-balance": ("how flows are spread over the members", {
         "l2": ("by MAC", None), "l23": ("by MAC and IP", None),
         "l34": ("by IP and port, the default", None)}),
+    # A tunnel's own statements (#626), taken on `interface tun<n>`. The
+    # mode says what the tunnel is, and an unencrypted one says so here
+    # first, where it is chosen.
+    "tunnel": ("this tunnel's kind, its two ends, and the table its outer "
+               "packets use", {
+        "mode": ("what the tunnel is", {
+            "gre": ("GRE (RFC 2784), NOT encrypted", None),
+            "ipip": ("IP in IP (RFC 2003), NOT encrypted", None)}),
+        "source": ("this box's end: the outer packets' source address",
+                   "<A.B.C.D | X:X::X:X>"),
+        "destination": ("the far end's address", "<A.B.C.D | X:X::X:X>"),
+        "underlay": ("where the outer packets are routed", {
+            "vrf": ("the table the outer packets use, apart from the one "
+                    "the tunnel's own addresses are in; unset is table 0",
+                    ARG_VRF_ID)})}),
+    # Any interface's (#626): the clamp a tunnel needs, and a PPPoE or a
+    # VLAN might.
+    "tcp-mss": ("lower the MSS of TCP handshakes crossing this interface, "
+                "both ways; IPv6 gets 20 less",
+                f"<{IFACE_MSS_MIN}-{IFACE_MSS_MAX}>"),
     "cgnat": ("this interface's side of the CGNAT", {
         "inside": ("subscribers arrive here", None),
         "outside": ("translated traffic leaves here", None)}),
@@ -3063,6 +3158,8 @@ INTERFACE_DATAPLANE = (
     ("member",),
     ("lacp",),
     ("load-balance",),
+    ("tunnel",),
+    ("tcp-mss",),
     ("cgnat",),
     ("ipv6", "nd", "suppress-ra"),
     ("ipv6", "nd", "nat64"),
@@ -3107,10 +3204,42 @@ INTERFACE_BLOCK["no"] = ("remove a statement from this interface",
 #: An interface that is not a bundle: the same block without a bundle's own
 #: statements (#455), which are refused there.
 BUNDLE_ONLY = ("member", "lacp", "load-balance")
-PORT_BLOCK = {k: v for k, v in INTERFACE_BLOCK.items() if k not in BUNDLE_ONLY}
-PORT_BLOCK["no"] = (INTERFACE_BLOCK["no"][0],
-                    {k: v for k, v in INTERFACE_BLOCK["no"][1].items()
-                     if k not in BUNDLE_ONLY})
+#: And a tunnel's (#626), offered on `interface tun<n>` alone.
+TUNNEL_ONLY = ("tunnel",)
+
+
+def block_without(words):
+    """INTERFACE_BLOCK without `words`, in its statements and under `no`."""
+    out = {k: v for k, v in INTERFACE_BLOCK.items() if k not in words}
+    out["no"] = (INTERFACE_BLOCK["no"][0],
+                 {k: v for k, v in INTERFACE_BLOCK["no"][1].items()
+                  if k not in words})
+    return out
+
+
+PORT_BLOCK = block_without(BUNDLE_ONLY + TUNNEL_ONLY)
+BUNDLE_BLOCK = block_without(TUNNEL_ONLY)
+TUNNEL_BLOCK = block_without(BUNDLE_ONLY)
+
+
+def created_by_naming(name):
+    """
+    Is `name` an interface a configuration CREATES by naming it - and so one
+    `no interface` removes: a sub-interface, a loopback, a bundle (#455) or
+    a tunnel (#626). A physical port is none of them.
+    """
+    return bool(name) and ("." in name or _is_loopback(name)
+                           or _is_bundle(name) or _is_tunnel(name))
+
+
+def interface_grammar(name):
+    """The block `interface <name>` offers: a bundle's, a tunnel's, or a
+    port's - which is every other interface's."""
+    if _is_bundle(name):
+        return BUNDLE_BLOCK
+    if _is_tunnel(name):
+        return TUNNEL_BLOCK
+    return PORT_BLOCK
 
 
 def dataplane_statement(words):
@@ -3955,6 +4084,7 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "addr_add", "addr_del", "subif_add", "subif_del", "vrf_set",
                "loopback_add", "loopback_del", "lcp_set", "lcp_del",
                "bundle_add", "bundle_del", "member_add", "member_del",
+               "tunnel_add", "tunnel_del", "mss_set", "mss_del",
                "mac_set", "ra_on", "ra_off")
 
 
@@ -5812,10 +5942,10 @@ def block_grammar(block, words):
     if block.strip() == STATIC_BLOCK:
         return STATIC_BLOCK_GRAMMAR
     if block.startswith("interface "):
-        # A bundle's own statements only in a bundle (#455).
-        if len(block.split()) > 1 and _is_bundle(block.split()[1]):
-            return INTERFACE_BLOCK
-        return PORT_BLOCK
+        # A bundle's own statements only in a bundle (#455), and a tunnel's
+        # only in a tunnel (#626).
+        return interface_grammar(block.split()[1] if len(block.split()) > 1
+                                 else "")
     if block.strip() == "rpki":
         return RPKI_BLOCK
     if block.strip() == BFD_BLOCK_WORD:
@@ -10272,6 +10402,8 @@ class Shell:
         cfg.linux_names = self.device_linux_names()
         cfg.loopbacks = self.device_loopbacks()
         cfg.bundles = self.device_bundles()
+        cfg.tunnels = self.device_tunnels()
+        cfg.tcp_mss = self.device_tcp_mss()
         cfg.admin_down = self.device_admin_down()
         cfg.ra_enabled = self.device_ra_enabled()
         cfg.vrrp = self.device_vrrp()
@@ -12381,6 +12513,164 @@ class Shell:
             out[name] = b
         return out
 
+    #: A tunnel's mode as the dataplane's messages have it (#626): the dump
+    #: that lists that kind, and the field its underlay table is read from.
+    TUNNEL_DUMPS = {"ipip": ("ipip_tunnel_dump", "table_id"),
+                    "gre": ("gre_tunnel_dump", "outer_table_id")}
+
+    @staticmethod
+    def tunnel_message(ifname, tunnel, is_add=True):
+        """
+        (message, arguments) that create `tunnel` as `ifname` (#626) - or,
+        for GRE, delete it, since gre_tunnel_add_del finds a tunnel by its
+        ends and table and not by its index.
+
+        At the INSTANCE the name carries, so VPP's own name for it is ipip3
+        or gre3 for tun3, and P2P with no flags: the outer header copies
+        nothing from the inner one, which is what #625 measured routing over.
+        """
+        inst = int(ifname[3:])
+        if tunnel["mode"] == "ipip":
+            return "ipip_add_tunnel", {"tunnel": {
+                "instance": inst, "src": tunnel["source"],
+                "dst": tunnel["destination"], "sw_if_index": 0,
+                "table_id": int(tunnel["underlay"]),
+                "flags": "TUNNEL_API_ENCAP_DECAP_FLAG_NONE",
+                "mode": "TUNNEL_API_MODE_P2P", "dscp": "IP_API_DSCP_CS0"}}
+        return "gre_tunnel_add_del", {"is_add": is_add, "tunnel": {
+            "type": "GRE_API_TUNNEL_TYPE_L3", "mode": "TUNNEL_API_MODE_P2P",
+            "flags": "TUNNEL_API_ENCAP_DECAP_FLAG_NONE", "session_id": 0,
+            "instance": inst, "outer_table_id": int(tunnel["underlay"]),
+            "sw_if_index": 0, "src": tunnel["source"],
+            "dst": tunnel["destination"]}}
+
+    def create_tunnel(self, ifname, tunnel):
+        """
+        A tunnel (#626): its underlay table made if it is not there, the
+        tunnel at the instance its name carries, and RENAMED to tun<n> - for
+        the reason a bundle is renamed ae<n>: the configuration, `show
+        interface` and the Linux end FRR routes over then say one name.
+
+        The table first because the dataplane will not create a tunnel whose
+        outer table does not exist: measured, ipip_add_tunnel with table_id
+        77 and no table 77 answered -3, and no tunnel was made. A table that
+        exists is created again with retval 0, so it is not asked about.
+        """
+        table = int(tunnel["underlay"])
+        if table:
+            for v6 in (False, True):
+                self.api_call("ip_table_add_del",
+                              {"is_add": True,
+                               "table": {"table_id": table, "is_ip6": v6,
+                                         "name": f"vrf{table}"}})
+        message, args = self.tunnel_message(ifname, tunnel)
+        r = self.api_call(message, args)
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"could not create {ifname}: {r.reason}")
+            return False
+        r = self.api_call("sw_interface_set_interface_name",
+                          {"sw_if_index": r.fields.get("sw_if_index"),
+                           "name": ifname})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"could not name {ifname}: {r.reason}")
+            return False
+        return True
+
+    def delete_tunnel(self, ifname, tunnel):
+        """
+        Remove a tunnel (#626). Already gone is the outcome asked for. Its
+        linux_cp pair goes with it: measured, deleting a paired ipip0 or gre0
+        took the pair off `show lcp` and the TUN device out of Linux.
+        """
+        idx = self.api.interface_index(ifname)
+        if idx is None:
+            return True
+        if tunnel["mode"] == "ipip":
+            r = self.api_call("ipip_del_tunnel", {"sw_if_index": idx})
+        else:
+            r = self.api_call(*self.tunnel_message(ifname, tunnel, False))
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"could not delete {ifname}: {r.reason}")
+            return False
+        return True
+
+    def device_tunnels(self) -> dict:
+        """
+        The tunnels the dataplane has, read back (#626): every IPIP and L3
+        GRE tunnel named tun<n>, with its ends and its underlay table. One
+        with another name - VPP's own ipip0, or one made by hand - is not
+        this configuration's and is left alone, as a bond not named ae<n> is.
+        """
+        names = None
+        out = {}
+        for mode, (message, table) in self.TUNNEL_DUMPS.items():
+            r = self.api.dump(message, {"sw_if_index": 0xFFFFFFFF})
+            if r.state != vppapi.OK:
+                continue
+            for row in r.fields.get("rows", []):
+                t = row.get("tunnel") or {}
+                if mode == "gre" and t.get("type") not in (
+                        None, "GRE_API_TUNNEL_TYPE_L3"):
+                    continue
+                if names is None:
+                    names = self.interface_names_by_index()
+                name = names.get(t.get("sw_if_index"), "")
+                if not _is_tunnel(name):
+                    continue
+                spec = new_tunnel()
+                spec["mode"] = mode
+                for k, f in (("source", "src"), ("destination", "dst")):
+                    got = str(t.get(f, ""))
+                    spec[k] = _tunnel_address(got) or got
+                spec["underlay"] = int(t.get(table) or 0)
+                out[name] = spec
+        return out
+
+    def set_tcp_mss(self, ifname, mss):
+        """
+        The MSS clamp on `ifname` (#626), both directions, IPv4 at `mss` and
+        IPv6 at IFACE_MSS_V6_LESS under it; 0 takes it off. The mss_clamp
+        plugin's, which rewrites the option in a SYN either way across the
+        interface - measured on VPP 26.06, `show interface tcp-mss-clamp`
+        then read `tun3: ip4: 1360 ip6: 1340`.
+        """
+        idx = self.api.interface_index(ifname)
+        if idx is None:
+            return True if not mss else self._missing(ifname)
+        both = ["MSS_CLAMP_DIR_RX", "MSS_CLAMP_DIR_TX"] if mss else \
+            "MSS_CLAMP_DIR_NONE"
+        r = self.api_call("mss_clamp_enable_disable",
+                          {"sw_if_index": idx, "ipv4_mss": mss,
+                           "ipv6_mss": max(mss - IFACE_MSS_V6_LESS, 0),
+                           "ipv4_direction": both, "ipv6_direction": both})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"interface {ifname}: tcp-mss: {r.reason}")
+            return False
+        return True
+
+    def _missing(self, ifname):
+        """Say the dataplane has no `ifname`, and answer False."""
+        self.err(f"interface {ifname}: the dataplane does not have it")
+        return False
+
+    def device_tcp_mss(self) -> dict:
+        """
+        {interface: its IPv4 clamp} for every interface the dataplane clamps
+        (#626), read from `show interface tcp-mss-clamp`, one row each:
+        `tun3: ip4: 1360 ip6: 1340`. The screen and not mss_clamp_get, which
+        is a cursor stream vpp_papi hands back as a reply and a list - not
+        the rows every other dump here is read as.
+        """
+        rc, out = self.dp.run("show interface tcp-mss-clamp")
+        if rc != 0:
+            return {}
+        found = {}
+        for line in (out or "").splitlines():
+            m = re.match(r"^(\S+):\s+ip4:\s+(\d+)", line.strip())
+            if m and int(m.group(2)):
+                found[m.group(1)] = int(m.group(2))
+        return found
+
     def delete_loopback(self, ifname):
         """Remove a loopback. Already gone is the outcome asked for."""
         idx = self.api.interface_index(ifname)
@@ -12404,7 +12694,7 @@ class Shell:
             r = self.api_call("lcp_itf_pair_add_del",
                               {"is_add": True, "sw_if_index": idx,
                                "host_if_name": host_name,
-                               "host_if_type": "LCP_API_ITF_HOST_TAP",
+                               "host_if_type": self.lcp_host_type(ifname),
                                "netns": ""})
         if r is not None and r.state == vppapi.OK:
             return True
@@ -12422,6 +12712,19 @@ class Shell:
                     f"not pair it, so routing does not see it; the rest of "
                     f"the commit is applied")
         return False
+
+    @staticmethod
+    def lcp_host_type(ifname):
+        """
+        The kind of Linux end `ifname` is paired with: a TUN for a tunnel
+        (#626), a TAP for everything else. A tunnel has no link layer, and
+        linux_cp refuses it a TAP - measured on VPP 26.06, the TAP pair of a
+        GRE tunnel answered -73 and the TUN pair of the same tunnel 0 - while
+        a TUN for anything else would lose IS-IS, which runs on the link
+        layer (set_lcp_pair()).
+        """
+        return "LCP_API_ITF_HOST_TUN" if _is_tunnel(ifname) else \
+            "LCP_API_ITF_HOST_TAP"
 
     def set_lcp_pair(self, ifname, host_name, is_add=True):
         """
@@ -12451,7 +12754,7 @@ class Shell:
         r = self.api_call("lcp_itf_pair_add_del",
                           {"is_add": is_add, "sw_if_index": idx,
                            "host_if_name": host_name,
-                           "host_if_type": "LCP_API_ITF_HOST_TAP",
+                           "host_if_type": self.lcp_host_type(ifname),
                            "netns": ""})
         if r.state != vppapi.OK:
             verb = "pair" if is_add else "unpair"
@@ -12749,8 +13052,11 @@ class Shell:
         # is the one difference from a card: naming a loopback is what creates
         # it, so at this point in the apply it does not exist yet and a read
         # of the box would default nothing on the commit that made it.
+        # AND TUNNELS (#626), for the loopback's reason: a tunnel is there to
+        # carry the routing protocols' sessions, and they run in Linux.
         defaulted = self.defaulted_cards() | {
-            n for n in target.loopbacks if not linux_ifname_error(n)}
+            n for n in set(target.loopbacks) | set(target.tunnels)
+            if not linux_ifname_error(n)}
         for card in defaulted:
             if card in blocks and card not in target.linux_names:
                 target.linux_names[card] = card
@@ -12779,7 +13085,7 @@ class Shell:
         # commit, as it always has.
         paired = running.linux_names if running is not None else {}
         present = self.dataplane_names() | set(target.vlans) \
-            | set(target.loopbacks)
+            | set(target.loopbacks) | set(target.tunnels)
         for name in blocks:
             if name in target.linux_names or linux_ifname_error(name):
                 continue
@@ -12973,7 +13279,13 @@ class Shell:
         # whether advertisements are suppressed or not, measured. Where a value
         # cannot be read, the honest thing is to set it at the moment it starts
         # to matter rather than to pretend a comparison happened.
-        if is_add and ":" in prefix and ifname not in self._ra_enabled_now:
+        #
+        # NOT ON A TUNNEL (#626): VPP has no neighbour discovery on a point-
+        # to-point tunnel to suppress. Measured in lab/tunnel.sh, an IPv6
+        # address on a GRE tunnel made sw_interface_ip6nd_ra_config answer
+        # -62, said as an error on a commit that had succeeded.
+        if is_add and ":" in prefix and ifname not in self._ra_enabled_now \
+                and not _is_tunnel(ifname):
             self.set_ra_suppress(ifname, True)
         return True
 
@@ -13316,6 +13628,32 @@ class Shell:
                             self.err(f"a bundle member with config of its own: {_m}")
                             ok = False
                         _seen.setdefault(_m, _b)
+                # And a tunnel the configuration creates (#626), and what one
+                # needs before the dataplane will make it: its mode and two
+                # ends of one family, which config.tunnel_error() asks.
+                have |= set(target.tunnels)
+                for ifname, _first in tunnel_twins(target.tunnels):
+                    self.err_prose(f"interface {ifname}: a tunnel already "
+                                   f"made",
+                                   f"{_first} has the same mode, ends and "
+                                   "underlay table, and the dataplane holds "
+                                   "one tunnel per those four; give one of "
+                                   "them another end or another mode")
+                    ok = False
+                for ifname in sorted(target.tunnels):
+                    _tt = target.tunnels[ifname]
+                    _why = tunnel_error(_tt)
+                    if _why:
+                        self.err_prose(f"interface {ifname}: {_why[0]}",
+                                       _why[1])
+                        ok = False
+                    elif not tunnel_source_held(target, _tt):
+                        print(f"warning: interface {ifname}: its source is "
+                              f"not held here")
+                        print_prose(f"no interface in table {_tt['underlay']}"
+                                    f" holds {_tt['source']}; the dataplane "
+                                    "sends from it anyway, and what the far "
+                                    "end answers reaches nothing")
                 # And the LINUX side of a linux_cp pair the configuration
                 # creates, which is the third name in the same sentence and was
                 # the one still missing. `pairs` above is read from `show lcp`,
@@ -14460,7 +14798,8 @@ class Shell:
         # with none of its configuration. The live commit that wrote it had
         # passed only because the VLAN was committed first and its side after.
         created_here = (set(d["loopback_add"]) | set(d["subif_add"])
-                        | set(d.get("bundle_add", {})))
+                        | set(d.get("bundle_add", {}))
+                        | set(d.get("tunnel_add", {})))
         deferred_sides = {}
         for ifname, direction in d["if_add"].items():
             if ifname in created_here:
@@ -14712,7 +15051,8 @@ class Shell:
         # The ordering argument above does not apply to these: an interface
         # that does not exist yet is carrying no traffic, so there is nothing
         # to stop before configuring it.
-        being_created = set(d["loopback_add"]) | set(d["subif_add"])
+        being_created = (set(d["loopback_add"]) | set(d["subif_add"])
+                         | set(d.get("tunnel_add", {})))
         for ifname in d["admin_down"]:
             if ifname in being_created:
                 continue
@@ -14724,6 +15064,17 @@ class Shell:
         # the mirror-image reason.
         for ifname in d["loopback_add"]:
             if not self.create_loopback(ifname):
+                return False
+            # UP, unless the configuration says `shutdown` (#626). VPP
+            # creates a loopback down, and nothing else in the delta brings
+            # it up - admin_up is what the RUNNING configuration had down,
+            # and a loopback that did not exist had nothing. Measured in
+            # lab/tunnel.sh: `interface loop0 / ipv4 address ... / no
+            # shutdown` committed with loop0 down, FRR saw no connected route
+            # and BGP announced nothing; and a saved file with no `shutdown`
+            # under a loopback came back from `--load` with it down.
+            if ifname not in target.admin_down \
+                    and not self.set_admin(ifname, True):
                 return False
         # Bundles (#455): a rebuilt one is deleted first, since its old self
         # holds the name and the members; then each new one is created with
@@ -14749,6 +15100,20 @@ class Shell:
             for m in members:
                 if not self.add_member(ifname, m, target.bundles[ifname]):
                     return False
+        # Tunnels (#626), the way bundles are: a rebuilt one deleted first,
+        # since its old self holds the instance, then each created and
+        # brought up - a new tunnel starts down like a new bond, and the
+        # address put on it below would answer nothing.
+        for ifname, tunnel in d.get("tunnel_del", {}).items():
+            if ifname in d.get("tunnel_add", {}) \
+                    and not self.delete_tunnel(ifname, tunnel):
+                return False
+        for ifname, tunnel in d.get("tunnel_add", {}).items():
+            if not self.create_tunnel(ifname, tunnel):
+                return False
+            if ifname not in target.admin_down \
+                    and not self.set_admin(ifname, True):
+                return False
         for ifname, tag in d["subif_add"].items():
             if not self.create_subif(ifname, tag):
                 return False
@@ -14885,7 +15250,7 @@ class Shell:
         # 26.06, `show adj` read mtu:9000 on pg0.100 with pg0 at 1500, so
         # `tcp-mss auto` on a VLAN would have stayed at 8960 on every box.
         created = (list(d["loopback_add"]) + list(d.get("bundle_add", {}))
-                   + list(d["subif_add"]))
+                   + list(d["subif_add"]) + list(d.get("tunnel_add", {})))
         if any(n not in target.mtus for n in created):
             default = self.box_default_mtu()
             have = self.device_mtus()
@@ -14894,6 +15259,13 @@ class Shell:
                     continue
                 if not self.apply_mtu(ifname, default):
                     return False
+        # The MSS clamp (#626), after the MTU it is usually derived from.
+        for ifname, mss in d.get("mss_set", {}).items():
+            if not self.set_tcp_mss(ifname, mss):
+                return False
+        for ifname in d.get("mss_del", []):
+            if not self.set_tcp_mss(ifname, 0):
+                return False
         # uRPF before the MTU changes and after the CGNAT ones, which is
         # arbitrary except in one respect: it MUST be applied before the box
         # starts carrying the traffic the operator turned it on for, and a
@@ -15034,6 +15406,10 @@ class Shell:
         for ifname in d.get("bundle_del", []):
             if ifname not in d.get("bundle_add", {}) \
                     and not self.delete_bundle(ifname):
+                return False
+        for ifname, tunnel in d.get("tunnel_del", {}).items():
+            if ifname not in d.get("tunnel_add", {}) \
+                    and not self.delete_tunnel(ifname, tunnel):
                 return False
 
         # `no mtu` puts the box's default back (#560). It used to print "the
@@ -19130,29 +19506,25 @@ class Shell:
         # deliver.
         if line.startswith("no interface "):
             gone = w[2] if len(w) > 2 else ""
-            if "." not in gone and not _is_loopback(gone) \
-                    and not _is_bundle(gone):
+            if not created_by_naming(gone):
                 self.err_prose(
-                    f"{gone or '<name>'}: only a sub-interface, a loopback or "
-                    f"a bundle can be removed",
-                    "a physical port is not created by this configuration, so "
-                    "there is nothing here to remove")
+                    f"{gone or '<name>'}: not an interface this "
+                    f"configuration made",
+                    "a sub-interface, a loopback, a bundle or a tunnel can be "
+                    "removed; a physical port is not created by this "
+                    "configuration, so there is nothing here to remove")
                 return True
+            # Everything ON it, by the model's one list of that (#626), and
+            # then what it is. Not the VRRP routers: those were kept here
+            # before forget_interface() existed, and are kept still.
+            vrrp = self.candidate.vrrp.get(gone)
+            self.candidate.forget_interface(gone)
+            if vrrp is not None:
+                self.candidate.vrrp[gone] = vrrp
             self.candidate.vlans.pop(gone, None)
             self.candidate.loopbacks.discard(gone)
             self.candidate.bundles.pop(gone, None)
-            self.candidate.linux_names.pop(gone, None)
-            self.candidate.addresses.pop(gone, None)
-            self.candidate.mtus.pop(gone, None)
-            self.candidate.urpf.pop(gone, None)
-            self.candidate.descriptions.pop(gone, None)
-            self.candidate.admin_down.discard(gone)
-            self.candidate.interfaces.pop(gone, None)
-            self.candidate.macs.pop(gone, None)
-            self.candidate.vrfs.pop(gone, None)
-            self.candidate.ra_enabled.discard(gone)
-            self.candidate.pref64.pop(gone, None)
-            self.candidate.declared.discard(gone)
+            self.candidate.tunnels.pop(gone, None)
             return True
 
         if line.startswith("no cgnat interface "):
@@ -19345,6 +19717,28 @@ class Shell:
                 self.candidate.bundles.setdefault(iface, new_bundle()), w)
             if why:
                 self.err(why)
+            return True
+
+        # A tunnel's own statements (#626): config.tunnel_statement(), the
+        # reader a saved file goes through, for the reason a bundle's are.
+        if iface and dp == "tunnel":
+            if not _is_tunnel(iface):
+                self.err("only a tun<n> tunnel takes tunnel statements")
+                return True
+            why = tunnel_statement(
+                self.candidate.tunnels.setdefault(iface, new_tunnel()), w)
+            if why:
+                self.err_prose("tunnel: not taken", why)
+            return True
+        if iface and dp == "tcp-mss":
+            if neg:
+                self.candidate.tcp_mss.pop(iface, None)
+                return True
+            why = tcp_mss_error(w[1] if len(w) == 2 else "")
+            if why:
+                self.err(why)
+            else:
+                self.candidate.tcp_mss[iface] = int(w[1])
             return True
 
         if iface and not neg and dp == "mac-address":
@@ -19860,10 +20254,14 @@ class Shell:
             # typed inside it are about an interface that does not exist yet.
             if line.startswith("interface ") and _is_loopback(line.split()[1]):
                 self.candidate.loopbacks.add(line.split()[1])
-            # A bundle is created by being named too (#455).
+            # A bundle is created by being named too (#455), and a tunnel
+            # (#626).
             if line.startswith("interface ") and _is_bundle(line.split()[1]):
                 self.candidate.bundles.setdefault(line.split()[1],
                                                   new_bundle())
+            if line.startswith("interface ") and _is_tunnel(line.split()[1]):
+                self.candidate.tunnels.setdefault(line.split()[1],
+                                                  new_tunnel())
             # What NESTS is FRR's grammar, not this VTY's stack discipline.
             # `address-family` nests in the `router` above it, and a second
             # one replaces the first; every other block is a top-level context
@@ -22805,6 +23203,9 @@ class Shell:
         if line == "show lacp":
             self.vpp("show lacp details")
             return
+        if line.split()[:2] == ["show", "tunnel"]:
+            self.show_tunnels(line.split()[2:])
+            return
         if line.split()[:2] == ["show", "policy"]:
             self.show_policy(line.split()[2:])
             return
@@ -23771,6 +24172,13 @@ class Shell:
             print(f"    description {desc}")
         urpf = self.device_urpf().get(name)
         print(f"    urpf        {urpf or 'off'}")
+        # A tunnel's kind and ends (#626), its being unencrypted included.
+        if _is_tunnel(name):
+            t = self.device_tunnels().get(name)
+            if t:
+                print(f"    tunnel      {tunnel_kind(t)}")
+                print(f"                {t['source']} to {t['destination']}"
+                      f", underlay vrf {t['underlay']}")
 
         rc, feat = self.dp.run(f"show interface features {name}")
         if rc == 0:
@@ -25258,12 +25666,76 @@ class Shell:
             print(line)
         for line in hot_card_notes(ifaces):
             print(line)
+        # #626: each tunnel's kind, NOT ENCRYPTED where it is not, on the
+        # screen read most often. Asked of the dataplane only when a tunnel
+        # is on it, so a box with none pays no dump for this.
+        if any(_is_tunnel(n) for n in ifaces):
+            for line in tunnel_notes(ifaces, self.device_tunnels()):
+                print(line)
         # #590: a module whose RX power is outside its warning thresholds,
         # and a port whose CRC errors are more than a small fraction of what
         # it received. Notes, under the count: the port forwards, and what
         # these say is where to look.
         for line in self.interface_notes(sorted(ifaces)):
             print(line)
+
+    def tunnels_data(self, name=""):
+        """
+        Every tunnel the dataplane has - or the one named - as data (#626):
+        what `show tunnel` prints and ListTunnels carries, one reading for
+        both. Read back from the box like every other screen: the tunnel
+        dumps for what it is, `show interface` for its state, addresses and
+        MTU, the clamp's own screen for its MSS, and the dataplane's pools
+        for whether a subscriber's traffic into it is translated. A tunnel
+        the candidate holds and the box does not is not here: this says
+        what is, and `show configuration` what is wanted.
+        """
+        tunnels = self.device_tunnels()
+        if name:
+            tunnels = {n: t for n, t in tunnels.items() if n == name}
+        if not tunnels:
+            return []
+        rc, out = self.dp.run("show interface")
+        _, addr = self.dp.run("show interface addr")
+        _, lcp = self.dp.run("show lcp")
+        state = routes.parse_interfaces(out, addr, lcp) if rc == 0 else {}
+        mss = self.device_tcp_mss()
+        # The pools alone, off the dataplane's own screen: a box with none
+        # translates nothing, and the note would be about nothing.
+        rc, bpa = self.dp.run("show bpa config")
+        cgnat = rc == 0 and bool(Config.parse(bpa or "", dataplane=True).pools)
+        rows = []
+        for n in sorted(tunnels):
+            t, st = tunnels[n], state.get(n)
+            mtu = str((st or {}).get("mtu", ""))
+            rows.append({
+                "name": n, "mode": t["mode"], "source": t["source"],
+                "destination": t["destination"],
+                "underlay_vrf": int(t["underlay"] or 0),
+                "encrypted": bool(TUNNEL_ENCRYPTED.get(t["mode"], False)),
+                "state": (st or {}).get("state", ""),
+                "addresses": list((st or {}).get("addresses", [])),
+                "mtu": int(mtu) if is_number(mtu) else 0,
+                "overhead_bytes": tunnel_overhead(t),
+                "tcp_mss": int(mss.get(n, 0)),
+                "linux_name": (st or {}).get("host", ""),
+                "cgnat_translates": cgnat,
+                "_tunnel": t, "_state": st})
+        return rows
+
+    def show_tunnels(self, args):
+        """`show tunnel [<name>]` (#626): tunnels_data(), by tunnel_rows()."""
+        rows = self.tunnels_data(args[0] if args else "")
+        if not rows:
+            print("  no tunnel" + (f" named {args[0]}" if args else "")
+                  + " on the dataplane")
+            return
+        for i, r in enumerate(rows):
+            if i:
+                print()
+            for row in tunnel_rows(r["name"], r["_tunnel"], r["_state"],
+                                   r["tcp_mss"], r["cgnat_translates"]):
+                print(row)
 
     def interface_notes(self, names, one=None):
         """
@@ -27925,8 +28397,8 @@ class Shell:
             if not self.frr_ctx and not self.nat_ctx and self.mode == "config":
                 # A physical port is not created by a configuration, so it
                 # cannot be removed by one (the refusal in do_config).
-                if w[0] == "interface" and len(w) > 1 and "." not in w[1] \
-                        and not _is_loopback(w[1]) and not _is_bundle(w[1]):
+                if w[0] == "interface" and len(w) > 1 \
+                        and not created_by_naming(w[1]):
                     continue
                 if w[0] == "hostname":
                     w = w[:1]           # `no hostname`, never with the name
@@ -28326,11 +28798,10 @@ class Shell:
         if not self.frr_ctx:
             return TREE[self.grammar_mode()]
         if self.frr_ctx[-1].startswith("interface "):
-            # A bundle's own statements only in a bundle (#455): on a port
-            # they are refused, so `?` there does not offer them.
-            if _is_bundle(self.frr_ctx[-1].split()[1]):
-                return INTERFACE_BLOCK
-            return PORT_BLOCK
+            # A bundle's own statements only in a bundle (#455), a tunnel's
+            # only in a tunnel (#626): elsewhere they are refused, so `?`
+            # there does not offer them.
+            return interface_grammar(self.frr_ctx[-1].split()[1])
         return None
 
     def spell_out(self, line):

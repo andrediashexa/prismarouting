@@ -199,6 +199,7 @@ prisma# [edit interface GigabitEthernet0/12/0] ?
   replace      a regular expression substituted across this level
   show         display information
   shutdown     take the interface administratively down
+  tcp-mss      lower the MSS of TCP handshakes crossing this interface, both ways; IPv6 gets 20 less
   top          go to the top of the configuration
   traceroute   the path to a host, one row per hop
   up           go up one level, or <n> levels
@@ -913,6 +914,7 @@ prisma# [edit interface GigabitEthernet0/12/0] ?
   replace      a regular expression substituted across this level
   show         display information
   shutdown     take the interface administratively down
+  tcp-mss      lower the MSS of TCP handshakes crossing this interface, both ways; IPv6 gets 20 less
   top          go to the top of the configuration
   traceroute   the path to a host, one row per hop
   up           go up one level, or <n> levels
@@ -1490,6 +1492,189 @@ on both ends, traffic crosses, and still crosses with one member cut; the
 running configuration reads the bundle back. The off run puts the address on
 one port with no bundle, and five checks go red.
 
+## Tunnels: GRE and IPIP (#626)
+
+```
+interface tun0
+  tunnel mode gre
+  tunnel source 192.0.2.1
+  tunnel destination 192.0.2.2
+  tunnel underlay vrf 10
+  ipv4 address 10.255.0.1/30
+  ipv6 address 2001:db8:ff::1/64
+  mtu 1400
+  tcp-mss 1300
+  exit
+```
+
+`interface tun<n>` (tun0 to tun1023) is a tunnel, created by being named the
+way a loopback (`loop<n>`) and a bundle (`ae<n>`) are, and removed with
+`no interface tun<n>`. What makes it a tunnel and not something else is its
+`tunnel` statements, which only a `tun<n>` block takes:
+
+| Statement | What it is | Default |
+|---|---|---|
+| `tunnel mode gre\|ipip` | the encapsulation: GRE (RFC 2784) or IP in IP (RFC 2003) | none: a tunnel with no mode is refused at `commit check` |
+| `tunnel source <address>` | this box's end, the outer packets' source | none, required |
+| `tunnel destination <address>` | the far end | none, required, of the source's family |
+| `tunnel underlay vrf <id>` | the table the **outer** packets are routed in (VPP's `outer-table-id`) | 0, the default table, written as no statement |
+
+Everything else in the block is any interface's statement and means what it
+means on a port: `ipv4 address`, `ipv6 address`, `vrf <id>` - the table the
+tunnel's own addresses, and so the **overlay**, are in - `mtu`, `shutdown`,
+`description`, `urpf`, and FRR's `ip ospf ...`. The new `tcp-mss <n>`
+(536-9000) is any interface's too: the MSS of a TCP handshake crossing the
+interface is lowered to `n` both ways, IPv6's to `n - 20`, through VPP's
+`mss_clamp` plugin.
+
+**Why the kind is a statement and not the name.** WireGuard (#627) and IPsec
+(#628) are further tunnel modes of the same object: an IPsec tunnel is, in
+VPP, an IPIP tunnel with SAs protecting it, and every other statement - the
+addresses, the overlay VRF, the MTU, the clamp, the routing protocols - is
+the same for all of them. One object with a mode keeps `tun<n>` one
+interface in the configuration, `show interface`, SNMP and the API whatever
+it carries. VPP's own names (`ipip0`, `gre0`) would be two kinds of name for
+one kind of thing, so the tunnel is renamed `tun<n>`, as a bundle is renamed
+`ae<n>`; it is created at the instance its name carries (`tun3` is `gre3`
+before the rename). `tun1023` is the last one because linux_cp names the
+dataplane end of a TUN pair from `tun4096` up (measured: the first pair on
+VPP 26.06 was `tun4096`), and `_is_lcp_tap` reads those as a pair's inside
+the way it reads `tap4096`.
+
+**Two tunnels of one mode with the same ends and table are one tunnel** to
+the dataplane, which refuses the second with -79 ("exists"): measured, tun1
+made GRE on the GRE tun0's ends failed its commit that way. `commit check`
+refuses it first (`config.tunnel_twins`); a GRE and an IPIP tunnel between
+the same two addresses coexist, and the lab runs exactly that.
+
+**Why the underlay table is numeric.** It is the number an interface's `vrf`
+takes and the number VPP keys the FIB by; `vrf <name> table <id>` names the
+same table for FRR. The WAN interface is put in it with its own `vrf <id>`.
+
+**What the commit does**, in order: the underlay table is made if it is not
+there (`ipip_add_tunnel` with `table_id 77` and no table 77 answered -3, and
+made nothing), the tunnel is created (`ipip_add_tunnel` or
+`gre_tunnel_add_del`, P2P, no flags), renamed, brought up, paired into Linux,
+and only then addressed - an address configured before `lcp create` never
+reached Linux (measured for #625). The pair is a **TUN**: linux_cp refuses a
+tunnel a TAP with -73, and `Shell.lcp_host_type()` is the one place that
+chooses. Like a loopback's, a tunnel's pair is made under its own name
+whether or not the block says `linux-name`, because a tunnel is there to
+carry the routing protocols, and they run in Linux.
+
+**A change of mode, ends or underlay table rebuilds it.** Neither message
+can change any of the four in place. `Config.delta_to` deletes the tunnel
+and creates it again, and takes the delta from a running configuration that
+never had anything on it - so its addresses, its pair, its MTU, its clamp and
+its overlay VRF come back in the same commit. Deleting a tunnel takes its
+pair with it (measured: the TUN device leaves Linux and `show lcp` with it).
+
+**What `commit check` asks.** A tunnel with no mode, no source or no
+destination, ends of two families, or one address as both ends is refused
+(`config.tunnel_error`). A source that no interface in the underlay table
+holds is a warning, not a refusal - the dataplane creates the tunnel and
+sends from that address, and nothing that comes back reaches it:
+
+```
+warning: interface tun0: its source is not held here
+    no interface in table 0 holds 192.0.2.1; the dataplane sends from it
+    anyway, and what the far end answers reaches nothing
+```
+
+### An unencrypted tunnel is said to be one
+
+docs/sdwan.md section 4: GRE and IPIP MAY be offered without encryption, and
+the screen MUST say so. `?` says it where the mode is chosen (`gre  GRE (RFC
+2784), NOT encrypted`), `show interface` under its table (`tun0: tunnel, gre,
+NOT ENCRYPTED; 'show tunnel' says more`), `show interface tun0` on its
+`tunnel` row, and `show tunnel` - a screen of its own:
+
+```
+  tun0  gre, NOT ENCRYPTED
+    source        192.0.2.1
+    destination   192.0.2.2
+    underlay vrf  10
+    state         up
+    addresses     10.255.0.1/30, 2001:db8:ff::1/64
+    mtu           1400, 1424 on the underlay (24 bytes of gre)
+    linux         tun4099 tun0
+    tcp-mss       1300
+    encryption    none: what this tunnel carries crosses the underlay in clear
+```
+
+The API says it as `TunnelConfig.encrypted`, false for both modes.
+
+### A tunnel on a box that also translates
+
+Measured for #625 (docs/sdwan.md 2.1, `lab/sdwan-cgnat.sh`), all twelve rows:
+the tunnel's own outer packets are not touched by `out2in` on the WAN, but
+**traffic a subscriber sends into the tunnel is translated** - the far side
+sees the pool's address - and the far side cannot reach the subscriber,
+unless the pool exempts the far side with `bypass destination <prefix>`. This
+release does not add that exemption by itself; `show tunnel` says it on a box
+with a pool:
+
+```
+    cgnat         a subscriber's traffic into this tunnel is translated
+                  unless the pool has 'bypass destination <far side>'
+```
+
+### MTU and the clamp
+
+A tunnel registers at VPP's 9000 and is set to the box's default (1500) at
+creation, like every interface the commit creates. Its packets are then the
+underlay's MTU plus the overhead - 24 bytes for GRE over IPv4, 20 for IPIP,
+44 and 40 over IPv6 (`config.TUNNEL_OVERHEAD`) - so on a 1500-byte WAN they
+leave in fragments. `mtu 1476` (GRE) or `mtu 1480` (IPIP) makes them fit, and
+`tcp-mss` lowers what TCP asks for: measured in `lab/tunnel.sh`, a SYN that
+Linux sent with MSS 1360 (its own, at an MTU of 1400) arrived at the far end
+with 1300 under `tcp-mss 1300`.
+
+### SNMP and the API
+
+IF-MIB lists a tunnel as a row of its own, ifType `tunnel(131)`, under its
+`tun<n>` name - the statistics segment keeps the name an interface was created
+with (`ipip0`), so the agent names the row by `show interface`'s index, for a
+tunnel only (`renamed()`; a bundle keeps `BondEthernet<n>`, which
+IEEE8023-LAG-MIB's rows are keyed on). The TUN end of the pair is not a row,
+as a TAP is not.
+
+The API: `InterfaceConfig.kind` is `"tunnel"` and `InterfaceConfig.tcp_mss`
+is the clamp; the tunnel's own statements are `TunnelConfig` (mode, source,
+destination, `underlay_vrf`, `encrypted`), GetConfig area `tunnels`, read as
+fields and written as lines - the arrangement `BundleConfig` has.
+`ListInterfaces` carries a tunnel unchanged, as any interface, and the new
+`ListTunnels` is `show tunnel` typed (`Shell.tunnels_data()`, one reading for
+both): state, addresses, MTU, overhead, clamp, the pair, and
+`cgnat_translates`.
+
+### Measured
+
+`lab/tunnel.sh`: two dataplanes, each in its own namespace with its own FRR,
+everything typed at each box's VTY: a GRE and an IPIP tunnel, the WAN in table
+10 and the tunnels with `tunnel underlay vrf 10`, eBGP with BFD over both
+tunnels, OSPF point-to-point with BFD on both. BGP Established and OSPF Full
+on both tunnels, BFD up across both, BGP's and OSPF's routes in the dataplane's
+table via the tunnels, and pings sent by VPP across each tunnel (IPv6 inside
+GRE too) and between the loopbacks: 5/5 each. Then `save` on both, both
+dataplanes and both FRRs stopped and started empty, and `prismash --load`:
+the same again. Then `no interface tun1` and `rollback 1`; then a GRE tun1
+on tun0's ends, refused by `commit check`, and tun1 made GRE between second
+WAN addresses - a rebuild of its kind and both ends at once: its address and
+MTU kept, OSPF Full again, traffic across it. 65 checks, green on
+2026-12-01. The off run (`tunnel off`) leaves `tunnel underlay vrf 10` out:
+the outer packets are routed in table 0, the WAN is not there, nothing
+crosses, the commit check warns that the source is not held there, and 34
+checks go red.
+
+Two things the lab had to learn, both about the lab and not the product: a
+WAN made with af_packet gets a new random MAC at every creation, which the
+running configuration reads back as `mac-address` and the saved file then
+gives the restarted box - the rewrites carried the old MAC and the far end's
+frames were dropped as `l3 mac mismatch` - so its WANs have fixed MACs, as a
+card has; and a SYN aimed at the far loopback crossed whichever tunnel BGP
+preferred that run, so the clamp is proven on a SYN to tun0's own far end.
+
 ## Loopbacks, and the pair that makes an interface visible to FRR
 
 ### Nothing created a linux_cp pair
@@ -1662,6 +1847,15 @@ configuration carries `shutdown` — while the apply order shut interfaces down
 dataplane did not have yet, and every loopback this product can create
 survived exactly until the next reboot. An interface the same delta is about
 to create is now shut down after it exists.
+
+Since 0.156.10 the commit that creates a loopback also brings it **up**
+unless the block says `shutdown`. Before, nothing did: `admin_up` is what the
+running configuration had down, and a loopback that did not exist had
+nothing, so `interface loop0 / ipv4 address ... / no shutdown` committed with
+loop0 down - FRR saw no connected route and BGP announced nothing - and a
+saved file with no `shutdown` under a loopback came back from `--load` down.
+Measured in `lab/tunnel.sh` (#626), where the loopbacks carry the prefixes
+the tunnels route.
 
 ### MAC, router advertisements, and one interface in detail
 
