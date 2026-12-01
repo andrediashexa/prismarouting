@@ -2208,13 +2208,20 @@ stops the box writing its configuration
 ([#83](https://github.com/andrediashexa/hexarouting/issues/83)). Given its own
 filesystem, a full log volume is a full log volume.
 
-The default size is arithmetic rather than a guess:
-[logging.md](logging.md#volume) measures ~80 MB/day of records for 200k
-subscribers in dynamic mode, so 30 GB is over a year of **spilling** at that
-rate — far more than any outage anybody plans for, which is why the number did
-not have to change when what it means did. **Deterministic mode exports almost
-nothing** and needs almost none of this — which is why this is a question and
-not a constant.
+The default size is arithmetic rather than a guess, and the arithmetic is
+[logging.md](logging.md#the-spills-ceiling)'s: the spill's ceiling is this
+volume, less the larger of 1 GB and a tenth kept back for the trail, shared by
+the TCP streams enabled. The default 30 GB is 30,065 MB to the filesystem and
+27,059 MB of ceiling for one stream, which at the ~2 million records a day of
+200k subscribers in dynamic mode is **about 267 days** of collector outage
+over IPFIX on TCP (~106 MB/day on that wire) and about 53 over syslog (~534
+MB/day); both streams enabled share it, half each. Until
+[#616](https://github.com/andrediashexa/hexarouting/issues/616) the ceiling was
+256 MB whatever this size was — about 2 days — while this section said 30 GB
+was over a year of spilling. It never was: the year was counted at the ~40
+bytes a record takes in a UDP packet, and a spill holds the TCP wire. **Deterministic mode exports almost nothing**
+and needs almost none of this — which is why this is a question and not a
+constant.
 
 ```
   The configuration trail and the export spill go on their own
