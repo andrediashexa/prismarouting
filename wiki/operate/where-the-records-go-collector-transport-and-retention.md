@@ -117,7 +117,7 @@ What the ceiling holds on the default 30 GB with one transport enabled, from abo
 |-------------------------|-----------------------:|----------------------|---------------:|----------------------|
 | 50 thousand             | 27 MB                  | about 3 years        | 134 MB         | about 7 months       |
 | 200 thousand            | 106 MB                 | about 267 days       | 534 MB         | about 53 days        |
-| 1 million               | 530 MB                 | about 53 days        | 2.7 GB         | about 10 days        |
+| 1 million               | 530 MB                 | about 53 days        | 2\.7 GB        | about 10 days        |
 
 With both transports enabled, each holds half of that. At the fixed 256 MB, 200 thousand subscribers hold about 2 days over IPFIX and half a day over syslog.
 
