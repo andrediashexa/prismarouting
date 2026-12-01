@@ -582,7 +582,8 @@ plugin has to win or no session can be created.
 
 Asked for by the maintainer on 2026-11-30: interconnect a company's
 headquarters and branches, with Prisma and third-party peers, configured box
-by box, with paths chosen by link quality. Nothing of it is built. Local
+by box, with paths chosen by link quality. The plan, with what was measured,
+decided and rejected, is [sdwan.md](sdwan.md). Nothing of it is built. Local
 internet breakout at the branch is left out and is the maintainer's to decide.
 
 | Item | Why | Effort |
