@@ -1130,10 +1130,13 @@ fi
 # week stops the box writing its configuration (#83). It gets its own
 # filesystem. Then a full log volume is a full log volume.
 #
-# The default is arithmetic, not a guess: docs/logging.md measures ~80 MB/day
-# of records for 200k subscribers in dynamic mode, so 30 GB is over a year of
-# spilling at that rate - far more than any outage anybody plans for, and the
-# reason the number does not need to change now that it means something else.
+# The default is arithmetic, not a guess, and since #616 the screen below is
+# true of it: the spill's ceiling is this volume less max(1 GB, a tenth),
+# shared by the TCP streams enabled (bpa_log_spill_cap()). 30 GB is 27,059 MB
+# of ceiling for one stream - about 267 days of collector outage over IPFIX on
+# TCP at 200k subscribers in dynamic mode, about 53 over syslog. This comment
+# used to say "over a year", counted at the ~40 bytes a record takes in a UDP
+# packet, while the ceiling was 256 MB, about 2 days, whatever was typed here.
 # A box in deterministic mode exports almost nothing and needs almost none of
 # this, which is why it is a question rather than a constant.
 # The size of the disk, if it can be had. blockdev needs privileges the check
