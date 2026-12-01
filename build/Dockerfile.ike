@@ -1,0 +1,35 @@
+# The IKE container (#628): strongSwan's charon, which negotiates IKEv2 for
+# the IPsec tunnels, and prisma-ike-sync (src/ike/ikesync.py), which puts each
+# SA charon agrees into the dataplane and protects the tunnel interface it
+# belongs to. docs/sdwan.md 2.1 measured why it is these two and not VPP's
+# own ikev2 plugin nor its strongSwan adapter.
+#
+# A CONTAINER OF ITS OWN, as PPPoE's is (#597): an IKE daemon restarted or
+# upgraded must not take forwarding, routing or the VTY with it, and the
+# dataplane's image stays without a control daemon and its keys. It shares
+# the host's network namespace - IKE arrives through linux_cp, on the pairs
+# there - and nothing else of the dataplane but its API and stats sockets.
+#
+# BUILT FROM THE DATAPLANE'S OWN IMAGE, as prisma-log and prisma-bng are: the
+# API definitions the daemon reads are the same build as the VPP it talks
+# to, and python3-vpp-api is installed at the dataplane's pin from the fd.io
+# repository that image already carries (as prisma-mgmt does). strongSwan
+# is Debian 12's, 5.9.8 with Debian's security updates - the version every
+# measurement in docs/sdwan.md was taken with.
+ARG BASE
+FROM ${BASE}
+ARG VPP_VERSION
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update -qq \
+    && apt-get install -y --no-install-recommends \
+        strongswan-charon strongswan-swanctl libstrongswan-standard-plugins \
+        python3 python3-vpp-api=${VPP_VERSION} \
+    && rm -rf /var/lib/apt/lists/*
+# Debian's charon reads /etc/strongswan.d; this file is the product's
+# settings for it (the vici socket where the daemon and nothing else asks,
+# no route and no virtual IP of its own, its log on the log volume).
+COPY appliance/strongswan-prisma.conf /etc/strongswan.d/zz-prisma.conf
+COPY src/ike/ /usr/lib/prisma-ike/
+COPY appliance/prisma-ike-entrypoint /usr/local/bin/prisma-ike-entrypoint
+RUN chmod 0755 /usr/local/bin/prisma-ike-entrypoint
+ENTRYPOINT ["/usr/local/bin/prisma-ike-entrypoint"]

@@ -1,0 +1,16 @@
+#!/bin/sh
+# PID 1 of the prisma-ike container (#628), under docker's init: the
+# directories the daemon writes, then prisma-ike-sync, which starts charon,
+# keeps it running, loads the configuration the VTY generates and mirrors
+# every SA into the dataplane (src/ike/ikesync.py). SIGTERM reaches it and
+# it stops charon, which says DELETE to every peer on its way out.
+set -eu
+mkdir -p /run/prisma-routing/ike /var/log/prisma-routing/ike
+exec python3 /usr/lib/prisma-ike/ikesync.py \
+  --charon /usr/lib/ipsec/charon \
+  --vici /run/prisma-routing/ike/charon.vici \
+  --conf-dir /etc/prisma-routing/ike \
+  --charon-log /var/log/prisma-routing/ike/charon.log \
+  --api-socket "${PRISMA_API_SOCKET:-/run/vpp/api.sock}" \
+  --stats-socket "${PRISMA_STATS_SOCKET:-/run/vpp/stats.sock}" \
+  --state /run/prisma-routing/ike/sas.json
