@@ -35,6 +35,10 @@ generated from the VTY's grammar.
 * **`ListTunnels`** is `show tunnel` typed: per tunnel the mode, ends, `underlay_vrf`, `encrypted`, `state` (`"up"`/`"down"`), `addresses`, `mtu`, `overhead_bytes` (24 for GRE over IPv4, 20 for IPIP, 44 and 40 over IPv6), `tcp_mss` (0 none), `linux_name` (the pair's names, as `ListInterfaces`) and `cgnat_translates` (true on a box with a CGNAT pool: a subscriber's traffic into the tunnel is translated unless the pool has `bypass destination` for the far side). It reads the dataplane: a tunnel the candidate has and the box does not is not listed. `ListInterfaces` lists a tunnel like any interface, unchanged.
 * **Behaviour:** `commit check` refuses a tunnel with no mode, source or destination, ends of two families, one address as both ends, or two tunnels of one mode with the same ends and table (`error: interface tun1: a tunnel already made`); it warns when no interface in the underlay table holds the source. A commit that creates a loopback now brings it up unless the block says `shutdown` (before, it stayed down until a second commit, and came back down from `--load`): a client that read `shutdown` under a new loopback in `GetRunning` will not see it. A patch release: the API is down only for the usual upgrade window.
 
+## 0.156.9 - what a tunnel does on this dataplane, measured
+
+* **Contract:** unchanged (`prisma.proto` sha256 `9b298af151af06689e5e694c5b2e5b832d9b154241567f64fa5c1cf303e8ce32`, the same as 0.156.8). No message, field or number changes, and no screen changed: the release carries measurement labs and `docs/sdwan.md` only (#625). This entry was added with 0.156.10, the release that missed it noted.
+
 ## 0.156.8 - lending blocks between workers is configuration
 
 * **Contract:** unchanged (`prisma.proto` sha256 `9b298af151af06689e5e694c5b2e5b832d9b154241567f64fa5c1cf303e8ce32`, the same as 0.156.7). No message, field or number changes.
