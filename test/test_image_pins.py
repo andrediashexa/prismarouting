@@ -88,6 +88,17 @@ for name in ("26.06", "10.7.1"):
             f"that can be right while the other is not")
 ok("and it writes neither version in its own code")
 
+print("\n=== the dataplane image carries the crypto engines (#627) ===")
+# Without them no WireGuard packet crosses the dataplane: measured for #625,
+# sw_scheduler alone and "Keypair error" in wg4-output-tun on every packet.
+# At the pin, like every other VPP package in the image.
+if re.search(r"^\s*vpp-crypto-engines=\$\{VPP_VERSION\}",
+             read("build", "Dockerfile.vpp"), re.M):
+    ok("Dockerfile.vpp installs vpp-crypto-engines at the VPP pin")
+else:
+    bad("build/Dockerfile.vpp does not install vpp-crypto-engines="
+        "${VPP_VERSION}: a WireGuard tunnel on that image forwards nothing")
+
 print("\n=== the runtime images are not the build image ===")
 # build/Dockerfile.dev carries gcc, cmake, ninja, gdb and the -dev packages
 # because its whole job is to compile the plugin. An appliance image that
@@ -137,6 +148,41 @@ for sym in want:
     if d not in src:
         bad(f"bpa_transceiver.c does not call {sym} through {d}")
 ok(f"the {len(want)} functions the tool reads are the ones the plugin calls")
+
+print("\n=== the WireGuard peer layout is the pinned VPP's (#627) ===")
+# src/plugins/bpa/bpa_wg_syms.h holds where wireguard_plugin.so keeps its
+# peer pool and where in a peer the handshake time sits, read by
+# tools/wg-symbols.sh from vpp-dbg for ONE build. bpa_wireguard.c refuses a
+# different build at run time, so a pin moved without re-running the tool is
+# `show tunnel` saying the handshake age is unavailable on every box - caught
+# here instead, as the transceiver's offsets are above.
+wsyms = read("src", "plugins", "bpa", "bpa_wg_syms.h")
+m = re.search(r'BPA_WG_SYMS_VPP_VERSION "([^"]+)"', wsyms)
+if not m:
+    bad("bpa_wg_syms.h names no VPP version")
+else:
+    for where, pin in pins.items():
+        if pin != m.group(1):
+            bad(f"bpa_wg_syms.h was read from VPP {m.group(1)} and {where} "
+                f"pins {pin}: run tools/wg-symbols.sh")
+    ok(f"bpa_wg_syms.h is VPP {m.group(1)}'s, the pin of all three")
+if not re.search(r'BPA_WG_SYMS_BUILD_ID "[0-9a-f]{40}"', wsyms):
+    bad("bpa_wg_syms.h carries no 40-digit build-id to compare")
+wsrc = read("src", "plugins", "bpa", "bpa_wireguard.c")
+for d in ("PEER_POOL", "DST", "FLAGS", "WG_SW_IF_INDEX", "PERSISTENT_KEEPALIVE_INTERVAL",
+          "LAST_SENT_PACKET", "LAST_RECEIVED_PACKET", "SESSION_DERIVED"):
+    if not re.search(rf"^#define BPA_WG_OFF_{d} (0x[0-9a-f]+|[0-9]+)$",
+                     wsyms, re.M):
+        bad(f"bpa_wg_syms.h has no offset for {d.lower()}")
+    if f"BPA_WG_OFF_{d}" not in wsrc:
+        bad(f"bpa_wireguard.c does not read {d.lower()} through its offset")
+for d in ("BPA_WG_EP_OFF_ADDR", "BPA_WG_EP_OFF_PORT", "BPA_WG_FLAGS_SIZE"):
+    if not re.search(rf"^#define {d} [0-9]+$", wsyms, re.M):
+        bad(f"bpa_wg_syms.h does not say {d}: the endpoint's layout or the "
+            f"flags' width would be assumed rather than read")
+    if d not in wsrc:
+        bad(f"bpa_wireguard.c does not use {d}")
+ok("the pool and the seven fields the command reads have their offsets")
 
 print("\n=== the plugin is copied in, never compiled there ===")
 # A plugin compiled against one VPP and loaded by another does not load, and
