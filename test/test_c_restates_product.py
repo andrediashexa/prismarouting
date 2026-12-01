@@ -261,12 +261,12 @@ harnesses = sorted(glob.glob(os.path.join(TEST, "test_bpa_*.c")))
 # one, and 36 since #588 gave a port's count of link changes one, and 37
 # since #606 gave the segment the plugin lays out one, and 38 since #597
 # gave the PPPoE guard's verdict one, and 39 since #610 gave the PPPoE
-# shaper's queue one. The number is written down so that a glob that stops
+# shaper's queue one, and 40 since #627 gave a WireGuard peer's line one. The number is written down so that a glob that stops
 # matching goes red instead of quietly reading fewer files than the
 # repository has - which is what this line is for, and why it moves with the
 # harnesses rather than being loosened to a floor.
-check(len(harnesses) == 39,
-      f"{len(harnesses)} C harnesses found, not the 39 this repository has - "
+check(len(harnesses) == 40,
+      f"{len(harnesses)} C harnesses found, not the 40 this repository has - "
       f"the glob is probably wrong and this suite is reading too little")
 
 n_checks = 0
