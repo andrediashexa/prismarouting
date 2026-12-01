@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.156.13 - BGP over the tunnels, with two hubs
+
+### Added
+
 - **BGP over the tunnels, with two hubs: a hub accepts its branches from a
   range** ([#629](https://github.com/andrediashexa/hexarouting/issues/629)).
   `bgp listen range <prefix> peer-group <group>` and `bgp listen limit
@@ -102,8 +108,6 @@ version has a chance of seeing it.
   either way, a cut tunnel moving the traffic in 819-956 ms and a dead hub in
   874-960 ms by BFD, and all of it again after a save and restart; 107
   checks.
-
-### Fixed
 
 ## 0.156.12 - IPsec IKEv2 tunnels
 
