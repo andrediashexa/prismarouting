@@ -151,5 +151,6 @@ prisma> show tunnel
 # Ver também
 
 * [Túneis GRE e IPIP](/s/wiki/doc/tuneis-gre-e-ipip-b6lznoUIcd) — a interface de túnel, as tabelas, MTU e MSS
+* *Túneis IPsec* — o túnel IKEv2, para pares de outros fabricantes
 * [Configuração de BGP](/s/wiki/doc/configuracao-de-bgp-9wJnuicEDZ) — o vizinho
 * [Configuração de interface](/s/wiki/doc/configuracao-de-interface-j1q58jKWTQ) — endereços, VRF, MTU e o resto do bloco
