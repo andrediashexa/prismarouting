@@ -282,6 +282,7 @@ Nada do que você digita chega a um shell: a caixa monta a lista de argumentos e
 |---------|-----------|
 | `nat`   | entra na hierarquia de NAT; dentro dela, `cgnat` guarda pools, logging, timeouts e a memória do CGNAT, e `nat64` guarda os pools NAT64 |
 | `interface <nome>` | entra na configuração de uma interface, ou cria uma sub-interface, um loopback ou um bundle LACP |
+| `interface tun<n>` — túneis GRE e IPIP: modo, pontas, tabela de baixo | [Túneis GRE e IPIP](/s/wiki/doc/tuneis-gre-e-ipip-b6lznoUIcd) |
 | `router static` | entra no bloco das rotas estáticas |
 | `router bgp <AS>` / `router ospf [vrf <nome>]` / `router ospf6` / `router isis <nome>` | protocolos de roteamento (FRR) |
 | `rpki`  | validação de origem: os caches que esta caixa consulta |

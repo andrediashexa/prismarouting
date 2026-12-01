@@ -172,7 +172,7 @@ Medido num laboratório contra um bond 802.3ad do Linux: os dois membros negocia
 
 ## Túneis GRE e IPIP
 
-`interface tun<n>` (de `tun0` a `tun1023`) cria um túnel, igual a um loopback ou um bundle: o túnel nasce quando é nomeado e sai com `no interface tun<n>`. O que ele é — GRE ou IPIP, as duas pontas e a tabela por onde viajam os pacotes de fora — vem das linhas `tunnel`; o resto (endereços, `vrf`, `mtu`, `tcp-mss`, OSPF) é igual ao de qualquer interface. **GRE e IPIP não cifram nada**, e a caixa diz isso em toda tela que mostra um túnel. A página *Túneis GRE e IPIP*, nesta mesma seção, tem a referência completa.
+`interface tun<n>` (de `tun0` a `tun1023`) cria um túnel, igual a um loopback ou um bundle: o túnel nasce quando é nomeado e sai com `no interface tun<n>`. O que ele é — GRE ou IPIP, as duas pontas e a tabela por onde viajam os pacotes de fora — vem das linhas `tunnel`; o resto (endereços, `vrf`, `mtu`, `tcp-mss`, OSPF) é igual ao de qualquer interface. **GRE e IPIP não cifram nada**, e a caixa diz isso em toda tela que mostra um túnel. A página [Túneis GRE e IPIP](/s/wiki/doc/tuneis-gre-e-ipip-b6lznoUIcd) tem a referência completa.
 
 ## Sub-interfaces e VLAN
 
