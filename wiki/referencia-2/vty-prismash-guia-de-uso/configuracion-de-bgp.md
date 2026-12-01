@@ -127,7 +127,41 @@ Al completar `neighbor` con TAB, el equipo muestra los vecinos que existen con e
 
 ## Quitar un vecino
 
-`no neighbor <vecino>` quita el vecino entero: sus sentencias en cada familia de direcciones primero, y el `remote-as` y la pertenencia a un peer group al final, en un solo commit. Un peer group que algún miembro todavía cita se rechaza, con los miembros: el enrutamiento se llevaría los miembros junto con el grupo. El `no` vale en el bloque en que se escribe - la misma dirección en `router bgp 65000` y en `router bgp 65000 vrf red` son dos vecinos.
+`no neighbor <vecino>` quita el vecino entero: sus sentencias en cada familia de direcciones primero, y el `remote-as` y la pertenencia a un peer group al final, en un solo commit. Un peer group que algún miembro todavía cita se rechaza, con los miembros: el enrutamiento se llevaría los miembros junto con el grupo. También se rechaza un grupo que un rango de escucha todavía cita (abajo), con el rango. El `no` vale en el bloque en que se escribe - la misma dirección en `router bgp 65000` y en `router bgp 65000 vrf red` son dos vecinos.
+
+## Aceptar vecinos de un rango
+
+Un hub con una sesión por sucursal necesitaría un `neighbor` por sucursal, escrito en el hub cada vez que se agrega una. Un **rango de escucha** (*listen range*) lo invierte: el hub acepta la sesión abierta **desde** cualquier dirección de un prefijo, y esa sesión pasa a ser miembro de un peer group - toma el AS, el BFD, los timers y la política del grupo.
+
+```
+router bgp 4200000001
+ neighbor SPOKES peer-group
+ neighbor SPOKES remote-as external
+ neighbor SPOKES bfd
+ bgp listen range 10.255.1.0/24 peer-group SPOKES
+ bgp listen limit 10
+ address-family ipv4 unicast
+  neighbor SPOKES import OVERLAY-IN
+  neighbor SPOKES export OVERLAY-OUT
+  neighbor SPOKES maximum-prefix 100
+  exit-address-family
+ exit
+```
+
+| Comando | Qué hace | Por defecto |
+|---------|----------|-------------|
+| `bgp listen range <prefijo> peer-group <grupo>` | acepta sesiones de cualquier dirección del prefijo, como miembros del grupo; IPv4 o IPv6; puede repetirse | ninguno |
+| `bgp listen limit <1-65535>` | el máximo de sesiones que todos los rangos juntos pueden tener; la siguiente se rechaza | 100 |
+
+`remote-as external` en el grupo acepta el AS que anuncie la sucursal, siempre que no sea el de este equipo. El hub nunca abre estas sesiones: cada sucursal configura el hub como un vecino común. El TAB completa el nombre del grupo después de `peer-group`.
+
+El `commit check` rechaza, antes de tocar el enrutamiento:
+
+* un rango cuyo grupo no fue declarado, o no tiene `remote-as` - las sesiones toman el AS de él;
+* un prefijo con bits de host, como `10.9.9.1/24` - el enrutamiento guardaría `10.9.9.0/24`, y el equipo dice que se escriba así;
+* dos rangos del mismo router que se superponen - una dirección pertenece a un solo rango.
+
+En `show bgp summary`, una sesión aceptada de un rango aparece marcada con `*`, y una última línea las cuenta contra el límite (vea *Operar la sesión*).
 
 # BGP en una VRF
 
@@ -479,9 +513,9 @@ En `show rpki cache-connection`, la línea de encabezado `**Connected to group 1
 
 ```
 prisma> show bgp summary
-  Neighbour          AS       State          Prefixes  Up
-  200.150.0.2        65001    Established    412       03:11:55
-  200.150.1.2        65002    Established    398       01:02:37
+  Neighbour          AS         State          Prefixes  Up
+  200.150.0.2        65001      Established    412       03:11:55
+  200.150.1.2        65002      Established    398       01:02:37
 
   2 session(s), 2 established
   all 810 BGP prefix(es) are in the forwarding table
@@ -497,6 +531,15 @@ La última línea es la que existe solo aquí. Una sesión Established que trans
 ```
 
 El conteo es del total, no por sesión. La tabla de reenvío no guarda por qué sesión llegó la ruta, y poner un número por vecino allí sería poner un número que no se sostiene.
+
+En un hub, las sesiones aceptadas de un rango de escucha aparecen marcadas con `*`, y una línea más las cuenta contra el límite:
+
+```
+  *10.255.1.2        4200000011 Established    2         00:05:20
+  *10.255.1.6        4200000012 Established    2         00:05:18
+  ...
+  * accepted from a listen range: 2 of at most 10
+```
 
 ## Rutas que el equipo no está guardando
 
@@ -591,3 +634,4 @@ Verifique por el efecto, no por el texto: `show bgp <prefijo>` en el vecino debe
 * [Enrutamiento, SSH, usuarios y SNMP](/s/wiki-es/doc/enrutamiento-ssh-usuarios-y-snmp-aAKbYtvEg3): prefix-lists, políticas y el prefijo público de un pool
 * [Política de enrutamiento](/s/wiki-es/doc/politica-de-enrutamiento-policy-options-QBSNhzhSCN): todo lo que acepta `policy-options`, y dónde se aplica una política
 * [commit, rollback y save](/s/wiki-es/doc/commit-rollback-y-save-6sAWJkXNO3): cómo se aplica y se deshace un cambio
+* *SD-WAN: hub y sucursales con BGP* — un diseño completo con rangos de escucha, BFD, dos hubs y la política que separa el overlay
