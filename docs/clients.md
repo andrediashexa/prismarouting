@@ -27,6 +27,11 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.156.7 - the export spill is the log volume it was sold as
+
+* **Contract:** unchanged (`prisma.proto` sha256 `9b298af151af06689e5e694c5b2e5b832d9b154241567f64fa5c1cf303e8ce32`, the same as 0.156.6). No message, field or number changes.
+* **`LogStream.spill_cap_bytes` is no longer always 256 MiB** (#616). It is the ceiling in force for that stream: on a box whose spill directory is its own log volume, the volume's size less the larger of 1 GiB and a tenth, divided by the TCP streams enabled, in whole MiB and never below 256 MiB - 28,373,417,984 bytes (27,059 MiB) on the installer's default 30 GB with one stream, half that each with both. Where the spill directory is not a volume of its own (the root filesystem) it stays 268,435,456. It changes when a TCP stream is enabled or disabled, so a client that cached it should read it with the stream. The proto's comment still says "(256 MiB)" and is not changed in a patch release; this entry is the correction. `dropped_over_cap` is unchanged in meaning. `LoggingState.text` (the `show cgnat logging` screen) gains two lines under each TCP stream's `file` line, `ceiling ...` and `~N day(s) of collector outage at 200k subscribers`; a client that parses that text line by line should ignore lines it does not know. A patch release: the API is down only for the usual upgrade window.
+
 ## 0.156.6 - VTY advice an operator can follow
 
 * **Contract:** unchanged (`prisma.proto` sha256 `9b298af151af06689e5e694c5b2e5b832d9b154241567f64fa5c1cf303e8ce32`, the same as 0.156.5). No message, field or number changes.

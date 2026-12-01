@@ -385,6 +385,61 @@ made, and what this box keeps on `/var/log/prisma-routing` is the configuration
 trail and whatever the exporter could not deliver yet
 ([#401](https://github.com/andrediashexa/hexarouting/issues/401)).
 
+### The spill's ceiling
+
+What the box can hold while a collector is unreachable is the TCP streams'
+spill files, and each has a ceiling past which a record is dropped and
+counted (`dropped over it` in `show cgnat logging`). Until #616 that ceiling
+was 256 MB whatever the log volume was - about 2 days of IPFIX at 200k
+subscribers, on a box whose installer had just asked how many gigabytes to
+buy for "how long the box can spill while a collector is unreachable".
+
+**On the log volume, the ceiling is the volume.** Its size as `statvfs`
+reports it, less what is kept back for everything else on it - the
+configuration trail, the PPPoE session trail, accel-ppp's log: the larger of
+1 GB and a tenth - shared by the TCP streams enabled, in whole megabytes, and
+never below 256 MB. A 30 GB volume made by the installer is 30,065 MB to
+`statvfs` (ext4 keeps the rest), so one stream gets 27,059 MB and two get
+13,529 MB each. It is measured when a stream is enabled or disabled and when
+an outage starts a spill file, never per record: one measurement - a
+`statvfs()` and one read of mountinfo - took 53 µs on the development host,
+sixty times the `stat()` each spill write already makes.
+
+**Anywhere else it is 256 MB, fixed.** A spill directory that is not a
+filesystem of its own - a lab, a box whose log volume did not mount (it is
+`nofail`) - is on the root filesystem, and a spill that filled it would stop
+the box writing its configuration
+([#83](https://github.com/andrediashexa/hexarouting/issues/83)). The test is
+mountinfo's root field for the mount holding the directory, not its device
+against `/`: VPP and the log container see `/var/log/prisma-routing` through a
+bind mount, which has a device of its own whether the host gave it a volume or
+a directory of its root.
+
+What a ceiling buys depends on the wire, because a spill file holds what goes
+on the wire: IPFIX over TCP sends each record as a message of its own, 53
+bytes with no identity, and a syslog line is about 267. At the ~2 million
+records a day of 200k subscribers:
+
+| Ceiling | IPFIX over TCP (~106 MB/day) | syslog (~534 MB/day) |
+|---|---:|---:|
+| 256 MB, not on a log volume | ~2 days | ~half a day |
+| 30 GB volume, one stream (27,059 MB) | ~267 days | ~53 days |
+| 30 GB volume, both streams (13,529 MB each) | ~133 days | ~26 days |
+
+`show cgnat logging` does this arithmetic for the stream it shows, under its
+`file` line.
+
+**The boot marker after a refused backlog.** The marker goes into a TCP
+stream once per boot (#547). A box that boots into an outage whose spill file
+is already at its ceiling - an earlier boot's backlog - had its marker refused
+with the records, and the collector then read this incarnation's records
+under the last boot it had seen. So a stream whose ceiling refused anything
+owes the marker, and writes it again the moment the backlog has been
+replayed: behind everything the file kept, in front of whatever follows. Not
+at the next 30 s marker tick, which would append it behind the backlog to be
+refused again; and not at every reconnection, which would put a marker in
+front of the backlog of records that belong to the boot before it.
+
 ## Transport
 
 RFC 7011 permits SCTP, TCP and UDP.
@@ -852,6 +907,8 @@ bending the UDP exporter around.
     ...
     spill       ... bytes on disk, ... replayed, ... dropped
     file        1755424 bytes now of 256 MB at most, 0 dropped over it, 124 resynced, 3 stalls
+    ceiling     fixed at 256 MB: the spill directory is not a log volume
+                ~2 day(s) of collector outage at 200k subscribers
   ```
 
   `queue`: a worker never waits for the log - its queue is a ring of 8192
@@ -868,7 +925,11 @@ bending the UDP exporter around.
   the line says so, and "transmit    no interface reaches the collector" when
   the FIB has no route to it. `file`: the spill file now, its ceiling, what
   the ceiling refused ("dropped over it"), what was skipped to find a message,
-  and how often a stalled collector had the buffer moved to disk.
+  and how often a stalled collector had the buffer moved to disk. `ceiling`:
+  where that ceiling came from - the log volume, what it keeps back and how
+  many streams share it, or the fixed 256 MB and why - and what it buys in
+  days of collector outage at 200k subscribers ([the spill's
+  ceiling](#the-spills-ceiling)).
 * Exhaustion (natEvent 12) is reported **once per subscriber per 10 s** on each
   worker, not per refused packet (#549): 772 subscribers without a block made
   1,621,448 records in one run. `show cgnat logging` counts the repeats not
@@ -879,8 +940,10 @@ bending the UDP exporter around.
   `bpa-log-process`, every millisecond while they have something to send and
   once a second when not (the kernel's own send buffer, not a bigger one: what
   the kernel holds is lost with a connection a stopped box abandons), and write the boot marker
-  once per boot; the spill file stops at 256 MB, past which records are
-  dropped and counted. Moving the transport out of VPP altogether is #550.
+  once per boot - and once more after a backlog the ceiling refused records
+  from (#616); the spill file stops at [its ceiling](#the-spills-ceiling),
+  past which records are dropped and counted. Moving the transport out of VPP
+  altogether is #550.
 * A connected stream **MUST NOT** spill while its collector is taking bytes.
   Spilling at the first EAGAIN meant a backlog over 1 MB - every replay of a
   spill over 1 MB - went back to the file and dropped its connection

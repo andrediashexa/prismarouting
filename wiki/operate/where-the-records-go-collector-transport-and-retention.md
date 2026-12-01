@@ -69,7 +69,7 @@ Keeping the lines is not enough. For a record to answer a court order eleven mon
 | What | Why |
 |------|-----|
 | **The IPFIX template** of each exporter | without it the records are bytes. The box sends the template at the start of each TCP connection and repeats it every minute; the block record over TCP uses template **258**. A collector with 256 from an old version cached simply waits for the new one |
-| **The restart marker**, `systemInitTimeMilliseconds` (IE 160) | the last value per exporter and observation domain. While it does not change, an allocation without a release is still in effect; when it changes, every allocation open from before ended at that restart. It is what distinguishes a box that went down from one that is still holding the block. In syslog it arrives as the `BOOT-MARKER` line. Over UDP the box resends it every 30 seconds; over TCP and syslog it goes once per boot, at the start of the stream |
+| **The restart marker**, `systemInitTimeMilliseconds` (IE 160) | the last value per exporter and observation domain. While it does not change, an allocation without a release is still in effect; when it changes, every allocation open from before ended at that restart. It is what distinguishes a box that went down from one that is still holding the block. In syslog it arrives as the `BOOT-MARKER` line. Over UDP the box resends it every 30 seconds; over TCP and syslog it goes once per boot, at the start of the stream, and once more right after a spill whose ceiling discarded records has been delivered |
 | **The enterprise number** of each syslog exporter | each line carries the structured data as `cgnat@<number>`, and that is how the collector recognizes whose format it is. The number is yours, there is no default, and the box refuses `logging syslog` without it |
 | **The subscriber identity** | `subscriberId` in syslog, element 371 `userName` in IPFIX over TCP. It always comes, with the name from the identity table or `unknown`. It is personal data, and it is the reason the log needs protection. UDP does not carry it |
 | **The instant of each record, in UTC** | it is the instant of the event with millisecond precision, the same in both formats, which lets you put IPFIX and syslog side by side |
@@ -97,9 +97,9 @@ sequenceDiagram
 ```
 
 * **Queue.** The dataplane puts each event in a queue per worker core, capped at 8192 events, and the log container reads them from a queue of its own, capped at 65536. If the exporter falls behind beyond that, the excess is discarded and counted, never accumulated without limit.
-* **Spill.** With the collector down, what the socket did not accept stays in memory until it exceeds 1 MB; from then on it goes to a file on the log volume, one per transport: `/var/log/prisma-routing/ipfix-spill.bin` and `/var/log/prisma-routing/syslog-spill.bin`. A connected, slow collector does not lose its connection: what waits goes to the file when it has accepted nothing for 10 seconds, or past 8 MB. **Each file stops at 256 MB.**
+* **Spill.** With the collector down, what the socket did not accept stays in memory until it exceeds 1 MB; from then on it goes to a file on the log volume, one per transport: `/var/log/prisma-routing/ipfix-spill.bin` and `/var/log/prisma-routing/syslog-spill.bin`. A connected, slow collector does not lose its connection: what waits goes to the file when it has accepted nothing for 10 seconds, or past 8 MB. **Each file stops at a ceiling: on the log volume, its share of the volume; anywhere else, 256 MB.**
 * **Resend.** On reconnection the file goes back **before** any new record, one piece at a time, because an allocation has to reach the collector before its release. Each record keeps the timestamp of the instant the event happened, not that of delivery.
-* **Discard.** It only happens when there is nowhere to write (the file at its 256 MB ceiling, the volume full, or the file impossible to open), and it is counted. When the box stops, and the counter dies with the process, the loss is written to the system log.
+* **Discard.** It only happens when there is nowhere to write (the file at its ceiling, the volume full, or the file impossible to open), and it is counted. When the box stops, and the counter dies with the process, the loss is written to the system log.
 
 The honest limit of TCP: bytes the socket accepted count as sent, and the few records written at the instant the connection drops can be lost. IPFIX over TCP has no receipt acknowledgment. It is much better than UDP, but it is not absolute, and that is why the counters are kept in view.
 
@@ -107,17 +107,21 @@ The honest limit of TCP: bytes the socket accepted count as sent, and the few re
 
 The installer asks how many gigabytes to give the trail and spill volume; the default is 30 GB. In an unattended installation, the answer goes in `prisma-routing.log-gb=<n>` or `log-gb` in the answer file.
 
-**The size of the volume does not change how long the box can hold out against an unreachable collector.** Each transport's spill stops at 256 MB, whatever the volume, and what goes past that is discarded and counted. The volume holds those files, the configuration trail and, on a box that is the BNG, the PPPoE session history; nothing there is the connection history.
+**The size of the volume is how long the box can hold out against an unreachable collector.** Each transport's spill stops at a ceiling taken from the volume: the size the filesystem reports, less the larger of 1 GB and a tenth, which is kept back for the configuration trail and, on a box that is the BNG, the PPPoE session history; divided between the TCP transports enabled (IPFIX over TCP and syslog: half each when both are on); and never less than 256 MB. What goes past the ceiling is discarded and counted. Nothing on the volume is the connection history.
 
-What the ceiling holds, starting from the estimate of about 80 MB per day for 200 thousand subscribers in BPA mode:
+On the default 30 GB the filesystem reports 30,065 MB, and one transport gets 27,059 MB. **If the spill is not on a volume of its own** — the volume did not mount at boot, for example — the ceiling stays at 256 MB, because a spill there would fill the system's own disk and stop the box saving its configuration. `show cgnat logging` says which of the two it is, under each transport's `file` line, and how many days its ceiling holds.
 
-| Subscribers in BPA mode | Spill per day, approximate | What 256 MB holds |
-|-------------------------|---------------------------:|-------------------|
-| 50 thousand             | 20 MB                      | about 12 days     |
-| 200 thousand            | 80 MB                      | about 3 days      |
-| 1 million               | 400 MB                     | less than a day   |
+What the ceiling holds on the default 30 GB with one transport enabled, from about 2 million records a day for 200 thousand subscribers in BPA mode. The spill holds what goes on the wire: IPFIX over TCP sends each record as a message of its own, about 53 bytes, and a syslog line takes about 267:
 
-It is an order-of-magnitude estimate, with a block renegotiated about five times a day per active subscriber; your block churn changes the number. A syslog line is text and takes several times what an IPFIX record takes: over syslog, the same ceiling holds out for much less time. In deterministic mode without `reserve` almost nothing is exported, and the volume serves practically only the trail.
+| Subscribers in BPA mode | IPFIX over TCP per day | What 27,059 MB holds | syslog per day | What 27,059 MB holds |
+|-------------------------|-----------------------:|----------------------|---------------:|----------------------|
+| 50 thousand             | 27 MB                  | about 3 years        | 134 MB         | about 7 months       |
+| 200 thousand            | 106 MB                 | about 267 days       | 534 MB         | about 53 days        |
+| 1 million               | 530 MB                 | about 53 days        | 2\.7 GB        | about 10 days        |
+
+With both transports enabled, each holds half of that. At the fixed 256 MB, 200 thousand subscribers hold about 2 days over IPFIX and half a day over syslog.
+
+It is an order-of-magnitude estimate, with a block renegotiated about five times a day per active subscriber; your block churn, and the length of your subscribers' identities in syslog, change the number. In deterministic mode without `reserve` almost nothing is exported, and the volume serves practically only the trail.
 
 
 :::warning
@@ -147,13 +151,14 @@ The screen has one part for UDP and one for each TCP transport. What to read in 
 | `TCP transport` and `syslog transport` | each with the collector and the connection state: `connected`, `connecting` or `disconnected`; a transport that is off shows as `disabled` |
 | `enterprise` | in syslog: the enterprise number, the facility and the severity in use |
 | `spill` | per transport: bytes that went to disk, how many have already gone back to the collector and how many were discarded, since the start |
-| `file` | per transport: the bytes in the spill file now, the 256 MB ceiling and how much the ceiling has already refused |
+| `file` | per transport: the bytes in the spill file now, its ceiling and how much the ceiling has already refused |
+| `ceiling` | per transport: where the ceiling came from — the log volume, what is kept back and how many transports share it, or the fixed 256 MB when the spill is not on a volume of its own — and, on the line under it, how many days of collector outage it holds at 200 thousand subscribers |
 
 What to look for:
 
 * `**disconnected**` **for more than a few seconds**: the collector is down or unreachable via the Linux routes. The bytes on disk in the `spill` line rise for as long as that lasts.
 * **Discarded in the** `**spill**` **line above zero**: records were lost. Check the log volume space and the collector.
-* **The** `**file**` **line nearing 256 MB**: the collector has been down too long, and what comes after the ceiling will be lost.
+* **The** `**file**` **line nearing its ceiling**: the collector has been down too long, and what comes after the ceiling will be lost.
 * **Bytes on disk and resent equal, with the connection** `**connected**`: the collector came back and received everything that was left behind.
 
 For UDP export, the boot self-test compares what the configuration asks for with what the dataplane has and fails when the two do not match. And `commit check` warns, naming the pool, when a BPA pool (or deterministic with `reserve`) sits on a box where nothing exports.

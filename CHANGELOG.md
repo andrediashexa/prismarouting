@@ -79,6 +79,33 @@ version has a chance of seeing it.
 
 ### Fixed
 
+* **The export spill is the log volume it was sold as.**
+  ([#616](https://github.com/andrediashexa/hexarouting/issues/616))
+  Each TCP stream's spill file stopped at 256 MB whatever the log volume
+  was - about 2 days of IPFIX over TCP at 200k subscribers, half a day of
+  syslog - while the installer asked how many gigabytes to buy for "how long
+  the box can spill while a collector is unreachable" and
+  `docs/appliance.md` called the default 30 GB over a year. The ceiling is
+  now the log volume: its size less the larger of 1 GB and a tenth, kept
+  back for the trails, shared by the TCP streams enabled, never below
+  256 MB - 27,059 MB on the installer's 30 GB for one stream, about 267 days
+  of IPFIX or 53 of syslog at 200k subscribers. A spill directory that is
+  not a volume of its own keeps the fixed 256 MB, because there it would
+  fill the root filesystem (#83); which one it is is read from mountinfo,
+  since VPP and the log container see the directory through a bind mount
+  whose device differs from "/" either way. It is measured when a stream is
+  enabled or disabled and when an outage starts a spill file, never per
+  record (53 µs a measurement). `show cgnat logging` prints the ceiling in
+  force on the `file` line and, under it, where it came from and how many
+  days it covers; the API's `spill_cap_bytes` carries it.
+* **A boot marker the spill's ceiling refused is written again.** The marker
+  goes into a TCP stream once per boot, so a box that booted into an outage
+  whose spill was already full had its marker refused, and the collector
+  read this boot's records under the last boot it had seen. A stream whose
+  ceiling refused anything now writes the marker again as soon as its
+  backlog has been replayed, behind what the file kept and in front of what
+  follows.
+
 ## 0.156.6 - VTY advice an operator can follow
 
 ### Fixed

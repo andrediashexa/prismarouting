@@ -232,7 +232,7 @@ The default is arithmetic, not a guess:
 Gigabytes for the trail and the export spill [30]:
 ```
 
-30 GB give more than a year of *spill* at \~80 MB/day, which is the rate of 200 thousand subscribers in dynamic mode — far more than any outage anyone plans for. **Deterministic mode exports almost nothing** and needs almost none of this — that is why it is a question and not a constant. The root never gets less than 8 GB, and a size that would leave it with less is refused with the arithmetic, instead of accepted and discovered later.
+The *spill* ceiling is this volume, less the larger of 1 GB and a tenth, kept back for the trail: 30 GB give about 267 days of collector outage over IPFIX on TCP at 200 thousand subscribers in dynamic mode (about 106 MB/day on that wire), or about 53 days over syslog; with both enabled, half each. **Deterministic mode exports almost nothing** and needs almost none of this — that is why it is a question and not a constant. The root never gets less than 8 GB, and a size that would leave it with less is refused with the arithmetic, instead of accepted and discovered later.
 
 
 :::info

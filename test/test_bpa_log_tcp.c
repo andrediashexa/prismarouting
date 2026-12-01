@@ -24,6 +24,7 @@
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -889,6 +890,272 @@ main (void)
 	     && bpa_log_tcp.marker_written,
 	   "the boot marker goes into a stream once, not every 30 s: %u bytes "
 	   "after one, %u after two", n_marker_bytes, vec_len (bpa_log_tcp.outbuf));
+  }
+
+  printf ("\n--- the spill's ceiling from the log volume (#616) ---\n");
+  {
+    const u64 G = 1ULL << 30, M = 1ULL << 20;
+    char mi[192], real[PATH_MAX], text[PATH_MAX + 256];
+    u64 c;
+
+    /* The arithmetic: the volume less max(1 GB, a tenth), shared, in whole
+     * megabytes, never below 256 MB, and 256 MB wherever it is not a
+     * volume of its own. */
+    CHECK (bpa_log_spill_cap (30 * G, 0, 1) == BPA_TCP_SPILL_MAX,
+	   "a spill on the root filesystem keeps the fixed 256 MB, whatever "
+	   "its size: %llu",
+	   (unsigned long long) bpa_log_spill_cap (30 * G, 0, 1));
+    CHECK (bpa_log_spill_cap (30 * G, 1, 1) == 27 * G,
+	   "a 30 GB log volume, one stream: 27 GB, a tenth kept back - %llu MB",
+	   (unsigned long long) (bpa_log_spill_cap (30 * G, 1, 1) >> 20));
+    CHECK (bpa_log_spill_cap (30 * G, 1, 2) == 27 * G / 2,
+	   "two streams share it, half each: %llu MB",
+	   (unsigned long long) (bpa_log_spill_cap (30 * G, 1, 2) >> 20));
+    CHECK (bpa_log_spill_cap (5 * G, 1, 1) == 4 * G,
+	   "below 10 GB the reserve is 1 GB, not a tenth: %llu MB",
+	   (unsigned long long) (bpa_log_spill_cap (5 * G, 1, 1) >> 20));
+    CHECK (bpa_log_spill_cap (G, 1, 1) == BPA_TCP_SPILL_MAX
+	     && bpa_log_spill_cap (G + 100 * M, 1, 1) == BPA_TCP_SPILL_MAX
+	     && bpa_log_spill_cap (3 * G / 2, 1, 2) == BPA_TCP_SPILL_MAX,
+	   "a volume too small to share keeps the 256 MB floor: %llu %llu %llu",
+	   (unsigned long long) bpa_log_spill_cap (G, 1, 1),
+	   (unsigned long long) bpa_log_spill_cap (G + 100 * M, 1, 1),
+	   (unsigned long long) bpa_log_spill_cap (3 * G / 2, 1, 2));
+    CHECK (bpa_log_spill_cap (0, 1, 1) == BPA_TCP_SPILL_MAX
+	     && bpa_log_spill_cap (30 * G, 1, 0) == 27 * G,
+	   "an unread size is the floor, and no shares is one");
+    c = bpa_log_spill_cap (29 * G + 12345, 1, 3);
+    CHECK (c % M == 0 && c <= (29 * G + 12345 - 29 * G / 10) / 3
+	     && c > (29 * G - 29 * G / 10) / 3 - M,
+	   "the ceiling is whole megabytes - the screen prints megabytes and "
+	   "the API reads them back as bytes: %llu", (unsigned long long) c);
+
+    /* mountinfo's escapes. */
+    snprintf (text, sizeof (text), "/var/log/a\\040b\\134c\\011");
+    bpa_tcp_mi_unescape (text);
+    CHECK (!strcmp (text, "/var/log/a b\\c\t"),
+	   "a mountinfo path's \\ooo escapes come back: '%s'", text);
+
+    /* Where the spill is: the mount holding it, and its root field. */
+    snprintf (mi, sizeof (mi), "%s/mountinfo", spill_dir);
+#define MI(t) do { FILE *f_ = fopen (mi, "w"); fputs (t, f_); fclose (f_); } \
+  while (0)
+#define ROOT_LINE "22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw\n"
+    MI (ROOT_LINE
+	"30 22 8:3 / /var/log/prisma-routing rw,relatime shared:9 - ext4 "
+	"/dev/sda3 rw\n");
+    CHECK (bpa_log_spill_own_volume (mi, "/var/log/prisma-routing")
+	     && bpa_log_spill_own_volume (mi, "/var/log/prisma-routing/bng"),
+	   "the installer's volume, on the host: its own");
+    CHECK (!bpa_log_spill_own_volume (mi, "/var/log/prisma"),
+	   "a point is a path component, not a prefix of the name");
+    MI ("500 400 0:52 / / rw,relatime - overlay overlay rw,lowerdir=/x\n"
+	"510 500 8:2 /var/log/prisma-routing /var/log/prisma-routing "
+	"rw,relatime - ext4 /dev/sda2 rw\n");
+    CHECK (!bpa_log_spill_own_volume (mi, "/var/log/prisma-routing"),
+	   "a container bound to a directory of the host's root: not its own "
+	   "- and st_dev against \"/\" would have said it was");
+    MI ("500 400 0:52 / / rw,relatime - overlay overlay rw,lowerdir=/x\n"
+	"510 500 8:3 / /var/log/prisma-routing rw,relatime - ext4 /dev/sda3 "
+	"rw\n");
+    CHECK (bpa_log_spill_own_volume (mi, "/var/log/prisma-routing"),
+	   "a container bound to the log volume: its own");
+    MI (ROOT_LINE);
+    CHECK (!bpa_log_spill_own_volume (mi, "/var/log/prisma-routing"),
+	   "no mount but \"/\": the root filesystem");
+    MI (ROOT_LINE
+	"30 22 8:3 / /var/log rw - ext4 /dev/sda3 rw\n"
+	"31 30 8:2 /srv/x /var/log rw - ext4 /dev/sda2 rw\n");
+    CHECK (!bpa_log_spill_own_volume (mi, "/var/log/prisma-routing"),
+	   "of two mounts on one point the later hides the earlier");
+    MI (ROOT_LINE
+	"30 22 8:3 / /var/log rw - ext4 /dev/sda3 rw\n"
+	"31 30 8:3 /prisma /var/log/prisma\\040routing rw - ext4 /dev/sda3 "
+	"rw\n");
+    CHECK (bpa_log_spill_own_volume (mi, "/var/log/prisma-routing")
+	     && !bpa_log_spill_own_volume (mi, "/var/log/prisma routing"),
+	   "the longest point holding the path wins, escapes read");
+    unlink (mi);
+    CHECK (!bpa_log_spill_own_volume (mi, "/var/log/prisma-routing"),
+	   "no mountinfo to read: not its own, so the fixed 256 MB");
+
+    /* Measured: this harness's own directory, made a volume by the file. */
+    reset (1);
+    bpa_log_tcp.spill_shares = 1;
+    if (!realpath (spill_dir, real))
+      snprintf (real, sizeof (real), "%s", spill_dir);
+    snprintf (text, sizeof (text), "%s1 0 0:1 / %s rw - tmpfs t rw\n",
+	      ROOT_LINE, real);
+    MI (text);
+    bpa_log_spill_measure (&bpa_log_tcp, mi);
+    CHECK (bpa_log_tcp.spill_own && bpa_log_tcp.spill_fs_bytes > 0
+	     && bpa_log_tcp.spill_cap
+		  == bpa_log_spill_cap (bpa_log_tcp.spill_fs_bytes, 1, 1)
+	     && bpa_log_spill_ceiling (&bpa_log_tcp) == bpa_log_tcp.spill_cap,
+	   "a spill directory that is a volume: its statvfs size (%llu MB) "
+	   "and the ceiling from it (%llu MB)",
+	   (unsigned long long) (bpa_log_tcp.spill_fs_bytes >> 20),
+	   (unsigned long long) (bpa_log_tcp.spill_cap >> 20));
+    MI (ROOT_LINE);
+    bpa_log_spill_measure (&bpa_log_tcp, mi);
+    CHECK (!bpa_log_tcp.spill_own
+	     && bpa_log_spill_ceiling (&bpa_log_tcp) == BPA_TCP_SPILL_MAX,
+	   "the same directory on the root filesystem: 256 MB");
+    bpa_log_tcp.spill_path = 0;
+    bpa_log_spill_measure (&bpa_log_tcp, mi);
+    CHECK (bpa_log_tcp.spill_cap == BPA_TCP_SPILL_MAX,
+	   "no spill path: 256 MB");
+    unlink (mi);
+    reset (1);
+    CHECK (bpa_log_spill_ceiling (&bpa_log_tcp) == BPA_TCP_SPILL_MAX,
+	   "a stream never measured reads 256 MB");
+
+    /* Both streams, from the shares enabled. */
+    {
+      bpa_log_stream_t a, b;
+
+      memset (&a, 0, sizeof (a));
+      memset (&b, 0, sizeof (b));
+      a.spill_path = (u8 *) spill_file;
+      b.spill_path = (u8 *) spill_file;
+      a.enabled = b.enabled = 1;
+      bpa_log_spill_caps (&a, &b);
+      CHECK (a.spill_shares == 2 && b.spill_shares == 2
+	       && a.spill_cap
+		    == bpa_log_spill_cap (a.spill_fs_bytes, a.spill_own, 2),
+	     "two enabled streams: two shares each (%u, %u)", a.spill_shares,
+	     b.spill_shares);
+      b.enabled = 0;
+      bpa_log_spill_caps (&a, &b);
+      a.enabled = 0;
+      bpa_log_spill_caps (&a, &b);
+      CHECK (a.spill_shares == 1 && b.spill_shares == 1,
+	     "one, or none: the whole volume (%u)", a.spill_shares);
+    }
+
+    /* Enforced: a measured ceiling above 256 MB takes what 256 MB refused.
+     * truncate() makes the files without writing them. */
+    {
+      u8 one[45];
+
+      reset (1);
+      fake_message (45);
+      memcpy (one, bpa_log_tcp.outbuf, 45);
+      vec_reset_length (bpa_log_tcp.outbuf);
+      bpa_tcp_append (&bpa_log_tcp, one, 45);
+      bpa_log_tcp.spill_cap = 2 * BPA_TCP_SPILL_MAX;
+      if (truncate (spill_file, (off_t) BPA_TCP_SPILL_MAX) == 0)
+	{
+	  bpa_tcp_append (&bpa_log_tcp, one, 45);
+	  CHECK (file_size (spill_file) == (long) BPA_TCP_SPILL_MAX + 45
+		   && bpa_log_tcp.n_capped == 0,
+		 "a 512 MB ceiling takes a record past 256 MB: file %ld",
+		 file_size (spill_file));
+	  if (truncate (spill_file, (off_t) (2 * BPA_TCP_SPILL_MAX)) == 0)
+	    bpa_tcp_append (&bpa_log_tcp, one, 45);
+	  CHECK (bpa_log_tcp.n_capped == 45,
+		 "and refuses one at 512 MB, counted: %llu",
+		 (unsigned long long) bpa_log_tcp.n_capped);
+	}
+      unlink (spill_file);
+    }
+
+    /* What a record costs on each wire, which turns the ceiling into days. */
+    {
+      bpa_log_stream_t sys;
+      u32 ipfix_b, sys_b;
+
+      reset (1);
+      ipfix_b = bpa_log_stream_record_bytes (&bpa_log_tcp);
+      memset (&sys, 0, sizeof (sys));
+      sys.wire = BPA_WIRE_SYSLOG;
+      sys.pen = 67033;
+      sys.pri = 134;
+      sys.hostname = (u8 *) "prisma";
+      sys_b = bpa_log_stream_record_bytes (&sys);
+      CHECK (ipfix_b == 16 + 4 + BPA_LOG_RECORD_SIZE + 1
+			  + strlen (bpa_identity_unknown)
+	       && vec_len (bpa_log_tcp.outbuf) == 0 && bpa_log_tcp.seq == 0,
+	     "an IPFIX block record is a %u-byte message, and measuring it "
+	     "leaves the stream as it was", ipfix_b);
+      CHECK (sys_b > 2 * ipfix_b,
+	     "a syslog line is several IPFIX records' worth: %u bytes", sys_b);
+      printf ("  a 27 GB ceiling at 2 million records a day: %llu days "
+	      "IPFIX (%u B), %llu days syslog (%u B)\n",
+	      (unsigned long long) (27 * G / (BPA_LOG_DOC_RECORDS_DAY
+					      * ipfix_b)), ipfix_b,
+	      (unsigned long long) (27 * G / (BPA_LOG_DOC_RECORDS_DAY
+					      * sys_b)), sys_b);
+    }
+#undef MI
+#undef ROOT_LINE
+  }
+
+  printf ("\n--- a boot marker the ceiling refused goes again (#616) ---\n");
+  {
+    u8 one[45];
+    u32 before;
+
+    reset (1);
+    bpa_log_stream_marker (&bpa_log_tcp, 1700000000.0, 1699999000.0);
+    vec_reset_length (bpa_log_tcp.outbuf);
+    bpa_tcp_backlog_done (&bpa_log_tcp);
+    CHECK (vec_len (bpa_log_tcp.outbuf) == 0,
+	   "a backlog replayed with nothing refused adds nothing");
+
+    reset (1);
+    fake_message (45);
+    memcpy (one, bpa_log_tcp.outbuf, 45);
+    vec_reset_length (bpa_log_tcp.outbuf);
+    bpa_tcp_append (&bpa_log_tcp, one, 45);
+    if (truncate (spill_file, (off_t) BPA_TCP_SPILL_MAX))
+      return bpa_test_verdict (checks, failures + 1);
+    /* A boot into a full spill: the marker goes behind it, and is refused. */
+    bpa_log_stream_marker (&bpa_log_tcp, 1700000000.0, 1699999000.0);
+    bpa_tcp_spill_now (&bpa_log_tcp, 1);
+    CHECK (bpa_log_tcp.marker_written && bpa_log_tcp.marker_owed
+	     && bpa_log_tcp.n_capped == n_marker_bytes,
+	   "a marker the ceiling refused is owed: capped %llu, owed %u",
+	   (unsigned long long) bpa_log_tcp.n_capped, bpa_log_tcp.marker_owed);
+    bpa_log_stream_marker (&bpa_log_tcp, 1700000030.0, 1699999000.0);
+    CHECK (vec_len (bpa_log_tcp.outbuf) == 0,
+	   "and not by the 30 s tick, which would put it behind the backlog "
+	   "to be refused again");
+    /* The collector has taken the whole file. */
+    before = vec_len (bpa_log_tcp.outbuf);
+    bpa_log_tcp.spill_off = (u64) file_size (spill_file);
+    bpa_tcp_replay_chunk (&bpa_log_tcp);
+    CHECK (!bpa_log_tcp.backlog && file_size (spill_file) == -1
+	     && vec_len (bpa_log_tcp.outbuf) == before + n_marker_bytes
+	     && rd16 (before + 16) == BPA_TCP_MARKER_TEMPLATE_ID
+	     && !bpa_log_tcp.marker_owed,
+	   "the backlog replayed, the marker goes at once: %u bytes, set %u",
+	   vec_len (bpa_log_tcp.outbuf) - before,
+	   vec_len (bpa_log_tcp.outbuf) > before + 18 ? rd16 (before + 16) : 0);
+    {
+      const u8 *p = bpa_log_tcp.outbuf + before + 28;
+      u64 init = 0;
+      int k;
+
+      for (k = 0; k < 8; k++)
+	init = (init << 8) | p[k];
+      CHECK (init == 1699999000000ULL,
+	     "announcing the boot it was refused for: %llu ms",
+	     (unsigned long long) init);
+    }
+    reset (1);
+    bpa_log_tcp.marker_written = 1;
+    bpa_tcp_marker_put (&bpa_log_tcp, 1700000060.0, 1699999000.0);
+    CHECK (vec_len (bpa_log_tcp.outbuf) == n_marker_bytes
+	     && bpa_log_tcp.marker_init == 1699999000.0
+	     && rd16 (16) == BPA_TCP_MARKER_TEMPLATE_ID,
+	   "the marker's bytes go in whether or not one went before, and the "
+	   "boot it names is kept: %u bytes", vec_len (bpa_log_tcp.outbuf));
+    reset (1);
+    bpa_log_tcp.marker_owed = 1;
+    bpa_tcp_backlog_done (&bpa_log_tcp);
+    CHECK (vec_len (bpa_log_tcp.outbuf) == 0 && !bpa_log_tcp.marker_owed,
+	   "a stream that never wrote a marker has none to repeat");
   }
 
   printf ("\n--- what the socket has taken whole ---\n");

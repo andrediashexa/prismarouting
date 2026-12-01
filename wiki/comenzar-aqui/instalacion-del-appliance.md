@@ -232,7 +232,7 @@ El valor predeterminado es un cálculo, no una suposición:
 Gigabytes for the trail and the export spill [30]:
 ```
 
-30 GB dan más de un año de *spill* a \~80 MB/día, que es la tasa de 200 mil suscriptores en modo dinámico, mucho más que cualquier indisponibilidad que alguien planifique. **El modo determinístico exporta casi nada** y necesita casi nada de esto; por eso es una pregunta y no una constante. La raíz nunca queda con menos de 8 GB, y un tamaño que la dejaría así se rechaza con el cálculo, en vez de aceptarse y descubrirse después.
+El techo del *spill* es este volumen, menos el mayor entre 1 GB y una décima parte, reservado para el trail: 30 GB dan cerca de 267 días de colector caído por IPFIX sobre TCP a 200 mil suscriptores en modo dinámico (cerca de 106 MB/día en ese cable), o cerca de 53 días por syslog; con los dos activados, la mitad para cada uno. **El modo determinístico exporta casi nada** y necesita casi nada de esto; por eso es una pregunta y no una constante. La raíz nunca queda con menos de 8 GB, y un tamaño que la dejaría así se rechaza con el cálculo, en vez de aceptarse y descubrirse después.
 
 
 :::info
