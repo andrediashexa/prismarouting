@@ -8,9 +8,14 @@ A plan, not a feature: **nothing described here is built**
 with **route-based IPsec IKEv2** (any vendor) and **WireGuard**, run **eBGP**
 inside the tunnels with BFD, and move traffic off a link whose measured loss,
 latency or jitter breaks a threshold. Each box is configured on its own; there
-is no central controller. Work starts with measurements, because the shipped
-dataplane image carries no synchronous encryption engine and no tunnel has
-passed traffic on this product yet.
+is no central controller. The measurements this rests on are in section 2.1
+([#625](https://github.com/andrediashexa/hexarouting/issues/625)): without
+the `vpp-crypto-engines` package nothing encrypted forwards at all, and with
+it one core carried 8.2-9.6 Gbit/s of 1400-byte packets through ESP
+AES-256-GCM and 5.2-5.5 through WireGuard; eBGP and BFD come up over every
+tunnel type through `linux_cp`; VPP's own IKE loses the tunnel whenever the
+peer rekeys an SA that VPP initiated, so strongSwan is recommended for IKE;
+and the CGNAT translates overlay traffic unless its bypass list exempts it.
 
 The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** in this document
 are to be interpreted as described in
@@ -53,9 +58,221 @@ Taken on 2026-11-30 at 0.156.6.
 | The VTY has no tunnel, no DHCP client on a dataplane interface, no PPPoE client and no BGP listen range | search of `src/prismash` |
 | It already has VRFs, BGP with peer groups, OSPF, IS-IS and BFD | `docs/routing.md` |
 
-**Not measured, and MUST NOT be assumed:** that traffic crosses any of these
-tunnels, that a routing adjacency forms over them, throughput, and what the
-`ikev2` plugin interoperates with.
+### 2.1 Measured for #625, on 2026-12-01
+
+[#625](https://github.com/andrediashexa/hexarouting/issues/625) measured
+what the plan could not be designed without, with no product change. Every
+figure below comes from a script under `lab/` that anybody can run again
+(`sh tools/lab.sh <name>`); none of them is in the release suite, because
+each is a measurement and not a pass or fail. Conditions common to all of
+them: VPP 26.06-release and FRR 10.7.1 from the `prisma-routing-dev:26.06`
+image, in a container on the shared build host (Xeon E5-2680 v4, 16 vCPUs:
+AES-NI and AVX2, no VAES, no AVX-512), each "box" one VPP in its own network
+namespace with its main thread pinned to one core and no workers.
+`vpp-crypto-engines=26.06-release` was installed **in the lab container
+only**; nothing here changed an image.
+
+| Lab | Asks |
+|---|---|
+| `lab/sdwan-engines.sh` | Do WireGuard and ESP forward without the engines package; Gbit/s and clocks per packet per engine |
+| `lab/sdwan-ike.sh` | VPP's `ikev2` plugin against strongSwan 5.9.8: PSK, certificates, proposals, rekey, DPD, NAT-T, a peer whose address changes |
+| `lab/sdwan-chr.sh` | The same against MikroTik RouterOS 7.25.2 (CHR), and WireGuard against it |
+| `lab/sdwan-routing.sh` | BGP, BFD and OSPF over WireGuard, IPIP, GRE and IPsec-protected IPIP through `linux_cp`, underlay in the main table and in a VRF |
+| `lab/sdwan-cgnat.sh` | A tunnel on a box whose WAN is also the CGNAT's outside |
+
+#### Encryption engines (`lab/sdwan-engines.sh`)
+
+Two boxes joined by `memif`, VPP's packet generator on box a sending UDP to
+a prefix routed into the tunnel, box b routing the decrypted packets to a
+drop. One main thread per box, pinned to cores 2 and 4. The rate is the
+packets box b's tunnel interface received over 10 s (after 2 s of warm-up)
+times the inner IP packet size; "enc" and "dec" are VPP's own clocks per
+packet for the encrypting node on box a (`wg4-output-tun`,
+`esp4-encrypt-tun`) and the decrypting one on box b (`wg4-input`,
+`esp4-decrypt-tun`). Two runs, the second on a quieter host (load average
+2.3-3.2 in the first, 0.9-2.0 in the second); each cell gives both.
+
+**Without the package nothing forwards.** With only `sw_scheduler`, every
+tunnel failed the ping that precedes the measurement, synchronous and
+asynchronous (`set wireguard async mode on`, `set ipsec async mode on`)
+alike:
+
+| Tunnel | Synchronous | Asynchronous |
+|---|---|---|
+| WireGuard | 0/5; "Keypair error" in `wg4-output-tun`: the handshake never completes | the same |
+| ESP, AES-256-GCM, on IPIP | 0/5; "crypto engine error (packet dropped)" in `esp4-encrypt-tun` | 0/5; "engine-err" in `crypto-deq` |
+| ESP, AES-256-CBC + HMAC-SHA-256-128 | the same as GCM | the same as GCM |
+
+`sw_scheduler` hands work to the synchronous engines; with none installed it
+has nothing to hand it to. **The release that ships a tunnel MUST ship
+`vpp-crypto-engines`** (12827 KiB installed).
+
+With `vpp-crypto-engines=26.06-release`, each engine that offers the cipher
+(`native` has neither ChaCha20-Poly1305 nor HMAC):
+
+| Tunnel, cipher | Engine | 64 B: Mpps (Gbit/s) | 64 B: enc / dec clocks | 1400 B: Mpps (Gbit/s) | 1400 B: enc / dec clocks |
+|---|---|---|---|---|---|
+| WireGuard, ChaCha20-Poly1305 | ipsecmb | 1.68-1.97 (0.86-1.01) | 901-912 / 1030 | 0.46-0.49 (5.2-5.5) | 3670-3690 / 3870-3950 |
+| WireGuard, ChaCha20-Poly1305 | openssl | 1.70-1.96 (0.87-1.00) | 900-906 / 1000-1010 | 0.46-0.48 (5.2-5.4) | 3680-3700 / 3880-3920 |
+| ESP, AES-256-GCM | native | 2.76-2.97 (1.41-1.52) | 344-349 / 371-378 | 0.74-0.77 (8.3-8.6) | 1770-1810 / 1890-1960 |
+| ESP, AES-256-GCM | ipsecmb | 2.78-3.40 (1.42-1.74) | 337-340 / 374-376 | 0.73-0.85 (8.2-9.6) | 1730-1780 / 1810-1930 |
+| ESP, AES-256-GCM | openssl | 2.77-3.55 (1.42-1.82) | 336-342 / 371-375 | 0.73-0.82 (8.2-9.2) | 1760-1820 / 1860 |
+| ESP, AES-256-CBC + HMAC-SHA-256 | ipsecmb | 1.69-1.77 (0.87-0.91) | 890-931 / 931-971 | 0.37-0.38 (4.1-4.2) | 4930-4970 / 5260 |
+| ESP, AES-256-CBC + HMAC-SHA-256 | openssl | 0.61-0.66 (0.31-0.34) | 3290-3380 / 3010-3060 | 0.11-0.12 (1.3) | 19100-19900 / 12800-13700 |
+
+What the figures are and are not:
+
+* **The clocks are the stable figure**: most moved by under 3 % between the
+  two runs and none by more than 7 %, while the rates moved by up to 28 % at
+  the same clocks - the frequency a shared host gives a core, which this lab
+  does not control.
+* **What limits the rate is box a's one core**, which runs the packet
+  generator, the lookup and the encryption: the lab also sums every node's
+  clocks on box a, and that sum times the rate came to 2.4-2.9 GHz - one
+  core, busy - on every row but one. The exception, openssl CBC at 1400 B,
+  summed to more than a core can have and is not used. It is a per-core figure on
+  this CPU, through memif, and says nothing about a NIC.
+* **On this CPU the three engines tie for AES-GCM**: their clocks differ by
+  less than each one's own spread between the two runs. On a CPU with VAES or
+  AVX-512 they may not; that is not measured.
+* **For AES-CBC with HMAC-SHA-256, openssl's encrypting node costs 3.6
+  times what ipsecmb's does at 64 B and 3.9 times at 1400 B.** WireGuard costs about 2.6 times
+  ESP AES-GCM per packet at 64 B and 2 times at 1400 B.
+* VPP's own default choice, as listed before any change (`native` for
+  AES-GCM, `ipsecmb` for ChaCha20-Poly1305 and for AES-CBC with SHA-2), is
+  the cheapest or tied on every row. **Recommendation: ship the whole
+  package and keep the default handlers; offer AES-256-GCM as the first IPsec
+  proposal.**
+* Measured on the way: `set crypto handler all <engine>` changed nothing and
+  said nothing, `... all openssl simple` answered "failed to set crypto
+  engine!", and a handler moved once was not moved again; naming the cipher
+  on a freshly started box, `simple` and then `chained`, did. Each row reads
+  the handlers back.
+
+#### Routing over tunnels (`lab/sdwan-routing.sh`)
+
+Two boxes, FRR on each (eBGP between the tunnel addresses with BFD, OSPF
+point-to-point with BFD on the tunnel), every tunnel paired to Linux with
+`lcp create <tunnel> host-if tun0 tun`. BGP carries one loopback's prefix and
+OSPF another's, and "traffic" is a ping between the loopbacks **sent by VPP**,
+so a route that FRR has and the dataplane does not counts as a failure.
+
+| Tunnel | BGP | BFD | OSPF | Routes in VPP's FIB (via `linux_nl`) | Traffic over BGP / OSPF routes |
+|---|---|---|---|---|---|
+| WireGuard | Established | up | **no neighbour** | BGP's after 2 s; OSPF's never | 5/5 / 0/5 |
+| WireGuard, OSPF `point-to-multipoint non-broadcast` with a `neighbor` | Established | up | Full | 2 s / 6 s | 5/5 / 5/5 |
+| IPIP | Established | up | Full | 2 s / 6 s | 5/5 / 5/5 |
+| GRE | Established | up | Full | 2 s / 6 s | 5/5 / 5/5 |
+| IPIP protected by ESP (static SAs, AES-256-GCM) | Established | up | Full | 2 s / 6 s | 5/5 / 5/5 |
+
+* **OSPF's multicast hellos do not cross VPP's WireGuard**: a WireGuard peer
+  is chosen by allowed-ips, 224.0.0.5 belongs to none, and the hellos were
+  counted by `null-node` as blackholed. Unicast hellos to a configured
+  neighbour form the adjacency. That is one more reason for eBGP, which
+  section 5 already chose.
+* **VPP's WireGuard needs a route "via the peer"**: the `/30` an address on
+  `wg0` installs sends to a glean that a point-to-point interface does not
+  have, and pings across it were blackholed. The labs add
+  `ip route add <peer>/32 via <peer> wg0`; routes FRR learns arrive "via the
+  peer" through `linux_nl` and work.
+* **Address after pairing**: an address configured in VPP before
+  `lcp create` never reached the Linux side (only `fe80::` did), one added
+  after it did.
+* The IPsec row used static SAs, so it says nothing about IKE; the IKE
+  results are below.
+
+#### Underlay in a VRF (`lab/sdwan-routing.sh`)
+
+The WAN interface in table 10 and the tunnel and the overlay in table 0, the
+rest as above.
+
+| Tunnel | How the outer table is given | Result |
+|---|---|---|
+| IPIP | `create ipip tunnel ... outer-table-id 10` | **Works**: BGP, BFD, OSPF and traffic as in table 0 |
+| GRE | `create gre tunnel ... outer-table-id 10` | **Works**, the same |
+| IPIP protected by ESP | `outer-table-id 10` on the IPIP | **Works**, the same |
+| WireGuard | VPP 26.06's `wireguard create` has no table option | **Does not work**: the tunnel pinged 0/5 and BGP stayed in Connect. A WireGuard underlay in a VRF needs code in VPP, or the WAN in the main table |
+
+#### The CGNAT on the same WAN (`lab/sdwan-cgnat.sh`)
+
+One box with the CGNAT (pool inside 100.64.0.0/22, outside 198.18.0.0/28,
+`in2out` on the subscriber side and `out2in` on the WAN) and a tunnel to a
+second box over that WAN; the second box routes 100.64.0.0/22 back through
+the tunnel. The same for WireGuard, GRE and ESP-protected IPIP, with a
+deterministic pool and with a BPA pool: **every one of the twelve rows gave
+the same answer**.
+
+| Question | Result |
+|---|---|
+| The tunnel's own outer packets, arriving on the WAN where `out2in` runs | **Unaffected**: 5/5 across the tunnel. `bpa-out2in` counts them as "destination outside public pools" and passes them on |
+| A subscriber reaching the internet over the WAN (the control) | Translated, a session created |
+| A subscriber reaching the far LAN **through the tunnel** | **Translated**: the far LAN saw the pool address (198.18.0.10 deterministic, 198.18.0.0 BPA), not 100.64.0.10. 2 of 3 pings were answered, and only because the far end routes the pool back over the WAN |
+| The far LAN reaching the subscriber through the tunnel | **Fails**, 0/3. The reply crosses `in2out` like the row above; that it is translated there is inferred, not traced |
+| The same with `bpa bypass <pool> destination 10.2.0.0/24` | **Correct** both ways (3/3 and 3/3), the far LAN sees 100.64.0.10 |
+| A pool whose outside is the WAN address itself | **Refused** by the plugin: "public address 192.0.2.1 is configured on host-a-u" |
+
+So a box that is both CGNAT and SD-WAN branch MUST exempt the overlay
+prefixes from translation, and the bypass list the plugin already has does
+it. The tunnel's endpoint needs nothing. IKE's UDP 500/4500 arriving on a
+WAN with `out2in` was not measured; it is the same "to the box, not to a
+pool" path the WireGuard and ESP rows took.
+
+#### IKE: VPP's `ikev2` plugin against strongSwan and RouterOS
+
+VPP route-based (an IPIP interface protected through the IKE profile's
+`tunnel`), the peer as each one is usually set up: strongSwan 5.9.8
+(Debian 12) on an XFRM interface with 0.0.0.0/0 selectors, RouterOS 7.25.2
+(MikroTik's CHR image from download.mikrotik.com, SHA-256 checked, under
+qemu/KVM, unlicensed and so capped at 1 Mbit/s per interface) policy-based
+with 10.20.0.0/24 <-> 10.1.0.0/24. "Yes" means pings crossed the tunnel in
+both directions; an SA both ends call established that carries nothing is a
+"no".
+
+| Row | strongSwan 5.9.8 | RouterOS 7.25.2 | IOS-XE | FortiOS |
+|---|---|---|---|---|
+| PSK, VPP initiates | yes | yes | not tested - needs equipment | not tested - needs equipment |
+| PSK, the peer initiates | yes | yes | not tested - needs equipment | not tested - needs equipment |
+| Certificates (RSA, a lab CA), VPP initiates | **no** with strongSwan's default RFC 7427 signatures (VPP: "authentication failed, no matching profile found!"; the peer's SA up, no traffic); **yes** with `signature_authentication = no` | yes | not tested - needs equipment | not tested - needs equipment |
+| Certificates, the peer initiates | yes | yes | not tested - needs equipment | not tested - needs equipment |
+| DH group 14, 15 (MODP 2048, 3072) | yes | yes (14) | not tested - needs equipment | not tested - needs equipment |
+| DH group 19, 20 (ECP 256, 384) | **no**, either side initiating: "integrity check failed" on the first encrypted message | not tried | not tested - needs equipment | not tested - needs equipment |
+| CHILD SA rekeyed by the peer, VPP the IKE initiator | **no**: VPP never answers the peer's CREATE_CHILD_SA; the peer gives up after 3 retransmits and deletes the IKE SA. 39 % of 60 s of pings lost. In a separate 80 s debugging run, VPP's liveness brought the SA back 85 s after the peer had deleted it | **no**, the same: RouterOS logged "IPsec-SA expired before finishing rekey" and killed the IKE SA; 174 and 177 of 240 pings lost in two runs (73-74 %), nothing back within the 240 s | not tested - needs equipment | not tested - needs equipment |
+| CHILD SA rekeyed by the peer, VPP the responder | yes, 0 of 600 pings lost over 4 rekeys | yes: the CHILD SA (1 min) and the IKE SA (3 min) rekeyed, the SPIs changed, 0 of 240 pings lost | not tested - needs equipment | not tested - needs equipment |
+| IKE SA rekeyed by the peer, VPP the IKE initiator | **no**, the same: "rekeying IKE_SA failed, peer not responding" | see the row above | not tested - needs equipment | not tested - needs equipment |
+| IKE SA rekeyed by the peer, VPP the responder | yes, 0 of 600 lost | see the row above | not tested - needs equipment | not tested - needs equipment |
+| CHILD SA rekeyed by VPP (`sa-lifetime 20 2 5 0`) | **no**: the CREATE_CHILD_SA succeeds, but VPP never deletes the old CHILD SA and drops its own copy of it; the peer goes on sending on the first SPI (620 packets on it, 0 on the new ones) and 50 % of the pings are lost. Later "received message ID 9, expected 8": two requests in flight | not tried | not tested - needs equipment | not tested - needs equipment |
+| The peer's DPD, answered by VPP | yes (every 5 s, 25 s) | yes (every 8 s, 40 s) | not tested - needs equipment | not tested - needs equipment |
+| The peer notices a dead VPP | yes, ~29 s with DPD 5 s | not tried | not tested - needs equipment | not tested - needs equipment |
+| VPP's liveness (`ikev2 set liveness 5 2`) notices a dead peer, and re-initiates when the path returns | yes: SA removed after ~9 s, back 1 s after the path returned | not tried | not tested - needs equipment | not tested - needs equipment |
+| NAT-T, VPP behind a masquerading NAT | yes, UDP 4500; the mapping survived 50 s idle under a 20 s UDP timeout | yes | not tested - needs equipment | not tested - needs equipment |
+| A peer whose address changes, VPP responding | profile bound to `ipip0`: **no** traffic from the new address (ipip0's destination is fixed); no tunnel in the profile: **yes**, the plugin makes its own IPIP per SA, which nothing routes to until something does | not tried | not tested - needs equipment | not tested - needs equipment |
+| WireGuard (not IKE), VPP and the peer | not tried (strongSwan is IPsec only) | yes, both ways; behind a NAT too, and with VPP's keepalive at 10 s the mapping held through 40 s idle | not tested - needs equipment | not tested - needs equipment |
+
+Also measured on the way, and each one is a requirement on whatever is built:
+
+* VPP has **no PRF setting** and proposes PRF_HMAC_SHA2_256 every time, and
+  offers **no Curve25519** (`ike-dh curve25519` is a parse error).
+* VPP sends **no CERT payload** and is given the peer's own certificate
+  file, not a CA: the peers here authenticated VPP only because they had its
+  certificate loaded beforehand. As initiator it accepted the peer's RSA
+  signature only when strongSwan signed with auth method 1 (RSA PKCS#1 v1.5,
+  which RFC 7296 defines over SHA-1, the hash section 4 refuses) and refused
+  strongSwan's default RFC 7427 signatures. Which method VPP signs with was
+  not read off the wire.
+* VPP sends a liveness INFORMATIONAL every 30 s by default, which both peers
+  answered.
+* With no tunnel in the profile and an `ipip0` of the same endpoints present,
+  the plugin's own tunnel fails: "installing ipip tunnel failed!".
+
+**The adapter that the plan said was not found exists**: VPP's source tree
+carries `extras/strongswan/vpp_sswan`, a strongSwan "kernel-vpp" plugin that
+installs strongSwan's SAs, policies and routes into VPP through its API,
+with IKE itself reaching strongSwan through `linux_cp`. It is packaged
+neither by fd.io's repository nor by Debian 12 (`apt-cache search`), it is
+compiled against strongSwan's source, and its README says only strongSwan
+5.9.5 and 5.9.6 were tested. It was **not built or run here**; whether it can
+drive a route-based tunnel rather than VPP's policy database is the first
+thing to measure.
 
 ## 3. Topology
 
@@ -83,8 +300,9 @@ flowchart TB
 
 * The **underlay** (WAN addresses, the provider's default route) SHOULD live in
   a VRF of its own, so that a default route learned through a tunnel cannot
-  become the route to the tunnel's own endpoint. Whether each tunnel type
-  honours that is measured first.
+  become the route to the tunnel's own endpoint. Measured (section 2.1): IPIP,
+  GRE and IPsec-protected IPIP honour it with `outer-table-id`; VPP's
+  WireGuard has no such option and does not.
 * The **overlay** (the LANs and the tunnels) lives in the main table or in
   VRFs the operator names.
 
@@ -112,16 +330,31 @@ Cipher suites for IPsec MUST be AES-GCM, or AES-CBC with SHA-2, with DH group
 | OpenVPN, SSL VPN | A user-space data path beside the dataplane |
 | VXLAN or any L2 extension | Stretches broadcast domains across the WAN; not asked for |
 
-### The IKE implementation is not chosen
+### The IKE implementation: strongSwan, recommended from the table
 
-| Candidate | For | Against, to be measured |
+| Candidate | For | Against, measured (section 2.1) |
 |---|---|---|
-| VPP's `ikev2` plugin | Already in the image; its API has profiles, authentication, identities, transforms, lifetimes, UDP encapsulation, liveness and a tunnel interface | Interoperability is unmeasured here |
-| strongSwan in the control-plane side, programming the dataplane's SAs | Widely deployed against third parties | Needs an adapter to the dataplane that the package search done here did not find; a second daemon to ship and upgrade |
+| VPP's `ikev2` plugin | Already in the image; PSK, NAT-T and answering the peer's DPD worked against strongSwan and RouterOS, and its own liveness and re-initiation against strongSwan (not tried against RouterOS) | **Every rekey the peer starts while VPP is the IKE initiator is never answered**, against both peers, and the peer then deletes the SA: an outage at every rekey the peer starts. Its own CHILD rekey never deletes the old SA and loses half the traffic. ECP groups 19 and 20 fail; no Curve25519; no PRF choice; as initiator it accepts only auth method 1 RSA signatures (SHA-1), sends no CERT payload, and pins the peer's certificate instead of trusting a CA. A peer whose address changes needs the plugin's own per-SA tunnel |
+| strongSwan, programming the dataplane's SAs | The reference implementation the table above was read against: its RFC 7427 signatures, ECP groups and rekeys were all exercised here as the peer. Curve25519 and MOBIKE it has, and were not exercised | A second daemon to ship and upgrade. The adapter, `vpp_sswan` in VPP's own source tree, is unpackaged, compiled against strongSwan's source, tested upstream only with 5.9.5 and 5.9.6, and **not built or measured here**; route-based operation through it is unknown |
 
-The choice MUST come from an interop table
-([#625](https://github.com/andrediashexa/hexarouting/issues/625)), not from
-reputation.
+**Recommendation: strongSwan as the IKE daemon, with VPP carrying ESP.**
+Rekeying is not an edge case: an SA with an hour's lifetime is rekeyed every
+hour, by whichever end's timer fires first, and a third-party peer is the one
+the plan cannot configure. Against the two peers measured, VPP lost the
+tunnel every time the peer rekeyed while VPP had initiated - which is the
+normal case for a branch dialling a hub - and nothing about VPP's own rekey
+makes up for it. The plugin's defects are four separate ones (the peer's
+CREATE_CHILD_SA unanswered, the old CHILD SA never deleted, ECP groups 19
+and 20 failing, RFC 7427 signatures refused), and carrying fixes for all of
+them would make this project the maintainer of a fork of VPP's IKE.
+
+What [#628](https://github.com/andrediashexa/hexarouting/issues/628) MUST
+measure first, before anything is built on it: `vpp_sswan` built against the
+strongSwan version the image would ship, driving a route-based tunnel (an
+IPIP or IPsec interface paired through `linux_cp`, so that section 5 still
+holds), and the same interop rows as above. If it cannot drive a route-based
+tunnel, the fallback to be weighed is the `ikev2` plugin with those four
+defects fixed and offered upstream - not shipping it as measured.
 
 ## 5. Routing inside the tunnels
 
@@ -129,7 +362,8 @@ reputation.
 the 4200000000 range), with BFD on every session.
 
 * Every third-party platform in scope speaks it.
-* It is unicast TCP, so it does not depend on a tunnel carrying multicast.
+* It is unicast TCP, so it does not depend on a tunnel carrying multicast -
+  which VPP's WireGuard measurably does not.
 * Policy is per neighbour, which is how section 6 moves traffic without a
   second forwarding mechanism.
 * One ASN per site gives loop prevention for free through the hubs.
@@ -141,7 +375,7 @@ the 4200000000 range), with BFD on every session.
 | Alternative | Verdict |
 |---|---|
 | iBGP with the hubs as route reflectors | Rejected as the default: next-hop and reflection rules to explain to whoever configures the third-party end, for no gain in a hub-and-spoke |
-| OSPF | MAY be supported for a customer who requires it, only on tunnel types where a lab shows the adjacency forming. Floods every change across the WAN and has no per-neighbour policy to steer with |
+| OSPF | MAY be supported for a customer who requires it. Measured (section 2.1): the adjacency forms over IPIP, GRE and IPsec-protected IPIP, and over WireGuard only with unicast hellos to a configured neighbour. Floods every change across the WAN and has no per-neighbour policy to steer with |
 | IS-IS | Rejected: it runs directly on layer 2, which of the tunnels here only GRE could carry |
 | RIP, EIGRP, Babel | Rejected: absent from the VTY, and weak or vendor-bound on third-party gear |
 | Static routes with BFD | Stays available for a peer with no dynamic routing |
