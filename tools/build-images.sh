@@ -117,6 +117,13 @@ cp "$REPO/appliance/prisma-bng-entrypoint" "$REPO/appliance/prisma-bng-cli" \
    "$REPO/appliance/prisma-bng-session" "$REPO/appliance/dictionary.prisma" \
    "$CTX/appliance/"
 
+# The IKE container's (#628): its daemon, strongSwan's settings, the
+# entrypoint.
+mkdir -p "$CTX/src/ike"
+cp "$REPO"/src/ike/*.py "$CTX/src/ike/"
+cp "$REPO/appliance/strongswan-prisma.conf" \
+   "$REPO/appliance/prisma-ike-entrypoint" "$CTX/appliance/"
+
 echo "==> dataplane image, VPP $VPP_VERSION with this tree's plugin"
 docker build -q -f "$REPO/build/Dockerfile.vpp" \
   --build-arg "VPP_VERSION=$VPP_VERSION" \
@@ -145,6 +152,12 @@ docker build -q -f "$REPO/build/Dockerfile.bng" \
   --build-arg "VPP_VERSION=$VPP_VERSION" \
   -t "prisma-bng:$VERSION" "$CTX" > /dev/null
 
+echo "==> IKE image, strongSwan and prisma-ike-sync (#628)"
+docker build -q -f "$REPO/build/Dockerfile.ike" \
+  --build-arg "BASE=prisma-vpp:$VERSION" \
+  --build-arg "VPP_VERSION=$VPP_VERSION" \
+  -t "prisma-ike:$VERSION" "$CTX" > /dev/null
+
 # BYTES, and the megabyte is left to the one place that prints it. A size()
 # that formatted its own answer would give docs/appliance.md's measured table
 # a second opinion about what a megabyte is.
@@ -156,6 +169,7 @@ printf '    prisma-frr:%s  %s MB\n' "$VERSION" "$(( $(size "prisma-frr:$VERSION"
 printf '    prisma-mgmt:%s %s MB\n' "$VERSION" "$(( $(size "prisma-mgmt:$VERSION") / 1048576 ))"
 printf '    prisma-log:%s  %s MB\n' "$VERSION" "$(( $(size "prisma-log:$VERSION") / 1048576 ))"
 printf '    prisma-bng:%s  %s MB\n' "$VERSION" "$(( $(size "prisma-bng:$VERSION") / 1048576 ))"
+printf '    prisma-ike:%s  %s MB\n' "$VERSION" "$(( $(size "prisma-ike:$VERSION") / 1048576 ))"
 
 if [ "$TARGET" = check ]; then
   # WHAT THE IMAGE HOLDS, asked of the image rather than of the Dockerfile.
@@ -334,6 +348,30 @@ CONF
     ok "the log image carries prisma-logd and no compiler"
   else
     bad "the log image has no /usr/bin/prisma-logd"
+  fi
+
+  echo "==> the IKE image (#628), started"
+  # charon started inside it (in a namespace of its own: NET_ADMIN for its
+  # XFRM socket and nothing of the host's), asked which algorithms it
+  # loaded - the suites docs/sdwan.md 4 allows must all be there, ECP and
+  # Curve25519 included, since a missing plugin is a proposal refused at a
+  # peer's first message - and the daemon's own modules imported.
+  ikeout=$(docker run --rm --cap-add NET_ADMIN --entrypoint sh "prisma-ike:$VERSION" -c '
+    mkdir -p /run/prisma-routing/ike /var/log/prisma-routing/ike
+    /usr/lib/ipsec/charon >/dev/null 2>&1 &
+    n=0; until [ -S /run/prisma-routing/ike/charon.vici ] || [ $n -ge 30 ]; do sleep 0.2; n=$((n+1)); done
+    algs=$(swanctl --list-algs --uri unix:///run/prisma-routing/ike/charon.vici 2>&1)
+    for a in AES_GCM_16 AES_CBC HMAC_SHA2_256_128 HMAC_SHA2_384_192 \
+             PRF_HMAC_SHA2_384 ECP_256 ECP_384 CURVE_25519 MODP_2048; do
+      echo "$algs" | grep -q "$a" || echo "no $a"
+    done
+    python3 -c "import sys; sys.path.insert(0, \"/usr/lib/prisma-ike\"); import ikesync, vici, vpp_papi" 2>&1 | tail -1
+    test -x /usr/local/bin/prisma-ike-entrypoint || echo "no entrypoint"
+    echo done' 2>&1)
+  if [ "$(echo "$ikeout" | tail -1)" = done ] && [ "$(echo "$ikeout" | wc -l)" -eq 1 ]; then
+    ok "the IKE image runs charon with AES-GCM, AES-CBC, SHA-2, ECP and Curve25519, and its daemon imports"
+  else
+    bad "the IKE image is incomplete: $(echo "$ikeout" | tr '\n' ' ')"
   fi
 
   echo "==> the PPPoE image (#597), started"
@@ -768,6 +806,7 @@ if [ "$TARGET" = save ]; then
   # The log image (#550) is the dataplane's layers and one binary: in the
   # same save it costs that binary and nothing more.
   docker save "prisma-vpp:$VERSION" "prisma-frr:$VERSION" "prisma-mgmt:$VERSION" \
-    "prisma-log:$VERSION" "prisma-bng:$VERSION" | gzip -1 > "$OUT"
+    "prisma-log:$VERSION" "prisma-bng:$VERSION" "prisma-ike:$VERSION" \
+    | gzip -1 > "$OUT"
   printf '    %s  %s MB\n' "$OUT" "$(( $(wc -c < "$OUT") / 1048576 ))"
 fi
