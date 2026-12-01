@@ -11,7 +11,7 @@ flowchart TD
 
 
 :::info
-**The box does not keep connection records: it exports them, and whoever keeps the year of retention is your collector.** The box's log volume holds only two things: the configuration trail and the exporter spill, the records that a collector that is down has not yet received. Each transport's spill stops at 256 MB whatever the size of the volume: that ceiling is what says how long the box can keep exporting to an unreachable collector, and nothing there is history.
+**The box does not keep connection records: it exports them, and whoever keeps the year of retention is your collector.** The box's log volume holds only two things: the configuration trail and the exporter spill, the records that a collector that is down has not yet received. Each transport's spill stops at a ceiling taken from the size of that volume — on the default 30 GB, about 267 days of IPFIX over TCP at 200 thousand subscribers — or at 256 MB when the spill is not on a volume of its own: that ceiling is what says how long the box can keep exporting to an unreachable collector, and nothing there is history.
 
 :::
 
@@ -143,7 +143,7 @@ An `exporter` line with an address is proof that a destination exists; `exporter
 
 The same screen has one part for the TCP transport and another for syslog. Each says the collector and whether it is `connected`, `connecting` or `disconnected`, how much has been sent and how much is pending, and the `spill` line: bytes on disk, how many have already gone back to the collector and how many were discarded. A transport that is off shows as `disabled`.
 
-Above the two, a line says who carries the TCP streams: `TCP streams carried by the log container`, the box's log container, or `TCP streams carried by the dataplane` when it is not running. In the UDP part, the `sender` line says the same for IPFIX over UDP and, when it is the dataplane, why. And each transport's `file` line says how many bytes the spill file holds now, its ceiling (256 MB) and how much the ceiling has already refused.
+Above the two, a line says who carries the TCP streams: `TCP streams carried by the log container`, the box's log container, or `TCP streams carried by the dataplane` when it is not running. In the UDP part, the `sender` line says the same for IPFIX over UDP and, when it is the dataplane, why. And each transport's `file` line says how many bytes the spill file holds now, its ceiling and how much the ceiling has already refused; the `ceiling` line under it says where the ceiling came from — the log volume, what is kept back and how many transports share it, or the fixed 256 MB — and how many days of collector outage it holds at 200 thousand subscribers.
 
 The boot self-test also checks this, and compares two different things: what the box was told to do and what the dataplane actually has. If the configuration asks for export and the dataplane does not have it, the boot fails and says which of the two halves did not take — because a refused configuration is indistinguishable from one that is working when you only look at the file.
 
@@ -443,13 +443,13 @@ The releases are written at the instant of the shutdown, but the collector may n
 * a slow collector, or one that stopped reading without closing the connection;
 * a box with **many blocks held**. The shutdown writes one release per block, all at once, and that is more than fits in the socket in one pass.
 
-In both cases the leftover bytes **are not lost** while there is somewhere to write: they go to a file on the box's own disk, `/var/log/prisma-routing/ipfix-spill.bin` for IPFIX over TCP and `/var/log/prisma-routing/syslog-spill.bin` for syslog, and come back on the next connection to the collector, in the order they were written. They are the same files that cover a collector that is down, and each one stops at 256 MB.
+In both cases the leftover bytes **are not lost** while there is somewhere to write: they go to a file on the box's own disk, `/var/log/prisma-routing/ipfix-spill.bin` for IPFIX over TCP and `/var/log/prisma-routing/syslog-spill.bin` for syslog, and come back on the next connection to the collector, in the order they were written. They are the same files that cover a collector that is down, and each one stops at its ceiling.
 
 What this changes for the operator:
 
 * after a reboot, some of the releases may reach the collector **a few seconds after the box comes back**, and not at the instant of the shutdown. The stamp of each record is still the instant of the shutdown, which is what answers a court order;
 * until TCP export reconnects, the file stays on disk. A box shut down for good leaves these records there - copy the file before decommissioning;
-* the export state shows, per transport, how many bytes went to the file, how many have already gone back and how many were discarded. Discarding only happens when there is nowhere to write or when the file has reached its 256 MB ceiling, and it is counted - never silent. A discard during the shutdown itself, when the counter dies with the process, is stated in the system log with how many bytes could not be written.
+* the export state shows, per transport, how many bytes went to the file, how many have already gone back and how many were discarded. Discarding only happens when there is nowhere to write or when the file has reached its ceiling, and it is counted - never silent. A discard during the shutdown itself, when the counter dies with the process, is stated in the system log with how many bytes could not be written.
 
 ```
 show cgnat logging
@@ -469,7 +469,7 @@ That is why the orderly shutdown alone does **not** solve the problem. It closes
 
 ## The restart marker
 
-To separate the two cases, the box announces **when this incarnation of the dataplane started**, in a second template, in the `systemInitTimeMilliseconds` field (IE 160) - which IANA registers exactly as *"the absolute timestamp of the last (re-)initialization of the IPFIX Device"*. The announcement goes out every 30 seconds over UDP, and once per boot, at the start of the stream, over TCP and syslog.
+To separate the two cases, the box announces **when this incarnation of the dataplane started**, in a second template, in the `systemInitTimeMilliseconds` field (IE 160) - which IANA registers exactly as *"the absolute timestamp of the last (re-)initialization of the IPFIX Device"*. The announcement goes out every 30 seconds over UDP, and once per boot, at the start of the stream, over TCP and syslog — and once more right after a spill whose ceiling discarded records has been delivered, since the announcement may have been among them.
 
 With that, an allocation without a release has three readings, not two:
 
