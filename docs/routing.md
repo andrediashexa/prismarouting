@@ -1492,7 +1492,7 @@ on both ends, traffic crosses, and still crosses with one member cut; the
 running configuration reads the bundle back. The off run puts the address on
 one port with no bundle, and five checks go red.
 
-## Tunnels: GRE and IPIP (#626)
+## Tunnels: GRE, IPIP and WireGuard (#626, #627)
 
 ```
 interface tun0
@@ -1514,7 +1514,7 @@ way a loopback (`loop<n>`) and a bundle (`ae<n>`) are, and removed with
 
 | Statement | What it is | Default |
 |---|---|---|
-| `tunnel mode gre\|ipip` | the encapsulation: GRE (RFC 2784) or IP in IP (RFC 2003) | none: a tunnel with no mode is refused at `commit check` |
+| `tunnel mode gre\|ipip\|wireguard` | the encapsulation: GRE (RFC 2784), IP in IP (RFC 2003), or WireGuard (below) | none: a tunnel with no mode is refused at `commit check` |
 | `tunnel source <address>` | this box's end, the outer packets' source | none, required |
 | `tunnel destination <address>` | the far end | none, required, of the source's family |
 | `tunnel underlay vrf <id>` | the table the **outer** packets are routed in (VPP's `outer-table-id`) | 0, the default table, written as no statement |
@@ -1674,6 +1674,203 @@ gives the restarted box - the rewrites carried the old MAC and the far end's
 frames were dropped as `l3 mac mismatch` - so its WANs have fixed MACs, as a
 card has; and a SYN aimed at the far loopback crossed whichever tunnel BGP
 preferred that run, so the clamp is proven on a SYN to tun0's own far end.
+
+### WireGuard (#627)
+
+```
+interface tun0
+  tunnel mode wireguard
+  tunnel source 192.0.2.1
+  tunnel destination 192.0.2.2
+  tunnel wireguard private-key generate
+  tunnel wireguard peer-public-key 3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=
+  tunnel wireguard keepalive 10
+  tunnel wireguard preshared-key generate
+  ipv4 address 10.255.0.1/30
+  mtu 1420
+  exit
+```
+
+`tunnel mode wireguard` is the third mode of the same `tun<n>`: everything a
+GRE tunnel's block takes except `tunnel underlay vrf`, and the statements
+WireGuard adds, all under `tunnel wireguard`:
+
+| Statement | What it is | Default |
+|---|---|---|
+| `tunnel source <address>` | this end's address, the one the peer sends to | none, required |
+| `tunnel destination <address>` | the peer's endpoint | none: the endpoint is **learned** from the peer's handshake - a hub does not know where a branch behind NAT will come from |
+| `tunnel wireguard listen-port <1-65535>` | the UDP port this end listens on | 51820, written as no statement; one tunnel per port |
+| `tunnel wireguard private-key <key>\|generate` | this end's key, base64 | none, required |
+| `tunnel wireguard peer-public-key <key>` | the peer's public key | none, required; one tunnel per peer key |
+| `tunnel wireguard peer-port <1-65535>` | the peer's port, with a destination | 51820 |
+| `tunnel wireguard allowed-prefix <prefix>` | a prefix the peer may send from, repeatable | any (0.0.0.0/0 and ::/0) |
+| `tunnel wireguard keepalive <1-65535>` | seconds between keepalives | off |
+| `tunnel wireguard preshared-key <key>\|generate` | a second, symmetric key both ends hold | none |
+
+**One peer per tunnel.** A tunnel is a point-to-point interface of the
+product, routed over like a GRE one, and VPP counts packets per interface and
+not per peer - so a peer's bytes are its tunnel's only while it is the
+tunnel's one peer. A hub has a tunnel per branch, each on a port of its own.
+
+**The keys.** `generate`, typed at the prompt, makes the key on the box
+(`wgkeys.py`: 32 bytes from the kernel's CSPRNG, clamped, and the public half
+by X25519, held to RFC 7748's vectors by `test/test_wgkeys.py`; the box has no
+wireguard-tools). A generated private key is never printed - its public key
+is, which is what the peer is given. A generated preshared key IS printed,
+once, at that prompt: both ends must hold the same one. A file cannot say
+`generate` - it would make a new key at every boot - so the stored
+configuration holds the key itself, as it holds a RADIUS secret, under the
+configuration's umask (660 measured). Every screen blanks both keys -
+`show running-config`, `show configuration`, `show this`,
+`show configuration compare` (a changed key is a `-` and a `+` line, both
+`<set, not shown>`), the commit's output - through `system.redact`, the one
+function they all pass. The API's typed reads return neither
+(`TunnelConfig.private_key_set` and `preshared_key_set` say whether each is
+set, `public_key` is derived), and its lines read `<set, not shown>`
+(`typedcfg.shown_lines`); the configuration's TEXT - `GetRunning`,
+`ShowCandidate` - is the text the box holds, keys included, as it is for an
+SNMP community or a BGP password (docs/api.md, #597): it is what a client
+saves and restores.
+
+VPP itself prints both keys in clear in `show wireguard interface` and
+`show wireguard peer`, and hands them back to a dump asked with
+`show_private_key` and to every peer dump. Nothing in this product reads those
+two screens: the VTY reads the dumps, and the SNMP agent reads the plugin's
+own `show bpa wireguard`, which carries no key.
+
+**What the commit does.** `wireguard_interface_create` at the instance the
+name carries, with the key, port and source; renamed `tun<n>`; brought up;
+`wireguard_peer_add_v2` with the peer, its endpoint (0.0.0.0 and port 0 when
+there is no destination), its allowed prefixes, keepalive and preshared key;
+paired into Linux as a TUN; addressed; and then **a route to the far end via
+itself**. VPP's WireGuard interface is NBMA (`VNET_HW_INTERFACE_CLASS_FLAG_NBMA`
+in `wireguard_if.c`): a packet reaches a peer through an adjacency to a next
+hop that the peer's allowed prefixes cover, and the connected prefix an
+address installs is a glean with none - measured for #625 and again here, a
+ping to the far end of the /30 went 0/3 until `<far>/32 via <far>` existed.
+So a WireGuard tunnel's addresses are /30 or /31 (/126 or /127 in IPv6) and
+`commit check` refuses any other, naming it: only those say which address the
+far end is (`config.wireguard_far_end`). Routes FRR learns over the tunnel
+arrive "via the peer" through `linux_nl` and need nothing. Any change to a
+WireGuard tunnel's statements rebuilds it, as a change of mode does: neither
+the interface nor the peer has an update message.
+
+**The endpoint as configured** is kept in `/etc/prisma-routing/wireguard-endpoints`
+(`PRISMA_WG_ENDPOINTS`), written by commit and read back by the running
+configuration, as a static route's description is: VPP follows the address a
+peer's authenticated packets come from (`wg_peer_update_endpoint_from_mt`),
+which is what makes NAT work and what makes the dump useless as the
+configuration - a peer behind NAT reads back as the NAT's address and port.
+
+**What `commit check` refuses and warns.**
+
+```
+error: interface tun0: tunnel underlay vrf on a WireGuard tunnel
+    the dataplane's WireGuard sends and receives in table 0 only, so its WAN
+    must be in the default table
+error: interface tun1: 10.255.2.1/24 has no far end
+    a WireGuard tunnel's addresses are /30 or /31 (/126 or /127 in IPv6): the
+    dataplane reaches its peer through a route to the other address, and only
+    those say which
+```
+
+The underlay refusal is #625's measurement (docs/sdwan.md 2.1): VPP 26.06's
+`wireguard create` has no table option, and with the WAN in table 10 the
+tunnel pinged 0/5. Two WireGuard tunnels on one port, or with one peer key,
+are refused as twins (VPP took a second interface on port 51820 with retval
+0, which leaves the port's packets to whichever; it refuses a peer key twice).
+A warning when OSPF runs on the tunnel without `ip ospf network
+non-broadcast` (or `point-to-multipoint non-broadcast`) and a `neighbor`:
+**OSPF's multicast hellos do not cross WireGuard** - 224.0.0.5 is in no
+peer's allowed prefixes, and #625 counted them blackholed; unicast hellos to
+a configured neighbour formed the adjacency. BGP needs nothing. And a warning
+when the dataplane lists no crypto engine but `sw_scheduler`, on which a
+WireGuard tunnel forwards nothing (below).
+
+**The crypto engines.** The dataplane image of this release carries
+`vpp-crypto-engines` at the VPP pin (`build/Dockerfile.vpp`): #625 measured
+the image without it forwarding no WireGuard packet ("Keypair error" in
+`wg4-output-tun`), and with it 5.2-5.5 Gbit/s at 1400 B on one core.
+`sh tools/build-images.sh check` asks the image as built: `native`, `ipsecmb`
+and `openssl` listed, and two VPPs inside it, joined by memif, forwarding 5/5
+across a WireGuard tunnel. The images travel in the upgrade artifact (#427),
+so a box on the containers gets them from a patch release. A box with no
+container images runs the host's `vpp.service`, whose packages come from the
+medium and have no engines until the next medium; `commit check`'s warning is
+what tells it.
+
+### What a WireGuard tunnel shows
+
+```
+  tun1  wireguard
+    source        192.0.2.1
+    destination   -
+    underlay vrf  0 (default)
+    listen-port   51821
+    public key    hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=
+    private key   set, not shown
+    peer          3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=
+    peer port     learned from its handshake
+    allowed       any (0.0.0.0/0, ::/0)
+    keepalive     off
+    preshared key none
+    peer now      192.0.2.3:51149
+    peer state    established
+    handshake     4 s ago
+    received      0 s ago
+    bytes         in 1968, out 2814 (23 and 19 packets)
+    state         up
+    addresses     10.255.1.1/30
+    mtu           1420, 1480 on the underlay (60 bytes of wireguard)
+    linux         tun4097 tun1
+    tcp-mss       not clamped
+    encryption    WireGuard: ChaCha20-Poly1305, keys agreed by Curve25519
+```
+
+`peer now` is where the dataplane sends now - here the NAT in front of a peer
+this box was never told the address of. **The last handshake is not in any
+VPP message, screen or counter**: VPP keeps it in its peer struct
+(`wg_peer_t.session_derived`) and exposes nothing. The plugin reads it there
+(`show bpa wireguard`, `src/plugins/bpa/bpa_wireguard.c`) at offsets
+`tools/wg-symbols.sh` takes from vpp-dbg for the pinned build - the
+arrangement #590's transceiver read has with DPDK - and refuses a build whose
+id is not the one the offsets were read from, which `show tunnel` then says
+(`handshake     not readable: the dataplane says ...`) rather than print a
+wrong age. Bytes are the tunnel interface's counters, which are its one
+peer's; a keepalive is a packet of no bytes.
+
+The same reading is `ListTunnels` (`public_key`, `listen_port`,
+`peer_public_key`, `peer_endpoint`, `peer_state`, `handshake_age_seconds`,
+`last_received_seconds` - -1 for never or unreadable - `rx_bytes`,
+`tx_bytes`, `rx_packets`, `tx_packets`, `keepalive`, `allowed_prefixes`) and
+PRISMA-ROUTING-MIB's `prWgPeerTable` (`prTunnel 1`): interface, state
+(established 1, handshaking 2, dead 3), endpoint, handshake age, last
+received, octets in and out. The Zabbix template discovers it and raises a
+problem for a peer not established and for a handshake older than three
+minutes (WireGuard renews keys every 120 s while anything flows and drops
+them at 180 s).
+
+### Measured (`lab/wireguard.sh`)
+
+Box a, box b and a Linux peer (the kernel's WireGuard and wireguard-tools,
+the third party) behind a masquerading NAT whose UDP timeout is 20 s. Box a's
+two private keys and the a-b preshared key made by `generate`, box b's typed
+whole; box a's tunnel to the Linux peer has no destination. eBGP over both
+tunnels: Established, each far loopback's route in box a's dataplane via its
+tunnel, pings sent by VPP between loopbacks 5/5 and from the Linux peer to box
+a's loopback 3/3; box a learned the peer at the NAT's address and port. Every
+screen above, the commit's output, the API's two readings, the agent's rows
+and both dataplanes' logs searched for box a's two private keys, box b's and
+the preshared key: none found (the preshared key appears once, at the prompt
+that made it). Then save, both boxes' dataplanes and FRRs stopped and started
+empty, `prismash --load`: the same again, the same public keys. Then BGP to
+the Linux peer shut on both sides and the tunnel left idle 45 s: with the
+peer's keepalive at 10 s box a reached it 5/5; the off run (no keepalive)
+0/5 - **behind NAT, keepalive is what holds the mapping**, and the NAT's own
+UDP timeout is the most a tunnel may sit idle without one. 53 checks, green
+on 2026-12-01; the off run goes 1 red, that one.
+
+`lab/tunnel.sh` (GRE and IPIP) runs unchanged.
 
 ## Loopbacks, and the pair that makes an interface visible to FRR
 

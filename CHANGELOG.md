@@ -77,6 +77,43 @@ version has a chance of seeing it.
 
 ### Added
 
+- **WireGuard as a tunnel mode**
+  ([#627](https://github.com/andrediashexa/hexarouting/issues/627)).
+  `interface tun<n>` takes `tunnel mode wireguard`, with `tunnel source`, an
+  optional `tunnel destination` (none: the endpoint is learned from the
+  peer's handshake, for a peer behind NAT) and `tunnel wireguard
+  listen-port | private-key | peer-public-key | peer-port | allowed-prefix |
+  keepalive | preshared-key`; one peer per tunnel. `private-key generate`
+  makes the key on the box and prints only its public key; `preshared-key
+  generate` prints the key once. Both keys are blanked on every screen
+  (`show running-config`, `show configuration`, `show this`, `show
+  configuration compare`) and never returned by the API (`TunnelConfig`
+  says whether each is set and gives the public key). The commit routes the
+  far end of the tunnel's /30 or /31 via itself, because VPP's WireGuard
+  interface is NBMA; `commit check` refuses other prefix lengths, `tunnel
+  underlay vrf` (VPP's WireGuard has no table) and two tunnels on one port
+  or peer key, and warns of OSPF without a unicast neighbour and of a
+  dataplane with no crypto engine. `show tunnel` gives the public key, the
+  peer's current endpoint and state, the last handshake, the last packet
+  received and the bytes; the handshake is read by the plugin's new `show
+  bpa wireguard` out of VPP's peer struct at offsets `tools/wg-symbols.sh`
+  takes from vpp-dbg, refused for any other build. PRISMA-ROUTING-MIB gains
+  `prWgPeerTable` (`prTunnel`, `prTunnelGroup`) and the Zabbix template a
+  discovery for it; the API gains `TunnelConfig`'s WireGuard fields and
+  `Tunnel`'s, additively. `lab/wireguard.sh`: eBGP box to box and to a
+  Linux kernel-WireGuard peer behind NAT, keys masked on every screen and
+  in both dataplanes' logs, through save, restart and load; behind a 20 s
+  NAT, 45 s idle held with a 10 s keepalive and lost without one.
+- **The dataplane image carries the crypto engines**
+  ([#627](https://github.com/andrediashexa/hexarouting/issues/627)):
+  `vpp-crypto-engines` at the VPP pin (`native`, `ipsecmb`, `openssl`).
+  Without it no WireGuard or ESP packet forwards (measured for #625: only
+  `sw_scheduler`, "Keypair error"). The image grows from 216 to 225 MB and
+  reaches a box in the upgrade artifact. `tools/build-images.sh check` now
+  asks the image for the three engines and forwards 5/5 across a WireGuard
+  tunnel between two VPPs inside it; `PRISMA_IMAGE_TAG` builds the images
+  under another tag than the version's.
+
 ### Fixed
 
 ## 0.156.10 - A tunnel is an interface of the product

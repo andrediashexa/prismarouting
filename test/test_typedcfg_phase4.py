@@ -268,11 +268,15 @@ _tc.tunnels = {"tun0": {"mode": "gre", "source": "192.0.2.1",
                "tun1": {"mode": "", "source": "", "destination": "",
                         "underlay": 0}}
 _tc.tcp_mss = {"tun0": 1300}
+_WGNONE = {"listen_port": 0, "peer_public_key": "", "peer_port": 0,
+           "allowed_prefixes": [], "keepalive": 0, "private_key_set": False,
+           "preshared_key_set": False, "public_key": ""}
 check(T.tunnels_typed(_tc) == [
-        {"name": "tun0", "mode": "gre", "source": "192.0.2.1",
-         "destination": "192.0.2.2", "underlay_vrf": 10, "encrypted": False},
-        {"name": "tun1", "mode": "", "source": "", "destination": "",
-         "underlay_vrf": 0, "encrypted": False}],
+        dict({"name": "tun0", "mode": "gre", "source": "192.0.2.1",
+              "destination": "192.0.2.2", "underlay_vrf": 10,
+              "encrypted": False}, **_WGNONE),
+        dict({"name": "tun1", "mode": "", "source": "", "destination": "",
+              "underlay_vrf": 0, "encrypted": False}, **_WGNONE)],
       f"tunnels_typed: mode, ends, table, NOT encrypted: {T.tunnels_typed(_tc)}")
 check(T.interface_typed(_tc, "tun0")["kind"] == "tunnel"
       and T.interface_typed(_tc, "tun0")["tcp_mss"] == 1300

@@ -20,13 +20,16 @@
 set -e
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-VERSION=$(cat "$REPO/VERSION")
+# PRISMA_IMAGE_TAG builds under another tag (#627): a branch built on the
+# host the releases are cut on would otherwise overwrite the released
+# version's images, which carry that version's number until the next bump.
+VERSION=${PRISMA_IMAGE_TAG:-$(cat "$REPO/VERSION")}
 TARGET=${1:-build}
 
 # The same re-exec tools/build.sh does: on this VM the docker group only
 # takes effect in a new login.
 if ! docker ps >/dev/null 2>&1; then
-  exec sg docker -c "'$0' '$TARGET'"
+  exec sg docker -c "PRISMA_IMAGE_TAG='${PRISMA_IMAGE_TAG:-}' '$0' '$TARGET'"
 fi
 
 # The pins come from appliance/build-iso.sh and from nowhere else, so the
@@ -219,6 +222,72 @@ CONF
     ok "VPP is the pinned $VPP_VERSION"
   else
     bad "the image resolved a VPP that is not the pin: $(echo "$out" | grep -m1 '^vpp v')"
+  fi
+
+  # THE CRYPTO ENGINES, AND WIREGUARD FORWARDING THROUGH THEM (#627), asked
+  # of the image as built. The Dockerfile can say it installs the package;
+  # only a started VPP says it found the engines, and only a packet says
+  # they work: #625 measured the image without them listing sw_scheduler
+  # alone and forwarding no WireGuard packet at all ("Keypair error").
+  # Two VPPs in one container, joined by memif, a WireGuard tunnel between
+  # them with keys VPP makes itself (nothing written anywhere), and a ping
+  # across it.
+  wg=$(docker run --rm --privileged --entrypoint sh "prisma-vpp:$VERSION" -c '
+    mkdir -p /run/vpp
+    for b in a b; do cat > /tmp/$b.conf <<CONF
+unix { nodaemon cli-listen /run/vpp/$b.sock runtime-dir /run/vpp/$b }
+api-segment { prefix $b }
+memory { main-heap-size 512M main-heap-page-size 4k }
+buffers { buffers-per-numa 16384 page-size 4k }
+plugins { plugin default { disable } plugin wireguard_plugin.so { enable }
+          plugin memif_plugin.so { enable } plugin ping_plugin.so { enable } }
+CONF
+      mkdir -p /run/vpp/$b; vpp -c /tmp/$b.conf >/dev/null 2>&1 &
+    done
+    sleep 6
+    a() { vppctl -s /run/vpp/a.sock "$@" | tr -d "\r"; }
+    b() { vppctl -s /run/vpp/b.sock "$@" | tr -d "\r"; }
+    a show crypto engines | awk "NR>1{print \"engine\", \$1}"
+    # ONE SOCKET FILE NAMED FOR BOTH: memif'"'"'s default lives under each
+    # VPP'"'"'s runtime-dir, so two boxes with their own never met - measured,
+    # the first version of this check had memif0/0 "interface is down" and
+    # reported the image as forwarding nothing.
+    a create memif socket id 1 filename /run/vpp/wg-check.sock
+    b create memif socket id 1 filename /run/vpp/wg-check.sock
+    a create interface memif socket-id 1 id 0 master >/dev/null
+    b create interface memif socket-id 1 id 0 slave >/dev/null
+    a set interface ip address memif1/0 192.0.2.1/30
+    b set interface ip address memif1/0 192.0.2.2/30
+    a set interface state memif1/0 up; b set interface state memif1/0 up
+    n=0; until a show memif memif1/0 | grep -q connected || [ $n -ge 10 ]; do
+      sleep 1; n=$((n + 1)); done
+    a ping 192.0.2.2 repeat 2 interval 0.2 >/dev/null
+    a wireguard create listen-port 51820 src 192.0.2.1 generate-key >/dev/null
+    b wireguard create listen-port 51820 src 192.0.2.2 generate-key >/dev/null
+    pa=$(a show wireguard interface | sed -n "s/.*public-key:\([^ ]*\) .*/\1/p")
+    pb=$(b show wireguard interface | sed -n "s/.*public-key:\([^ ]*\) .*/\1/p")
+    a set interface state wg0 up; b set interface state wg0 up
+    a set interface ip address wg0 10.255.0.1/30
+    b set interface ip address wg0 10.255.0.2/30
+    a wireguard peer add wg0 public-key "$pb" endpoint 192.0.2.2 allowed-ip 0.0.0.0/0 dst-port 51820 >/dev/null
+    b wireguard peer add wg0 public-key "$pa" endpoint 192.0.2.1 allowed-ip 0.0.0.0/0 dst-port 51820 >/dev/null
+    a ip route add 10.255.0.2/32 via 10.255.0.2 wg0
+    b ip route add 10.255.0.1/32 via 10.255.0.1 wg0
+    a ping 10.255.0.2 repeat 5 interval 0.3 >/dev/null
+    a ping 10.255.0.2 repeat 5 interval 0.2 | sed -n "s/.* \([0-9]*\) received.*/received \1/p"
+    a show errors | grep -i -E "keypair|crypto engine" | sed "s/^/error /"' 2>/dev/null)
+  for e in native ipsecmb openssl; do
+    if echo "$wg" | grep -q "^engine $e\$"; then
+      ok "the dataplane image has the $e crypto engine"
+    else
+      bad "the dataplane image lists no $e crypto engine: $(echo "$wg" | grep '^engine' | tr '\n' ' ')"
+    fi
+  done
+  got=$(echo "$wg" | sed -n 's/^received //p' | tail -1)
+  if [ "${got:-0}" = 5 ]; then
+    ok "and forwards WireGuard through them: 5/5 across a tunnel inside the image"
+  else
+    bad "WireGuard inside the image answered ${got:-0}/5: $(echo "$wg" | grep '^error' | tr '\n' ' ')"
   fi
 
   # NO COMPILER, and this is not tidiness. build/Dockerfile.dev exists to

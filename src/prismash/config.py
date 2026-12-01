@@ -3900,13 +3900,13 @@ def bundle_statement(bundle: dict, w) -> str:
 
 
 #: Tunnels (#626): `interface tun<n>`, created by being named like a loopback
-#: or a bundle, its kind given by `tunnel mode`. GRE and IPIP first; the
-#: encrypted kinds (#627 WireGuard, #628 IPsec) are further modes of the same
-#: object, which is why the mode is a statement and not the name.
-TUNNEL_MODES = ("gre", "ipip")
-#: Whether a mode encrypts what it carries. Neither of the first two does,
-#: and the screens that show a tunnel say so (docs/sdwan.md section 4).
-TUNNEL_ENCRYPTED = {"gre": False, "ipip": False}
+#: or a bundle, its kind given by `tunnel mode`. GRE and IPIP first, then
+#: WireGuard (#627); IPsec (#628) is a further mode of the same object, which
+#: is why the mode is a statement and not the name.
+TUNNEL_MODES = ("gre", "ipip", "wireguard")
+#: Whether a mode encrypts what it carries. GRE and IPIP do not, and the
+#: screens that show one say so (docs/sdwan.md section 4); WireGuard does.
+TUNNEL_ENCRYPTED = {"gre": False, "ipip": False, "wireguard": True}
 #: tun0 to tun1023. linux_cp names the DATAPLANE end of a TUN pair tun<n>
 #: from 4096 up - measured on VPP 26.06: `lcp create ipip0 host-if tun3 tun`
 #: made `tun4096` - so the ceiling keeps the operator's names and the pair's
@@ -3914,12 +3914,40 @@ TUNNEL_ENCRYPTED = {"gre": False, "ipip": False}
 TUNNEL_MAX = 1024
 TUNNEL_LCP_BASE = 4096
 #: What a tunnel puts in front of the packet it carries, by mode and by the
-#: family of its outer addresses: the outer IP header, and GRE's 4 bytes.
+#: family of its outer addresses: the outer IP header, and GRE's 4 bytes;
+#: WireGuard's UDP header (8) and its own 32 (a 16-byte data header and the
+#: 16-byte Poly1305 tag), which is where the 1420 every WireGuard
+#: implementation defaults to comes from.
 TUNNEL_OVERHEAD = {("gre", 4): 24, ("gre", 6): 44,
-                   ("ipip", 4): 20, ("ipip", 6): 40}
+                   ("ipip", 4): 20, ("ipip", 6): 40,
+                   ("wireguard", 4): 60, ("wireguard", 6): 80}
 #: The tunnel statements and what each is called in a refusal.
-TUNNEL_USAGE = ("tunnel mode <gre|ipip> | tunnel source <address> | "
-                "tunnel destination <address> | tunnel underlay vrf <id>")
+TUNNEL_USAGE = ("tunnel mode <gre|ipip|wireguard> | tunnel source <address>"
+                " | tunnel destination <address> | tunnel underlay vrf <id>"
+                " | tunnel wireguard ...")
+#: A WireGuard tunnel's own statements (#627), `tunnel wireguard <word>`,
+#: and the key each is kept under in the tunnel's dict. ONE PEER PER TUNNEL:
+#: a tunnel is a point-to-point interface of the product, routed over like a
+#: GRE one, and VPP counts packets per interface and not per peer - so a
+#: peer's bytes are its tunnel's only while it is the tunnel's one peer. A
+#: hub has a tunnel per branch, each on a port of its own.
+WG_WORDS = {"listen-port": "port", "private-key": "private",
+            "peer-public-key": "peer", "peer-port": "peer_port",
+            "allowed-prefix": "allowed", "keepalive": "keepalive",
+            "preshared-key": "psk"}
+#: The two that are secrets, masked on every screen and never returned by
+#: the API (system.redact, typedcfg.shown_lines).
+WG_SECRET_WORDS = ("private-key", "preshared-key")
+#: WireGuard's own port, the one `wg` and RouterOS default to; a port that
+#: is the default is written as no statement, as table 0 is.
+WG_PORT_DEFAULT = 51820
+#: What a peer is allowed to send from when nothing narrower is said: any
+#: address. One peer per tunnel, so the routing decides what crosses it.
+WG_ALLOWED_DEFAULT = ("0.0.0.0/0", "::/0")
+WG_USAGE = ("tunnel wireguard listen-port <1-65535> | private-key <key|"
+            "generate> | peer-public-key <key> | peer-port <1-65535> | "
+            "allowed-prefix <prefix> | keepalive <1-65535> | preshared-key "
+            "<key|generate>")
 
 
 def _is_tunnel(name: str) -> bool:
@@ -3929,8 +3957,12 @@ def _is_tunnel(name: str) -> bool:
 
 
 def new_tunnel() -> dict:
-    """A tunnel nothing has been said about: no mode, no ends, table 0."""
-    return {"mode": "", "source": "", "destination": "", "underlay": 0}
+    """A tunnel nothing has been said about: no mode, no ends, table 0, and
+    none of WireGuard's statements (#627) - which a GRE or IPIP tunnel
+    carries empty, so its read-back compares equal."""
+    return {"mode": "", "source": "", "destination": "", "underlay": 0,
+            "port": 0, "private": "", "peer": "", "peer_port": 0,
+            "allowed": [], "keepalive": 0, "psk": ""}
 
 
 def _tunnel_address(value: str):
@@ -3989,7 +4021,68 @@ def tunnel_statement(tunnel: dict, w) -> str:
     if what == "underlay" and neg and not val:
         tunnel["underlay"] = 0
         return ""
+    if what == "wireguard":
+        return wireguard_statement(tunnel, val, neg)
     return f"expected: {TUNNEL_USAGE}"
+
+
+def _wg_prefix(value: str):
+    """`value` as a prefix in its canonical spelling, or None."""
+    try:
+        return str(ipaddress.ip_network(value, strict=False))
+    except ValueError:
+        return None
+
+
+def wireguard_statement(tunnel: dict, w, neg=False) -> str:
+    """
+    One `tunnel wireguard <word> ...` statement (#627), its words after
+    `wireguard` in `w`, into `tunnel`; why it cannot be taken, or "".
+
+    `generate` is NOT taken here. This reader is the file's as well as the
+    prompt's, and a file that said `private-key generate` would give the box
+    a new key at every boot - and every peer a key it was never told. The
+    prompt makes the key and hands this reader the key itself
+    (Shell.wireguard_generate); a file carries the key.
+    """
+    import wgkeys
+    if not w or w[0] not in WG_WORDS:
+        return f"expected: {WG_USAGE}"
+    word, val, key = w[0], w[1:], WG_WORDS[w[0]]
+    if neg:
+        if word == "allowed-prefix" and val:
+            p = _wg_prefix(val[0]) if len(val) == 1 else None
+            tunnel["allowed"] = [a for a in tunnel.get("allowed", [])
+                                 if a != p]
+            return ""
+        tunnel[key] = [] if key == "allowed" else (
+            0 if key in ("port", "peer_port", "keepalive") else "")
+        return ""
+    if len(val) != 1:
+        return f"expected: {WG_USAGE}"
+    v = val[0]
+    if word in ("listen-port", "peer-port", "keepalive"):
+        if not is_number(v) or not 1 <= int(v) <= 65535:
+            return f"expected: tunnel wireguard {word} <1-65535>"
+        n = int(v)
+        tunnel[key] = 0 if word != "keepalive" and n == WG_PORT_DEFAULT else n
+        return ""
+    if word == "allowed-prefix":
+        p = _wg_prefix(v)
+        if p is None:
+            return "expected: tunnel wireguard allowed-prefix <prefix>"
+        if p not in tunnel.setdefault("allowed", []):
+            tunnel["allowed"].append(p)
+        return ""
+    if v == "generate":
+        return (f"'tunnel wireguard {word} generate' is typed at the prompt, "
+                "which makes the key; a file carries the key itself")
+    k = wgkeys.key_from_text(v)
+    if k is None:
+        return (f"expected: tunnel wireguard {word} <key>, 32 bytes in "
+                "base64 (44 characters)")
+    tunnel[key] = k
+    return ""
 
 
 def tunnel_error(tunnel: dict):
@@ -3998,12 +4091,25 @@ def tunnel_error(tunnel: dict):
     by `commit check`: the dataplane takes a tunnel whole, with both ends
     and its kind, so one missing any of them is a statement it cannot hold.
     """
+    wg = tunnel.get("mode") == "wireguard"
+    said = [k for k, v in WG_WORDS.items() if tunnel.get(v)]
+    if said and tunnel.get("mode") and not wg:
+        return (f"tunnel wireguard {said[0]} on a {tunnel['mode']} tunnel",
+                "only a tunnel in mode wireguard takes the wireguard "
+                "statements")
+    if wg:
+        return wireguard_error(tunnel)
     missing = [w for w in ("mode", "source", "destination")
                if not tunnel.get(w)]
     if missing:
         return (f"no tunnel {missing[0]}",
                 "a tunnel is created with its mode, its source and its "
                 "destination, and this one lacks " + ", ".join(missing))
+    return _tunnel_ends_error(tunnel)
+
+
+def _tunnel_ends_error(tunnel: dict):
+    """(verdict, prose) when the two ends cannot be one tunnel, or None."""
     src = ipaddress.ip_address(tunnel["source"])
     dst = ipaddress.ip_address(tunnel["destination"])
     if src.version != dst.version:
@@ -4013,6 +4119,35 @@ def tunnel_error(tunnel: dict):
     if src == dst:
         return ("source and destination are one address",
                 f"{src} cannot be both ends of a tunnel")
+    return None
+
+
+def wireguard_error(tunnel: dict):
+    """
+    Why a WireGuard `tunnel` (#627) cannot be created yet, as (verdict,
+    prose), or None. The destination is NOT required: a hub does not know
+    the address a branch behind NAT will come from, and VPP learns it from
+    the branch's handshake (measured: a peer added with no endpoint was
+    ESTABLISHED at the address the far end sent from).
+    """
+    missing = [w for w, k in (("source", "source"),
+                              ("wireguard private-key", "private"),
+                              ("wireguard peer-public-key", "peer"))
+               if not tunnel.get(k)]
+    if missing:
+        return (f"no tunnel {missing[0]}",
+                "a WireGuard tunnel is created with its source, its private "
+                "key and its peer's public key, and this one lacks "
+                + ", ".join(missing))
+    if int(tunnel.get("underlay") or 0):
+        # Measured for #625 (docs/sdwan.md 2.1, lab/sdwan-routing.sh): VPP
+        # 26.06's WireGuard has no outer-table option, the tunnel pinged 0/5
+        # and BGP stayed in Connect with the WAN in table 10.
+        return ("tunnel underlay vrf on a WireGuard tunnel",
+                "the dataplane's WireGuard sends and receives in table 0 "
+                "only, so its WAN must be in the default table")
+    if tunnel.get("destination"):
+        return _tunnel_ends_error(tunnel)
     return None
 
 
@@ -4031,12 +4166,25 @@ def tunnel_twins(tunnels: dict) -> list:
         t = tunnels[name]
         if not t.get("mode") or not t.get("source"):
             continue
-        key = (t["mode"], t["source"], t.get("destination"),
-               int(t.get("underlay") or 0))
-        if key in seen:
-            out.append((name, seen[key]))
-        else:
-            seen[key] = name
+        keys = [(t["mode"], t["source"], t.get("destination"),
+                 int(t.get("underlay") or 0))]
+        if t["mode"] == "wireguard":
+            # A WireGuard tunnel is keyed by what the dataplane demultiplexes
+            # on instead: its UDP port - measured, VPP 26.06 took a second
+            # WireGuard interface on 51820 with retval 0, on the same source
+            # and on another, and which one a packet reaches is then not
+            # this configuration's to say - and its peer's key, which
+            # wireguard_peer_add refuses twice across the whole box
+            # (VNET_API_ERROR_ENTRY_ALREADY_EXISTS in wg_peer_add).
+            keys = [("wireguard port", int(t.get("port") or WG_PORT_DEFAULT))]
+            if t.get("peer"):
+                keys.append(("wireguard peer", t["peer"]))
+        for key in keys:
+            if key in seen:
+                out.append((name, seen[key]))
+                break
+        for key in keys:
+            seen.setdefault(key, name)
     return out
 
 
@@ -4074,7 +4222,98 @@ def tunnel_lines(tunnel: dict) -> list:
             out.append(f" tunnel {k} {tunnel[k]}")
     if tunnel.get("underlay"):
         out.append(f" tunnel underlay vrf {tunnel['underlay']}")
+    # WireGuard's (#627), in the order an operator says them: this end, then
+    # the peer. The keys are written whole - this is the stored file's text,
+    # and a box must reload its own key - and blanked on every screen by
+    # system.redact().
+    for word, key in WG_WORDS.items():
+        v = tunnel.get(key)
+        if key == "allowed":
+            out += [f" tunnel wireguard allowed-prefix {p}" for p in v or []]
+        elif v:
+            out.append(f" tunnel wireguard {word} {v}")
     return out
+
+
+def ospf_on_interface(routing, ifname: str, addresses) -> tuple:
+    """
+    (runs, unicast) for interface `ifname` holding `addresses`, read off the
+    FRR configuration `routing` (#627): whether OSPF runs on it - `ip ospf
+    area` under the interface, or a `network` of a `router ospf` covering
+    one of its addresses - and whether it is set up to cross a WireGuard
+    tunnel: a non-broadcast network type with a `neighbor` to send hellos
+    to.
+
+    WHY. Measured for #625 (docs/sdwan.md 2.1): OSPF's hellos go to
+    224.0.0.5, which no peer's allowed prefixes route to, and VPP's
+    WireGuard dropped every one - no neighbour, ever. Unicast hellos to a
+    configured neighbour formed the adjacency (Full, routes in 6 s).
+    """
+    runs = unicast = has_neighbor = False
+    block = ""
+    nets = []
+    for a in addresses or []:
+        try:
+            nets.append(ipaddress.ip_interface(a).ip)
+        except ValueError:
+            pass
+    for line in routing or []:
+        if line and not line[0].isspace():
+            block = line.strip()
+            continue
+        w = line.split()
+        if block == f"interface {ifname}":
+            if w[:3] == ["ip", "ospf", "area"]:
+                runs = True
+            if w[:3] == ["ip", "ospf", "network"] and \
+                    "non-broadcast" in w[3:]:
+                unicast = True
+        elif block.startswith("router ospf"):
+            if w[:1] == ["network"] and len(w) >= 2:
+                try:
+                    net = ipaddress.ip_network(w[1], strict=False)
+                except ValueError:
+                    continue
+                if any(ip in net for ip in nets if ip.version == net.version):
+                    runs = True
+            elif w[:1] == ["neighbor"]:
+                has_neighbor = True
+    return runs, unicast and has_neighbor
+
+
+def wireguard_far_end(address: str):
+    """
+    The one other address of the subnet `address` (an interface's, with its
+    length) is on, for a /30 or /31 and an IPv6 /126 or /127; None for any
+    other length (#627).
+
+    WHY IT IS NEEDED. VPP's WireGuard interface is NBMA (wireguard_if.c,
+    VNET_HW_INTERFACE_CLASS_FLAG_NBMA): a packet reaches a peer through an
+    adjacency to a NEXT HOP that one of the peer's allowed prefixes covers,
+    and the connected prefix an address installs is a glean that has none -
+    measured for #625 and again here, pings to the far end of the /30 went
+    0/3 until a route `<far>/32 via <far>` existed. The commit adds that
+    route, and only a subnet with one other address says which one it is.
+    """
+    try:
+        iface = ipaddress.ip_interface(address)
+    except ValueError:
+        return None
+    net, me = iface.network, iface.ip
+    if (net.version, net.prefixlen) in ((4, 31), (6, 127)):
+        others = [a for a in (net.network_address, net.broadcast_address)
+                  if a != me]
+    elif (net.version, net.prefixlen) == (4, 30):
+        others = [a for a in net.hosts() if a != me]
+    elif (net.version, net.prefixlen) == (6, 126):
+        # Read as a /30 is: ::1 and ::2 are the two ends. The first is the
+        # subnet-router anycast (RFC 4291 2.6.1), and ::3 is left out so
+        # that an end at ::3 is refused rather than guessed at.
+        hosts = list(net)[1:3]
+        others = [a for a in hosts if a != me]
+    else:
+        return None
+    return str(others[0]) if len(others) == 1 else None
 
 
 #: `tcp-mss <n>` on an interface (#626): the MSS a TCP handshake crossing it

@@ -603,6 +603,14 @@ def redact(lines):
         # leave an operator unable to tell WHICH chain is on screen.
         elif w[:1] == ["key-string"] and len(w) >= 2:
             secret = 1
+        # A WireGuard tunnel's private key and preshared key (#627). The
+        # private key IS the tunnel: anybody with it is this box to every
+        # peer. `no` in front moves the secret one word along.
+        elif (w[w[:1] == ["no"]:][:2] == ["tunnel", "wireguard"]
+              and len(w) >= 4 + (w[:1] == ["no"])
+              and w[2 + (w[:1] == ["no"])] in ("private-key",
+                                               "preshared-key")):
+            secret = 3 + (w[:1] == ["no"])
         # RIP's own inline form. `ip rip authentication key-chain KC-CORE`
         # names a chain and must survive; only `string` carries the secret,
         # which is why the fourth word is named rather than assumed.

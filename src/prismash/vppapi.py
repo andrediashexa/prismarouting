@@ -619,8 +619,9 @@ FORCE_VAT2 = os.environ.get("PRISMA_API", "") == "vat2"
 #: 0.48 s for 144 files, 0.24 s for 59). A message outside them is still sent
 #: - over vat2, one process, by _defined() - and lab/api.sh reads prismash.py
 #: for every message it sends and fails if one would take that way.
-# gre and mss_clamp for the tunnels (#626); ipip is VPP's core, already read.
-API_PLUGINS = ("bpa", "gre", "lcp", "mss_clamp", "urpf", "vrrp")
+# gre and mss_clamp for the tunnels (#626), wireguard for its mode (#627);
+# ipip is VPP's core, already read.
+API_PLUGINS = ("bpa", "gre", "lcp", "mss_clamp", "urpf", "vrrp", "wireguard")
 
 
 class _PapiTeardown(logging.Filter):
@@ -981,6 +982,11 @@ VTY_MESSAGES = frozenset({
     "vrrp_vr_add_del",
     "vrrp_vr_dump", "vrrp_vr_start_stop", "vrrp_vr_track_if_add_del",
     "vrrp_vr_track_if_dump",
+    # WireGuard (#627): the tunnel and its one peer, and the route to the
+    # far end its NBMA interface needs.
+    "ip_route_add_del", "wireguard_interface_create",
+    "wireguard_interface_delete", "wireguard_interface_dump",
+    "wireguard_peer_add_v2", "wireguard_peers_v2_dump",
 })
 
 #: The definition sections vpp_papi reads, and how a type is named in each.

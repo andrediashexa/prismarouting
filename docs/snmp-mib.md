@@ -700,6 +700,24 @@ the per-session reads; `lab/pppoe-shaper.sh` section 5 times what the
 totals cost the dataplane: 152-163 us a read at 18,000 shaped, one thread
 or three workers, off the worker barrier.
 
+### WireGuard tunnels' peers - `.1.23` (#627)
+
+`prWgPeerTable` (`.1.23.1.1.<column>.<n>`), one row per WireGuard tunnel -
+which has one peer - numbered by the tunnel's name: the tunnel (2, `tun<n>`),
+the peer's state (3: established(1), handshaking(2), dead(3)), the address
+and port it is reached at now (4: the configured endpoint, or the NAT's a
+peer behind one came from), seconds since the last completed handshake (5)
+and since the last packet from it (6), both Integer32 with -1 for never and
+for a dataplane build the plugin cannot read them from, and the bytes
+received and sent (7, 8, Counter64: the tunnel interface's, which are its
+peer's; a keepalive is a packet of no bytes). The handshake is in no VPP
+message, screen or counter: the plugin reads it out of VPP's peer struct
+(`show bpa wireguard`), and the agent reads that and never VPP's own `show
+wireguard peer`, which prints the preshared key. WireGuard renews its keys
+every 120 s while anything flows and drops them at 180 s, so a handshake
+older than three minutes is a peer that stopped answering - the Zabbix
+template's trigger, beside one for a peer not established.
+
 ## Notifications (#507)
 
 The box tells the NMS when something changes, rather than waiting for the

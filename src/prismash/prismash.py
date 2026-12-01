@@ -68,6 +68,8 @@ from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
                     _is_tunnel, new_tunnel, tunnel_statement, tunnel_error,
                     _tunnel_address, tunnel_source_held, tunnel_twins,
                     tunnel_overhead, TUNNEL_MODES, TUNNEL_ENCRYPTED,
+                    wireguard_far_end, WG_PORT_DEFAULT, WG_ALLOWED_DEFAULT,
+                    ospf_on_interface,
                     TUNNEL_MAX, tcp_mss_error, IFACE_MSS_MIN, IFACE_MSS_MAX,
                     IFACE_MSS_V6_LESS,
                     prefix_error, prefix6_error, nat64_prefix_error,
@@ -141,6 +143,13 @@ STATIC_DESC_PATH = os.environ.get(
 # same reason: FRR has a description for a whole list and none for an entry.
 LIST_DESC_PATH = os.environ.get(
     "PRISMA_LIST_DESC", "/etc/prisma-routing/prefix-list-descriptions")
+# A WireGuard tunnel's endpoint as configured (#627). The dataplane follows
+# the address a peer's packets come from and overwrites the one it was given,
+# so what the operator said is kept here, beside the configuration, written
+# by commit and read back by running_config() - the arrangement a static
+# route's description has.
+WG_ENDPOINTS_PATH = os.environ.get(
+    "PRISMA_WG_ENDPOINTS", "/etc/prisma-routing/wireguard-endpoints")
 ROLLBACK_DIR = os.environ.get("PRISMA_ROLLBACK", "/etc/prisma-routing/rollback")
 ROLLBACK_KEEP = 20
 # Where a "commit confirmed" waits for its confirmation.
@@ -1808,6 +1817,91 @@ def hot_card_notes(names, path=None):
             "moves it to DPDK"]
 
 
+def crypto_engines(text):
+    """
+    The engines `show crypto engines` lists that can do the work themselves
+    (#627): every one but `sw_scheduler`, which only hands work to the
+    others. Measured for #625 on the shipped image: with sw_scheduler alone
+    WireGuard forwarded nothing ("Keypair error" in wg4-output-tun, the
+    handshake never completed); with vpp-crypto-engines installed the list
+    is native, ipsecmb and openssl and it forwards.
+    """
+    out = []
+    for line in (text or "").splitlines():
+        w = line.split()
+        if len(w) >= 2 and w[0] != "Name" and is_number(w[1]) \
+                and w[0] != "sw_scheduler":
+            out.append(w[0])
+    return out
+
+
+def parse_bpa_wireguard(text):
+    """
+    ({interface: times and counters}, why unavailable or "") off the
+    plugin's `show bpa wireguard` (#627): one line per peer,
+
+        peer 0 interface tun2 handshake 12 received 2 sent 7 keepalive 5
+             rx-bytes 384 tx-bytes 624 rx-packets 6 tx-packets 4
+
+    (one line on the box), ages in seconds and `never` as -1. VPP keeps the
+    last handshake in its peer struct and exposes it through no message,
+    screen or counter - the plugin reads it at offsets taken from vpp-dbg
+    for the pinned build (tools/wg-symbols.sh), and says `wireguard:
+    unavailable: <why>` when the running build is another.
+    """
+    out, why = {}, ""
+    for line in (text or "").splitlines():
+        w = line.split()
+        if w[:2] == ["wireguard:", "unavailable:"]:
+            why = " ".join(w[2:])
+            continue
+        if w[:1] != ["peer"] or len(w) < 4 or w[2] != "interface":
+            continue
+        row = {}
+        for k, v in zip(w[4::2], w[5::2]):
+            row[k] = -1 if v == "never" else (int(v) if is_number(v) else v)
+        out[w[3]] = row
+    return out, why
+
+
+def wg_peer_state(flags):
+    """
+    A WireGuard peer's state in a word (#627), off the dump's flags
+    (WIREGUARD_PEER_STATUS_DEAD = 1, WIREGUARD_PEER_ESTABLISHED = 2):
+    vppapi.plain() gives a single member by name, a combination as its
+    number.
+    """
+    if isinstance(flags, str):
+        n = (1 if "DEAD" in flags else 0) | (2 if "ESTABLISHED" in flags
+                                             else 0)
+    else:
+        n = int(flags or 0)
+    if n & 1:
+        return "dead"
+    return "established" if n & 2 else "handshaking"
+
+
+def wg_age(seconds):
+    """An age `show tunnel` prints: `never`, or `<n> s ago`."""
+    return "never" if seconds is None or int(seconds) < 0 \
+        else f"{int(seconds)} s ago"
+
+
+def wg_key_text(value):
+    """
+    A key field of a WireGuard dump (#627) as base64, "" for none or for 32
+    zero bytes. vppapi.plain() turns bytes into a list of numbers, the shape
+    vat2 printed; a string is taken as already base64.
+    """
+    import base64
+    if isinstance(value, str):
+        return value
+    raw = bytes(value or [])
+    if len(raw) != 32 or not any(raw):
+        return ""
+    return base64.b64encode(raw).decode()
+
+
 def tunnel_kind(tunnel):
     """
     What a tunnel is, in the words every screen that shows one uses (#626):
@@ -1833,7 +1927,7 @@ def tunnel_notes(names, tunnels):
             f"more" for n in shown]
 
 
-def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False):
+def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False, wg=None):
     """
     `show tunnel`'s rows for one tunnel (#626): its kind, ends and tables,
     and what it costs a packet. `state` is the `show interface` entry
@@ -1847,6 +1941,8 @@ def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False):
            f"    source        {tunnel.get('source') or '-'}",
            f"    destination   {tunnel.get('destination') or '-'}",
            f"    underlay vrf  {tunnel.get('underlay') or '0 (default)'}"]
+    if tunnel.get("mode") == "wireguard":
+        out += wireguard_rows(tunnel, wg or {})
     if state is None:
         out.append("    state         not on the dataplane")
     else:
@@ -1866,11 +1962,57 @@ def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False):
     if tunnel.get("mode") and not TUNNEL_ENCRYPTED.get(tunnel["mode"]):
         out.append("    encryption    none: what this tunnel carries crosses "
                    "the underlay in clear")
+    elif tunnel.get("mode") == "wireguard":
+        out.append("    encryption    WireGuard: ChaCha20-Poly1305, keys "
+                   "agreed by Curve25519")
     if cgnat:
         out.append("    cgnat         a subscriber's traffic into this tunnel "
                    "is translated")
         out.append("                  unless the pool has 'bypass "
                    "destination <far side>'")
+    return out
+
+
+def wireguard_rows(tunnel, wg):
+    """
+    `show tunnel`'s WireGuard rows (#627): this end's port and public key -
+    the one thing to give the peer - its private key said to be set and
+    never shown, the peer, and the peer as the dataplane has it now (`wg`,
+    tunnels_data()'s reading: endpoint, state, the plugin's times and the
+    interface's counters). The destination row above says `-` for a peer
+    whose endpoint is learned.
+    """
+    import wgkeys
+    allowed = tunnel.get("allowed") or []
+    out = [f"    listen-port   {tunnel.get('port') or WG_PORT_DEFAULT}",
+           f"    public key    "
+           f"{wgkeys.public_key(tunnel.get('private', '')) or '-'}",
+           "    private key   "
+           + ("set, not shown" if tunnel.get("private") else "NOT SET"),
+           f"    peer          {tunnel.get('peer') or '-'}",
+           "    peer port     " + (str(tunnel.get("peer_port")
+                                       or WG_PORT_DEFAULT)
+                                   if tunnel.get("destination")
+                                   else "learned from its handshake"),
+           "    allowed       " + (", ".join(allowed) if allowed else
+                                   "any (0.0.0.0/0, ::/0)"),
+           "    keepalive     " + (f"every {tunnel['keepalive']} s"
+                                   if tunnel.get("keepalive") else "off"),
+           "    preshared key " + ("set, not shown" if tunnel.get("psk")
+                                   else "none")]
+    if wg.get("endpoint"):
+        out.append(f"    peer now      {wg['endpoint']}")
+    out.append(f"    peer state    {wg.get('peer_state') or '-'}")
+    if wg.get("why"):
+        out.append("    handshake     not readable: the dataplane says")
+        out.append(f"                  {wg['why']}")
+    else:
+        out.append(f"    handshake     {wg_age(wg.get('handshake'))}")
+        out.append(f"    received      {wg_age(wg.get('received'))}")
+    if "rx-bytes" in wg:
+        out.append(f"    bytes         in {wg['rx-bytes']}, out "
+                   f"{wg['tx-bytes']} ({wg.get('rx-packets', 0)} and "
+                   f"{wg.get('tx-packets', 0)} packets)")
     return out
 
 
@@ -3063,14 +3205,36 @@ INTERFACE_BLOCK = {
                "packets use", {
         "mode": ("what the tunnel is", {
             "gre": ("GRE (RFC 2784), NOT encrypted", None),
-            "ipip": ("IP in IP (RFC 2003), NOT encrypted", None)}),
+            "ipip": ("IP in IP (RFC 2003), NOT encrypted", None),
+            # #627. The two things measured about it that an operator must
+            # know before choosing it are said where it is chosen.
+            "wireguard": ("WireGuard, encrypted; OSPF needs a unicast "
+                          "neighbor, BGP just works", None)}),
         "source": ("this box's end: the outer packets' source address",
                    "<A.B.C.D | X:X::X:X>"),
         "destination": ("the far end's address", "<A.B.C.D | X:X::X:X>"),
         "underlay": ("where the outer packets are routed", {
             "vrf": ("the table the outer packets use, apart from the one "
-                    "the tunnel's own addresses are in; unset is table 0",
-                    ARG_VRF_ID)})}),
+                    "the tunnel's own addresses are in; unset is table 0; "
+                    "not for wireguard",
+                    ARG_VRF_ID)}),
+        # WireGuard's own (#627): this end, then its one peer.
+        "wireguard": ("a wireguard tunnel's keys and its peer", {
+            "listen-port": ("the UDP port this end listens on; unset is "
+                            f"{WG_PORT_DEFAULT}, one tunnel per port",
+                            ARG_PORT),
+            "private-key": ("this end's key; 'generate' makes one here and "
+                            "shows its public key", "<key> | generate"),
+            "peer-public-key": ("the peer's public key, base64", "<key>"),
+            "peer-port": ("the peer's UDP port; unset is "
+                          f"{WG_PORT_DEFAULT}", ARG_PORT),
+            "allowed-prefix": ("a prefix the peer may send from; unset is "
+                               "any", ARG_PREFIX46),
+            "keepalive": ("seconds between keepalives; behind NAT it holds "
+                          "the mapping open", "<1-65535>"),
+            "preshared-key": ("an optional second key, shared with the "
+                              "peer; 'generate' makes one",
+                              "<key> | generate")})}),
     # Any interface's (#626): the clamp a tunnel needs, and a PPPoE or a
     # VLAN might.
     "tcp-mss": ("lower the MSS of TCP handshakes crossing this interface, "
@@ -12556,6 +12720,8 @@ class Shell:
         77 and no table 77 answered -3, and no tunnel was made. A table that
         exists is created again with retval 0, so it is not asked about.
         """
+        if tunnel["mode"] == "wireguard":
+            return self.create_wireguard(ifname, tunnel)
         table = int(tunnel["underlay"])
         if table:
             for v6 in (False, True):
@@ -12585,7 +12751,15 @@ class Shell:
         idx = self.api.interface_index(ifname)
         if idx is None:
             return True
-        if tunnel["mode"] == "ipip":
+        if tunnel["mode"] == "wireguard":
+            # Its peer goes with it (wg_if_delete removes the interface's
+            # peers), and so does its pair and the routes via the far end:
+            # measured, after wireguard_interface_delete of a renamed and
+            # paired tun3, `show lcp` had no pair, Linux no tun3, and the
+            # far end's /32 had left the table.
+            r = self.api_call("wireguard_interface_delete",
+                              {"sw_if_index": idx})
+        elif tunnel["mode"] == "ipip":
             r = self.api_call("ipip_del_tunnel", {"sw_if_index": idx})
         else:
             r = self.api_call(*self.tunnel_message(ifname, tunnel, False))
@@ -12624,7 +12798,288 @@ class Shell:
                     spec[k] = _tunnel_address(got) or got
                 spec["underlay"] = int(t.get(table) or 0)
                 out[name] = spec
+        out.update(self.device_wireguard())
         return out
+
+    # ------------------------------------------------------------ WireGuard
+    #
+    # #627. VPP's WireGuard is an interface (wg<n>, made at the instance a
+    # tun<n> name carries, then renamed like the others) and a peer added
+    # to it. Two things about it shape everything below, both measured on
+    # VPP 26.06 for this issue:
+    #
+    # * Its keys are bytes, and the dataplane hands them BACK: the private
+    #   key to a dump asked with show_private_key, the preshared key to every
+    #   peer dump. So the running configuration has them to save - a box
+    #   reloads its own key - and every screen blanks them (system.redact).
+    # * The peer's endpoint is NOT the configured one once traffic flows:
+    #   VPP follows the address a peer's authenticated packets come from
+    #   (wg_peer_update_endpoint_from_mt), which is what makes a peer behind
+    #   NAT work and what makes the dump useless as the configuration. The
+    #   endpoint as configured is kept beside the configuration instead
+    #   (WG_ENDPOINTS_PATH), as a static route's description is.
+
+    def wireguard_generate(self, ifname, w):
+        """
+        `w` with `generate` replaced by a key made here (#627), for
+        `tunnel wireguard private-key generate` and `... preshared-key
+        generate` typed at the prompt; any other statement unchanged.
+
+        The private key is never printed - its public key is, which is what
+        the peer is given. A generated preshared key IS printed, once, here:
+        both ends must hold the same one, and after this prompt no screen of
+        this box shows it again.
+        """
+        import wgkeys
+        if w[:2] != ["tunnel", "wireguard"] or len(w) != 4 \
+                or w[3] != "generate" \
+                or w[2] not in ("private-key", "preshared-key"):
+            return w
+        if w[2] == "private-key":
+            key = wgkeys.generate_private()
+            print(f"  {ifname}: a private key was generated, never shown.")
+            print("  Give the peer this end's public key:")
+            print(f"    {wgkeys.public_key(key)}")
+        else:
+            key = wgkeys.generate_preshared()
+            print(f"  {ifname}: a preshared key was generated.")
+            print("  The peer needs the same one, and this is the only time "
+                  "this box shows it:")
+            print(f"    {key}")
+        return w[:3] + [key]
+
+    @staticmethod
+    def wireguard_peer_args(idx, tunnel):
+        """
+        The `peer` of wireguard_peer_add_v2 for `tunnel` on interface `idx`
+        (#627). An unset destination is 0.0.0.0 (:: for an IPv6 source)
+        and port 0: a peer VPP has not been told where to find, which it
+        learns from the peer's own handshake - measured, a peer added that
+        way was ESTABLISHED at 192.0.2.2:51820 after the far end's first
+        keepalive.
+        """
+        import base64
+        v6 = ":" in tunnel["source"]
+        dest = tunnel.get("destination") or ("::" if v6 else "0.0.0.0")
+        port = (int(tunnel.get("peer_port") or WG_PORT_DEFAULT)
+                if tunnel.get("destination") else 0)
+        allowed = list(tunnel.get("allowed") or WG_ALLOWED_DEFAULT)
+        psk = tunnel.get("psk") or ""
+        return {"public_key": base64.b64decode(tunnel["peer"]),
+                "port": port,
+                "persistent_keepalive": int(tunnel.get("keepalive") or 0),
+                "table_id": 0, "endpoint": dest, "sw_if_index": idx,
+                "flags": 0, "n_allowed_ips": len(allowed),
+                "allowed_ips": allowed,
+                "preshared_key": base64.b64decode(psk) if psk
+                else bytes(32),
+                "preshared_key_set": bool(psk)}
+
+    def create_wireguard(self, ifname, tunnel):
+        """
+        A WireGuard tunnel (#627): the interface at tun<n>'s instance with
+        this end's key, port and source, renamed tun<n>, and its one peer.
+        Over vpp_papi only: a key is 32 bytes, and vat2 takes a message as
+        JSON, which has no bytes - this says so rather than send a key it
+        cannot spell.
+        """
+        import base64
+        if getattr(self.api, "transport", "vpp_papi") != "vpp_papi":
+            self.err_prose(f"could not create {ifname}",
+                           "a WireGuard key reaches the dataplane over "
+                           "vpp_papi only, and this session is on vat2")
+            return False
+        r = self.api_call("wireguard_interface_create", {
+            "interface": {"user_instance": int(ifname[3:]),
+                          "sw_if_index": 0xFFFFFFFF,
+                          "private_key": base64.b64decode(tunnel["private"]),
+                          "public_key": bytes(32),
+                          "port": int(tunnel.get("port") or WG_PORT_DEFAULT),
+                          "src_ip": tunnel["source"]},
+            "generate_key": False})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"could not create {ifname}: {r.reason}")
+            return False
+        idx = r.fields.get("sw_if_index")
+        r = self.api_call("sw_interface_set_interface_name",
+                          {"sw_if_index": idx, "name": ifname})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"could not name {ifname}: {r.reason}")
+            return False
+        r = self.api_call("wireguard_peer_add_v2",
+                          {"peer": self.wireguard_peer_args(idx, tunnel)})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"could not add {ifname}'s peer: {r.reason}")
+            return False
+        return True
+
+    def set_wireguard_far_end(self, ifname, address, table, is_add):
+        """
+        The route `<far end>/32 via <far end>` on WireGuard tunnel `ifname`
+        for its address `address` (#627), in the overlay `table`; nothing
+        for an address with no single far end. The reason is
+        config.wireguard_far_end's: VPP's WireGuard is NBMA, so only a next
+        hop reaches the peer - without this, the BGP session to the far end
+        of a /30 had no route that worked and stayed in Active.
+
+        `label_stack` is sixteen empty labels because vpp_papi packs the
+        fixed array by its length - measured, without it the message did not
+        leave the client ("object of type 'NoneType' has no len()").
+        """
+        far = wireguard_far_end(address)
+        idx = self.api.interface_index(ifname)
+        if far is None or idx is None:
+            return True
+        v6 = ":" in far
+        r = self.api_call("ip_route_add_del", {
+            "is_add": is_add, "is_multipath": True,
+            "route": {"table_id": int(table or 0),
+                      "prefix": f"{far}/{128 if v6 else 32}",
+                      "n_paths": 1,
+                      "paths": [{"sw_if_index": idx,
+                                 "table_id": int(table or 0), "weight": 1,
+                                 "proto": 1 if v6 else 0,
+                                 "nh": {"address": {"ip6" if v6 else "ip4":
+                                                    far}},
+                                 "label_stack": [{}] * 16}]}})
+        if r.state != vppapi.OK and is_add:
+            self.err_prose(f"interface {ifname}: no route to its far end",
+                           f"{far}: {r.reason}")
+            return False
+        return True
+
+    def device_wireguard(self) -> dict:
+        """
+        The WireGuard tunnels the dataplane has, read back (#627): {tun<n>:
+        new_tunnel()'s shape}, with its key, port and source from the
+        interface dump and its peer from the peer dump. A default (port
+        51820, any address allowed) reads as no statement, the way it is
+        written. The destination and the peer's port are the ones
+        configured (wireguard_endpoints()), not the ones the dataplane
+        follows now; with none recorded, the dataplane's.
+        """
+        import base64
+        r = self.api.dump("wireguard_interface_dump",
+                          {"show_private_key": True,
+                           "sw_if_index": 0xFFFFFFFF})
+        if r.state != vppapi.OK or not r.fields.get("rows"):
+            return {}
+        names = self.interface_names_by_index()
+        out, by_index = {}, {}
+        for row in r.fields.get("rows", []):
+            i = row.get("interface") or {}
+            name = names.get(i.get("sw_if_index"), "")
+            if not _is_tunnel(name):
+                continue
+            spec = new_tunnel()
+            spec["mode"] = "wireguard"
+            spec["source"] = _tunnel_address(str(i.get("src_ip", ""))) or ""
+            spec["private"] = wg_key_text(i.get("private_key"))
+            port = int(i.get("port") or 0)
+            spec["port"] = 0 if port == WG_PORT_DEFAULT else port
+            out[name] = spec
+            by_index[i.get("sw_if_index")] = name
+        p = self.api.dump("wireguard_peers_v2_dump",
+                          {"peer_index": 0xFFFFFFFF})
+        known = self.wireguard_endpoints()
+        for row in (p.fields.get("rows", []) if p.state == vppapi.OK
+                    else []):
+            peer = row.get("peer") or {}
+            name = by_index.get(peer.get("sw_if_index"))
+            if name is None:
+                continue
+            spec = out[name]
+            spec["peer"] = wg_key_text(peer.get("public_key"))
+            if peer.get("preshared_key_set"):
+                spec["psk"] = wg_key_text(peer.get("preshared_key"))
+            spec["keepalive"] = int(peer.get("persistent_keepalive") or 0)
+            allowed = [str(a) for a in peer.get("allowed_ips") or []]
+            spec["allowed"] = ([] if sorted(allowed)
+                               == sorted(WG_ALLOWED_DEFAULT) else allowed)
+            if name in known:
+                spec["destination"] = known[name].get("destination", "")
+                spec["peer_port"] = int(known[name].get("peer_port") or 0)
+            else:
+                ep = _tunnel_address(str(peer.get("endpoint", ""))) or ""
+                spec["destination"] = ep
+                pp = int(peer.get("port") or 0)
+                spec["peer_port"] = 0 if pp in (0, WG_PORT_DEFAULT) else pp
+        return out
+
+    def wireguard_endpoints(self) -> dict:
+        """
+        {tun<n>: {"destination", "peer_port"}} as the last commit configured
+        them (#627), read from WG_ENDPOINTS_PATH; {} when there is none.
+        """
+        try:
+            with open(WG_ENDPOINTS_PATH) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def check_wireguard(self, ifname, target) -> bool:
+        """
+        `commit check`'s questions about WireGuard tunnel `ifname` of
+        `target` (#627), beyond config.tunnel_error()'s; False on a refusal.
+
+        Refused: an address with no single far end, since the route the
+        commit adds to reach the peer is to that far end (wireguard_far_end:
+        the interface is NBMA). Warned: OSPF on it without a unicast
+        neighbour (config.ospf_on_interface), and a dataplane with no crypto
+        engine, on which a WireGuard tunnel forwards nothing.
+        """
+        ok = True
+        addrs = target.addresses.get(ifname, [])
+        for a in addrs:
+            if wireguard_far_end(a) is None:
+                self.err_prose(f"interface {ifname}: {a} has no far end",
+                               "a WireGuard tunnel's addresses are /30 or "
+                               "/31 (/126 or /127 in IPv6): the dataplane "
+                               "reaches its peer through a route to the "
+                               "other address, and only those say which")
+                ok = False
+        runs, unicast = ospf_on_interface(target.routing, ifname, addrs)
+        if runs and not unicast:
+            print(f"warning: interface {ifname}: OSPF cannot cross it")
+            print_prose("its hellos are multicast, and the dataplane's "
+                        "WireGuard drops them; "
+                        "use 'ip ospf network non-broadcast' with a "
+                        "'neighbor' under 'router ospf', or BGP")
+        rc, out = self.dp.run("show crypto engines")
+        if rc == 0 and out.strip() and not crypto_engines(out):
+            print(f"warning: interface {ifname}: no crypto engine")
+            print_prose("the dataplane lists only sw_scheduler, and with it "
+                        "alone a WireGuard "
+                        "tunnel forwards nothing; the dataplane image of "
+                        "this release carries the engines")
+        return ok
+
+    def write_wireguard_endpoints(self, tunnels) -> bool:
+        """
+        The WireGuard tunnels' configured endpoints out of `tunnels` (the
+        committed configuration's), to WG_ENDPOINTS_PATH, under the
+        configuration's umask - written whole every commit, so a tunnel
+        removed is a tunnel forgotten.
+        """
+        data = {n: {"destination": t.get("destination", ""),
+                    "peer_port": int(t.get("peer_port") or 0)}
+                for n, t in sorted(tunnels.items())
+                if t.get("mode") == "wireguard"}
+        if not data and not os.path.exists(WG_ENDPOINTS_PATH):
+            return True
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            tmp = WG_ENDPOINTS_PATH + ".new"
+            with open(tmp, "w") as f:
+                json.dump(data, f, indent=1, sort_keys=True)
+            os.replace(tmp, WG_ENDPOINTS_PATH)
+        except OSError as e:
+            self.err(f"the WireGuard endpoints could not be kept: {e}")
+            return False
+        finally:
+            os.umask(old_umask)
+        return True
 
     def set_tcp_mss(self, ifname, mss):
         """
@@ -13633,12 +14088,22 @@ class Shell:
                 # ends of one family, which config.tunnel_error() asks.
                 have |= set(target.tunnels)
                 for ifname, _first in tunnel_twins(target.tunnels):
-                    self.err_prose(f"interface {ifname}: a tunnel already "
-                                   f"made",
-                                   f"{_first} has the same mode, ends and "
-                                   "underlay table, and the dataplane holds "
-                                   "one tunnel per those four; give one of "
-                                   "them another end or another mode")
+                    if target.tunnels[ifname].get("mode") == "wireguard":
+                        # #627: keyed by port and peer, not by its ends.
+                        self.err_prose(f"interface {ifname}: a tunnel "
+                                       f"already made",
+                                       f"{_first} has the same listen-port "
+                                       "or the same peer-public-key, and the "
+                                       "dataplane tells WireGuard tunnels "
+                                       "apart by both; give it another")
+                    else:
+                        self.err_prose(f"interface {ifname}: a tunnel "
+                                       f"already made",
+                                       f"{_first} has the same mode, ends "
+                                       "and underlay table, and the "
+                                       "dataplane holds one tunnel per those "
+                                       "four; give one of them another end "
+                                       "or another mode")
                     ok = False
                 for ifname in sorted(target.tunnels):
                     _tt = target.tunnels[ifname]
@@ -13654,6 +14119,9 @@ class Shell:
                                     f" holds {_tt['source']}; the dataplane "
                                     "sends from it anyway, and what the far "
                                     "end answers reaches nothing")
+                    if _tt.get("mode") == "wireguard" and \
+                            not self.check_wireguard(ifname, target):
+                        ok = False
                 # And the LINUX side of a linux_cp pair the configuration
                 # creates, which is the third name in the same sentence and was
                 # the one still missing. `pairs` above is read from `show lcp`,
@@ -15214,6 +15682,18 @@ class Shell:
             for a in addrs:
                 if not self.set_address(ifname, a, True):
                     return False
+        # A WireGuard tunnel's far end (#627), routed via itself once its
+        # address is on: the interface is NBMA, and the connected prefix
+        # alone reached nothing (set_wireguard_far_end). Removed with the
+        # address that made it; a deleted tunnel takes its routes along.
+        for key, on in (("addr_del", False), ("addr_add", True)):
+            for ifname, addrs in d[key].items():
+                if target.tunnels.get(ifname, {}).get("mode") != "wireguard":
+                    continue
+                for a in addrs:
+                    if not self.set_wireguard_far_end(
+                            ifname, a, target.vrfs.get(ifname, 0), on):
+                        return False
 
         # Read once, for set_address() to consult while it applies addresses.
         self._ra_enabled_now = target.ra_by_dataplane(read=False)
@@ -15474,6 +15954,11 @@ class Shell:
         # from the running configuration the moment it was committed.
         if d.get("policy_changed"):
             self.write_policy(target.policy)
+        # The WireGuard endpoints as configured (#627), every commit that
+        # created or removed a tunnel: a changed endpoint is a rebuilt
+        # tunnel, so that covers changing one too.
+        if d.get("tunnel_add") or d.get("tunnel_del"):
+            self.write_wireguard_endpoints(target.tunnels)
         return True
 
     def relay_pool_warnings(self, pools):
@@ -19725,6 +20210,7 @@ class Shell:
             if not _is_tunnel(iface):
                 self.err("only a tun<n> tunnel takes tunnel statements")
                 return True
+            w = self.wireguard_generate(iface, w)
             why = tunnel_statement(
                 self.candidate.tunnels.setdefault(iface, new_tunnel()), w)
             if why:
@@ -23455,7 +23941,11 @@ class Shell:
             # block is empty and configures accordingly, which makes an empty
             # answer worse than no command at all.
             if block.startswith("interface "):
-                for line in cfg.interface_lines(block.split(None, 1)[1]):
+                # Through redact() like everything else here: a WireGuard
+                # tunnel's keys are interface lines (#627), and this printed
+                # them in full.
+                for line in redact(cfg.interface_lines(
+                        block.split(None, 1)[1])):
                     print(line)
             # Redacted here too. `show this` inside a block reads the routing
             # lines straight out of the candidate, so a neighbour password
@@ -25704,10 +26194,13 @@ class Shell:
         # translates nothing, and the note would be about nothing.
         rc, bpa = self.dp.run("show bpa config")
         cgnat = rc == 0 and bool(Config.parse(bpa or "", dataplane=True).pools)
+        wg = (self.wireguard_now() if any(t["mode"] == "wireguard"
+                                          for t in tunnels.values()) else {})
         rows = []
         for n in sorted(tunnels):
             t, st = tunnels[n], state.get(n)
             mtu = str((st or {}).get("mtu", ""))
+            w = wg.get(n, {})
             rows.append({
                 "name": n, "mode": t["mode"], "source": t["source"],
                 "destination": t["destination"],
@@ -25720,8 +26213,68 @@ class Shell:
                 "tcp_mss": int(mss.get(n, 0)),
                 "linux_name": (st or {}).get("host", ""),
                 "cgnat_translates": cgnat,
-                "_tunnel": t, "_state": st})
+                **(self.wireguard_fields(t, w)
+                   if t["mode"] == "wireguard" else {}),
+                "_tunnel": t, "_state": st, "_wg": w})
         return rows
+
+    @staticmethod
+    def wireguard_fields(tunnel, now):
+        """
+        ListTunnels' WireGuard fields for `tunnel` (#627) out of `now`,
+        wireguard_now()'s reading of it. No key but the public one: the
+        private and preshared keys are write-only.
+        """
+        import wgkeys
+        return {
+            "public_key": wgkeys.public_key(tunnel.get("private", "")),
+            "listen_port": int(tunnel.get("port") or WG_PORT_DEFAULT),
+            "peer_public_key": tunnel.get("peer", ""),
+            "peer_endpoint": now.get("endpoint", ""),
+            "peer_state": now.get("peer_state", ""),
+            "handshake_age_seconds": int(-1 if now.get("why") else
+                                         now.get("handshake", -1)),
+            "last_received_seconds": int(-1 if now.get("why") else
+                                         now.get("received", -1)),
+            "rx_bytes": int(now.get("rx-bytes", 0)),
+            "tx_bytes": int(now.get("tx-bytes", 0)),
+            "rx_packets": int(now.get("rx-packets", 0)),
+            "tx_packets": int(now.get("tx-packets", 0)),
+            "keepalive": int(tunnel.get("keepalive") or 0),
+            "allowed_prefixes": list(tunnel.get("allowed") or []),
+        }
+
+    def wireguard_now(self) -> dict:
+        """
+        {tun<n>: what its peer is doing now} (#627): the endpoint the
+        dataplane sends to and the peer's state, off the peer dump, and the
+        handshake and receive ages and the interface's counters off the
+        plugin's `show bpa wireguard` (parse_bpa_wireguard). `why` is set
+        when the plugin cannot read the times.
+        """
+        out = {}
+        names = self.interface_names_by_index()
+        p = self.api.dump("wireguard_peers_v2_dump",
+                          {"peer_index": 0xFFFFFFFF})
+        for row in (p.fields.get("rows", []) if p.state == vppapi.OK
+                    else []):
+            peer = row.get("peer") or {}
+            name = names.get(peer.get("sw_if_index"), "")
+            ep = _tunnel_address(str(peer.get("endpoint", ""))) or ""
+            port = int(peer.get("port") or 0)
+            out[name] = {
+                "endpoint": (f"[{ep}]:{port}" if ":" in ep else
+                             f"{ep}:{port}") if ep and port else "",
+                "peer_state": wg_peer_state(peer.get("flags"))}
+        rc, text = self.dp.run("show bpa wireguard")
+        times, why = parse_bpa_wireguard(text if rc == 0 else "")
+        if rc != 0:
+            why = "the plugin did not answer for the peers' times"
+        for name in out:
+            out[name].update(times.get(name, {}))
+            if why:
+                out[name]["why"] = why
+        return out
 
     def show_tunnels(self, args):
         """`show tunnel [<name>]` (#626): tunnels_data(), by tunnel_rows()."""
@@ -25734,7 +26287,8 @@ class Shell:
             if i:
                 print()
             for row in tunnel_rows(r["name"], r["_tunnel"], r["_state"],
-                                   r["tcp_mss"], r["cgnat_translates"]):
+                                   r["tcp_mss"], r["cgnat_translates"],
+                                   r["_wg"]):
                 print(row)
 
     def interface_notes(self, names, one=None):
