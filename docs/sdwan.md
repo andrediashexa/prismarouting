@@ -672,8 +672,8 @@ BGP hold time 9 s. On the shared build host, VPP 26.06 and FRR 10.7.1:
 
 | Failure | What did it | Traffic lost |
 |---|---|---|
-| Branch 1's tunnel to hub A cut (its GRE packets dropped on the WAN both ways) | BFD down on both ends; branch 1 moved to hub B's tunnel, hub A withdrew branch 1's LAN from branch 2, which moved to hub B | 819 and 866 ms, two runs |
-| Hub A dead (its dataplane and FRR stopped) | BFD down on both branches; both moved to hub B | 946 and 874 ms, two runs |
+| Branch 1's tunnel to hub A cut (its GRE packets dropped on the WAN both ways) | BFD down on both ends; branch 1 moved to hub B's tunnel, hub A withdrew branch 1's LAN from branch 2, which moved to hub B | 819, 866 and 956 ms, three runs |
+| Hub A dead (its dataplane and FRR stopped) | BFD down on both branches; both moved to hub B | 946, 874 and 960 ms, three runs |
 
 Both are BFD's detection time plus the route change, an order of magnitude
 under the 9 s hold time that would otherwise decide it. When hub A came back

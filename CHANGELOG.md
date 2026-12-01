@@ -99,8 +99,8 @@ version has a chance of seeing it.
   branches, one a plain FRR on Linux GRE and IPIP written to leak its WAN
   prefix and a default route: dynamic neighbours limited by the group and the
   limit, BFD up everywhere, branch-to-branch traffic through hub A, no leak
-  either way, a cut tunnel moving the traffic in 819-866 ms and a dead hub in
-  874-946 ms by BFD, and all of it again after a save and restart; 107
+  either way, a cut tunnel moving the traffic in 819-956 ms and a dead hub in
+  874-960 ms by BFD, and all of it again after a save and restart; 107
   checks.
 
 ### Fixed
