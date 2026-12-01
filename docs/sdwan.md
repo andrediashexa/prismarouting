@@ -17,7 +17,11 @@ the table in section 2.1. **eBGP over the tunnels with two hubs** followed in
 0.156.13 ([#629](https://github.com/andrediashexa/hexarouting/issues/629)):
 a hub accepts its branches from a `bgp listen range`, and section 5.1 is the
 worked design - BFD moved traffic off a cut tunnel or a dead hub in under a
-second - with the policy that keeps overlay and underlay apart. Prisma Routing will connect a company's headquarters and branches
+second - with the policy that keeps overlay and underlay apart. A branch's
+WANs take their addresses by DHCP, ranked by a distance, and its tunnels
+follow an address that changes (0.156.14,
+[#631](https://github.com/andrediashexa/hexarouting/issues/631), section
+2.3); a PPPoE client was measured and refused. Prisma Routing will connect a company's headquarters and branches
 with **route-based IPsec IKEv2** (any vendor) and **WireGuard**, run **eBGP**
 inside the tunnels with BFD, and move traffic off a link whose measured loss,
 latency or jitter breaks a threshold. Each box is configured on its own; there
@@ -370,6 +374,72 @@ policy-based with 10.20.0.0/24 <-> 10.1.0.0/24 as it is usually set up.
 | NAT-T, the box behind NAT | yes (keepalive 10 s held a 20 s NAT through 50 s idle) | yes | not tested - needs equipment | not tested - needs equipment |
 | The peer behind NAT: its port, then its address, changes | yes: 12 s, 45 s | not tried | not tested - needs equipment | not tested - needs equipment |
 | Prisma to Prisma | PSK and GRE over IPsec, both ends initiating (two IKE SAs kept), rekeys, an IKE daemon restarted, save and load: yes | - | - | - |
+
+### 2.3 Measured for #631, on 2026-12-01: a branch's WAN links
+
+[#631](https://github.com/andrediashexa/hexarouting/issues/631) asked for
+the addressing a branch's links come with: an address, a default route and
+resolvers by DHCP, two WANs ranked against each other, a tunnel that follows
+an address that changes - and a PPPoE client designed or refused with the
+measurement. Same conditions as section 2.1; `lab/branch-wan.sh` (in the
+suite) and `lab/wan-pppoe-study.sh` (a measurement, not in it). What
+shipped is docs/routing.md, *A branch's WAN*.
+
+#### DHCP: the dataplane's client, the route through FRR
+
+| Candidate | Measured | Verdict |
+|---|---|---|
+| VPP's `dhcp` client on the dataplane interface (`dhcp_client_config`) | took a lease from dnsmasq in 4.4-4.6 s, put the address on the interface, and lcp-sync put it on the Linux end; on a lease refused at renewal (NAK) it dropped the address, asked again and took the new one, 3.1 s without an address, Linux following; a lease left to expire was taken away at its end (107-113 s for two-minute leases) | **taken**, for the address |
+| Its own default route | installed straight into the FIB as source DHCP, nothing in Linux or FRR; two leases were two equal paths (`pref=0` each), no way to prefer one | **not used to rank**: it stands behind FRR's routes |
+| A static route per lease handed to FRR, at the interface's distance, tagged | zebra chose by distance (`[10/0]` selected, `[20/0]` standing by); linux_nl brought the winner in as source `lcp-rt`, which outranks DHCP (0x10 against 0xb0 in `fib_source.h`): the `lcp-rt` path forwarded, the DHCP paths stood behind it; a lease lost took its connected prefix and the route through it went inactive in the same instant | **taken**, for the route |
+| dhclient or dhcpcd on the Linux end of the pair | not run, read in VPP 26.06's source: the OFFER arrives at the dataplane, whose interface has no address yet and so no ip4 path (`ip4-not-enabled`); the only node that takes UDP port 68 before that is `ip4-dhcp-client-detect`, enabled for VPP's own client, which hands it to that client - nothing hands it to Linux | not taken: a dataplane change to make work, for what the dataplane's client already does |
+
+A tunnel follows its source's address by being made again from it (GRE,
+IPIP and WireGuard have no update message; IPsec's strongSwan configuration
+is rewritten). From the moment the branch's dataplane held its new address,
+across a hub reached through a third network:
+
+| Tunnel | Traffic again | What the hub needed |
+|---|---|---|
+| GRE | 3.5-5.0 s | its `tunnel destination` changed (done 1.2 s after): the far end keys a GRE tunnel by both ends and is told nothing |
+| IPIP | 3.5-5.0 s | the same |
+| WireGuard | 5.0 s | nothing: the hub learns the endpoint from the branch's next handshake (`wg_peer_update_endpoint` on an initiation) |
+| IPsec | 9.5-11.0 s | nothing, with no destination at the hub: the branch's IKE daemon ends the old IKE SA when its configuration changes and initiates from the new address |
+
+The branch's own re-point (the GRE tunnel's source in the dataplane) came
+1.4-1.6 s after the change: the watcher reads the leases every second and the
+follow is a process of its own. So the modes for a WAN whose address moves
+are WireGuard and IPsec, and `commit check` says so for GRE and IPIP.
+
+#### A PPPoE client: refused, measured
+
+VPP ships no PPPoE client: its `pppoe` plugin is the server's data path,
+loaded on every box for #597, and it takes both PPPoE ethertypes for the
+whole box at init (docs/bng.md 1.5). The one client there is is pppd with
+rp-pppoe on the Linux end of the WAN's linux_cp pair. `lab/wan-pppoe-study.sh`
+dialled rp-pppoe 3.15's `pppoe-server` from it with pppd 2.4.9 (3 PADIs a
+try) in six arrangements of the box:
+
+| Arrangement | PADIs at the server | Session | Where the client's frames went |
+|---|---|---|---|
+| 1. As every box ships: the plugin loaded, no control-plane interface | 0 | none | the plugin's `pppoe-input` took them from the TAP as a subscriber's ("good packets decapsulated" 3) and sent them to its control-plane interface, unset ("local0-output: interface is down" 3) |
+| 2. The plugin's control-plane interface laid on the WAN's own pair, as `prisma-bng-entrypoint` lays it on the access card's | 0 | none | `pppoe-cp-dispatch`: "no such sessions" 3, "bad version and type" 7 - read as the server's own output |
+| 3. As (2), with the BNG's PPPoE guard naming another interface as access | 0 | none | the same |
+| 4. The plugin disabled | 0 | none | `null-node`: blackholed 3 - linux_cp cross-connects IP and ARP from the TAP, not other ethertypes |
+| 5. The plugin loaded, linux_cp asked to cross-connect 0x8863 and 0x8864 (`lcp ethertype enable`) | 0 | none | linux_cp refused both, -31: the plugin owns them (as 1) |
+| 6. The plugin disabled, linux_cp cross-connecting both | 1 of 1 | **up in Linux**: ppp0 100.64.0.11, 3/3 pings over it | ppp0 is no dataplane interface (0 named `ppp*`), and a route through it (`198.18.0.0/24 dev ppp0`) never reached the FIB: the lookup fell to the default drop |
+
+**Refused.** The only arrangement that dials is the one with no PPPoE server
+on the box, and what it dials is a link for Linux alone: the dataplane -
+the CGNAT, the tunnels, the subscribers' traffic - cannot route through
+ppp0. Building one would be a PPPoE client in the dataplane (discovery and
+LCP/PAP/CHAP/IPCP in a control plane, a session's encapsulation on the WAN
+in VPP) sharing two ethertypes with the server's plugin on the same box,
+which the plugin's box-wide registration does not allow today; that is a
+plugin of this product's own, not a patch release. `ipv4 address pppoe` is
+taken at the prompt and refused at `commit check` with the reason; a branch
+whose link is PPPoE puts a modem or a router in front of the box and takes
+its address from it by DHCP.
 
 ## 3. Topology
 
@@ -749,7 +819,7 @@ These bind each sub-issue and are not a phase of their own.
 | 4 | [#628](https://github.com/andrediashexa/hexarouting/issues/628) | IPsec IKEv2 - **delivered in 0.156.12** (`tunnel mode ipsec`, and `tunnel protection ipsec` on GRE; strongSwan in the `prisma-ike` container, its SAs mirrored into the dataplane by `src/ike/ikesync.py`, section 2.2; PSK made on the box or certificates imported into a store outside the configuration; weak suites refused; `show tunnel`, `show ipsec`, `show log`, `prIpsecTunnelTable` and `ListTunnels`; docs/routing.md, *IPsec*) | 2 |
 | 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs - **delivered in 0.156.13** (`bgp listen range` and `bgp listen limit` on the hub; the design, the anti-leak policy and the failover times in section 5.1; `lab/sdwan-hubs.sh`) | 3 or 4 |
 | 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality | 5 |
-| 7 | [#631](https://github.com/andrediashexa/hexarouting/issues/631) | DHCP client; PPPoE client study | 1 |
+| 7 | [#631](https://github.com/andrediashexa/hexarouting/issues/631) | DHCP client; PPPoE client study - **delivered in 0.156.14** (`ipv4 address dhcp` with `dhcp default-route distance`, `tunnel source <interface>` followed by the host's watcher, `show dhcp client`; a PPPoE client measured and refused, section 2.3; docs/routing.md, *A branch's WAN*) | 1 |
 
 ```mermaid
 flowchart LR

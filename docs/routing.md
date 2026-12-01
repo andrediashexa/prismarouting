@@ -185,6 +185,7 @@ Inside a block, `?` offers **only what is valid there**:
 prisma# [edit interface GigabitEthernet0/12/0] ?
   cgnat        this interface's side of the CGNAT
   description  what this interface is for
+  dhcp         what this interface's DHCP lease is worth
   exit         leave the interface
   ip           routing-protocol settings FRR owns on this interface
   ipv4         IPv4 addressing
@@ -900,6 +901,7 @@ outside the routing section.
 prisma# [edit interface GigabitEthernet0/12/0] ?
   cgnat        this interface's side of the CGNAT
   description  what this interface is for
+  dhcp         what this interface's DHCP lease is worth
   exit         leave the interface
   ip           routing-protocol settings FRR owns on this interface
   ipv4         IPv4 addressing
@@ -1515,7 +1517,7 @@ way a loopback (`loop<n>`) and a bundle (`ae<n>`) are, and removed with
 | Statement | What it is | Default |
 |---|---|---|
 | `tunnel mode gre\|ipip\|wireguard\|ipsec` | the encapsulation: GRE (RFC 2784), IP in IP (RFC 2003), WireGuard or IPsec (below) | none: a tunnel with no mode is refused at `commit check` |
-| `tunnel source <address>` | this box's end, the outer packets' source | none, required |
+| `tunnel source <address>\|<interface>` | this box's end, the outer packets' source; an interface's name follows whatever address it holds (*A branch's WAN*, below) | none, required |
 | `tunnel destination <address>` | the far end | none, required, of the source's family |
 | `tunnel underlay vrf <id>` | the table the **outer** packets are routed in (VPP's `outer-table-id`) | 0, the default table, written as no statement |
 
@@ -2224,6 +2226,195 @@ started after box a's daemon has loaded the commit; and two charons in one
 container need a /run each.
 
 `lab/tunnel.sh` (GRE and IPIP) and `lab/wireguard.sh` run unchanged.
+
+## A branch's WAN: an address by DHCP, and tunnels that follow it (#631)
+
+```
+interface ens19
+  ipv4 address dhcp
+  dhcp default-route distance 10
+  exit
+interface ens20
+  ipv4 address dhcp
+  dhcp default-route distance 20
+  exit
+interface tun0
+  tunnel mode wireguard
+  tunnel source ens19
+  tunnel destination 203.0.113.2
+  ...
+  exit
+```
+
+| Statement | What it is | Default |
+|---|---|---|
+| `ipv4 address dhcp` | the interface's IPv4 address, its default route and the box's resolvers come from a DHCP lease | none |
+| `dhcp default-route distance <1-255>` | the distance of the default route the lease gives, against every other route to 0.0.0.0/0 | 254: any route configured wins |
+| `tunnel source <interface>` | a tunnel's source is whatever address that interface holds, and the tunnel follows it when a lease changes it | - |
+
+**The dataplane takes the lease.** `ipv4 address dhcp` turns on VPP's own
+`dhcp` client on the interface (`dhcp_client_config`, the box's hostname,
+the broadcast flag); measured in `lab/branch-wan.sh`, it took a lease from
+dnsmasq in 4.4-4.6 s, put the address on the interface, and lcp-sync put it on
+the Linux end of the pair, so FRR sees the prefix as connected. A lease that
+changes is followed by the same client: refused at renewal (a NAK), it drops
+the address, asks again and takes the new one - 3.1 s without an address in
+the lab - and lcp-sync swaps the Linux end's with it. dhclient or dhcpcd on
+the Linux end was the alternative weighed and not taken: the DHCP OFFER
+arrives at the dataplane, which has no address on the interface yet and
+nothing that would hand a UDP port 68 packet to Linux, so it was the
+dataplane's client or a plugin change (docs/sdwan.md 2.3).
+
+**The default route is FRR's, at the configured distance.** VPP's client
+installs the lease's default route straight into the FIB, as source DHCP,
+and two leases there were two equal paths (`pref=0` each, measured): the
+dataplane has no way to prefer one. So the box hands FRR a static route per
+lease, `ip route 0.0.0.0/0 <router> <the interface's Linux end> tag
+3631631631 <distance>`, zebra picks by distance against every other route
+to 0.0.0.0/0 - a static, BGP over a tunnel - and linux_nl brings the winner
+into the FIB as source `lcp-rt`, which outranks source DHCP (0x10 against
+0xb0, `fib_source.h`): measured, the `lcp-rt` path forwarded and the DHCP
+paths stood behind it. The interface is named and not only the router,
+because two modems on two WANs commonly both answer 192.168.1.1. Those
+routes are the box's: `show running-config` leaves them out (by the tag),
+every commit's reload carries them through as it carries `agentx`, and an
+operator's own route with that tag is refused at `commit check`. A lease
+in a VRF is routed in that VRF when a `vrf <name> table <id>` names it;
+with no VRF device FRR has nowhere to put it, and `commit check` warns.
+
+**The resolvers** of the preferred lease - the lowest distance, the name
+breaking a tie - are written to `/etc/resolv.conf` under a first line of
+its own, unless `dns server` owns the file: the configuration's resolvers
+outrank any lease's. A management interface whose dhclient also writes the
+file is the other writer; whichever wrote last stands.
+
+**Who follows the lease.** The host's watcher (`prismash --watch-events`,
+`prisma-routing-events-watch.service`) reads the leases every second
+between its ticks (`show dhcp client verbose`, no API connection), records
+what changed in `show log` (kind `dhcp`; a loss held 10 s, so a NAK and the
+next lease read as one change of address), makes FRR's lease routes and the
+resolvers what the leases say - on every change and every 30 s besides -
+and runs `prismash --follow-wan`, in a process of its own, when an
+interface a tunnel's source follows holds other addresses than at its last
+reading. The follow resolves each such tunnel's source again and, where it
+moved, puts the configuration in effect back - the delta is then exactly
+those tunnels: GRE, IPIP and WireGuard deleted and made again with the new
+source, IPsec's strongSwan configuration rewritten (its interface has no
+ends to change).
+
+**A tunnel whose source has no address yet** - committed before the lease
+came, or loaded at boot before it - is made from a placeholder, an address
+of 0.0.0.0/8 (100::/64 for an IPv6 destination) of its own (strongSwan is
+told `%any`): the tunnel, its pair, its addresses and FRR's view of it exist
+from the commit, it sends nothing, and the follow makes it again from the
+address when one comes. One per tunnel, because the dataplane keys a GRE or
+IPIP tunnel by its ends: measured, a second GRE tunnel from 0.0.0.0 to the
+same destination was refused -79, and two WANs' tunnels to one hub would
+have failed the load at every boot. `commit check` says so:
+
+```
+warning: interface tun0: no address on its source yet
+    ens19 holds none now; tun0 is made, sends nothing, and is made again from
+    the address ens19 takes
+```
+
+While the interface has no address the tunnel keeps the one it has: making
+it again from nothing would take down what still carries traffic until the
+lease expires.
+
+**A GRE or IPIP far end is told nothing.** It keys the tunnel by both ends,
+so packets from the branch's new address match nothing there until its
+`tunnel destination` is changed - which `commit check` says when such a
+tunnel follows a lease. WireGuard learns the new endpoint from the branch's
+next handshake, and an IPsec hub with no destination from the new IKE SA:
+those are the modes for a WAN whose address moves.
+
+**What `commit check` refuses.** `ipv4 address dhcp` on a loopback or a
+tunnel (no link to ask on); beside a typed IPv4 address on the same
+interface (the client puts the lease's address beside the others and takes
+it away at expiry, so which one the box answers from would depend on the
+lease); `dhcp default-route distance` with no `ipv4 address dhcp`;
+`tunnel source <interface>` naming an interface the configuration has no
+block for, or one with no address, typed or leased; and a tunnel as another
+tunnel's source.
+
+### What it shows
+
+```
+prisma> show dhcp client
+  ens19  bound
+    address       192.0.2.106/24
+    router        192.0.2.1, default route at distance 10, preferred
+    server        192.0.2.1
+    resolvers     192.0.2.53
+    lease         120 s, renewed at 60 s, expires in 117 s
+    followed by   tun0, tun1, tun2, tun3
+
+  ens20  bound
+    address       198.51.100.107/24
+    router        198.51.100.1, default route at distance 20
+    server        198.51.100.1
+    resolvers     198.51.100.53
+    lease         120 s, renewed at 60 s, expires in 117 s
+```
+
+`show interface <name>` has a `dhcp` row (the leased address, its server,
+its expiry) and `show tunnel` names the interface a source follows:
+`source        192.0.2.106, ens19's, followed`, or `none yet: follows
+ens19, which has no address`. The running configuration and the saved file
+carry `ipv4 address dhcp` and never the leased address, which is the
+lease's: saved, the next boot would type it beside the lease.
+
+* The API: `InterfaceConfig.ipv4_dhcp` and `dhcp_distance` (GetConfig,
+  SetConfig), `TunnelConfig.source_interface`, and in `ListInterfaces` each
+  interface's `dhcp` (`DhcpLease`: state, address, router, server,
+  resolvers, lease, renewal and expiry in seconds, distance, preferred, the
+  tunnels that follow it), its leased address first in `addresses` as
+  before; `ListTunnels`' `source_interface`.
+* SNMP: a leased address in IP-MIB's `ipAddressTable` is
+  `ipAddressOrigin` dhcp(4) and `ipAddressStorageType` volatile(2), its
+  prefix `ipAddressPrefixOrigin` dhcp(4); a typed one stays manual(2).
+* `show log kind dhcp`: a lease taken, an address changed, a lease lost
+  (warning), and each tunnel that followed - or could not.
+
+### Measured (`lab/branch-wan.sh`)
+
+Box a, a branch: two WANs by DHCP from two dnsmasq servers (two-minute
+leases, dnsmasq's floor), distances 10 and 20, and four tunnels - GRE,
+IPIP, WireGuard and IPsec - with `tunnel source` WAN1, committed before
+the lease came. Box b, a hub, on a third network behind the same router:
+WireGuard and IPsec with no destination, GRE and IPIP pointed by the lab at
+whatever address box a leased. Box a runs the host's watcher; every
+statement on both boxes typed at their VTYs.
+
+| What | Measured |
+|---|---|
+| Both leases taken after the commit | 4.4-4.6 s |
+| All four tunnels forwarding after the commit that preceded the lease | 14.7-15.5 s |
+| FRR's default routes | `[10/0] via 192.0.2.1, ens19` selected, `[20/0]` standing by; the FIB's default leaves by WAN1 |
+| WAN1's server restarted with another range: the address changed at the next renewal | 41-43 s after, 3.1 s with no address between |
+| Box a's GRE tunnel re-pointed to the new address | 1.4-1.6 s after the change |
+| Traffic again across GRE / IPIP, the hub's destination changed 1.2 s after | 3.5-5.0 s each |
+| Traffic again across WireGuard, nothing done at the hub | 5.0 s |
+| Traffic again across IPsec, nothing done at the hub | 9.5-11.0 s |
+| WAN1's server gone: its lease expired, the default moved to WAN2, the hub reached over it, the resolvers WAN2's | 107-113 s after (the lease's remaining time) |
+| WAN1's server back: leased again, the default back on WAN1 | 4.4-6.1 s |
+| `save`, both boxes stopped and started empty, `--load`: all four tunnels forwarding | 13.0-14.5 s after the load began |
+
+The ranges are three runs on 2026-12-01. Times are from the moment box a's dataplane held the new address to the
+first of one-second pings answered across each tunnel, probed every half
+second, so each is good to about a second. The off run starts no watcher
+on box a: the lease's routes never reach FRR, nothing follows the changed
+address, and the resolvers are never written.
+
+Found on the way, in #627's code: a WireGuard tunnel made again left its
+far end's route behind - `10.255.2.2/32 via 10.255.2.2` on the old
+interface index, unresolved - and when three tunnels were made again in one
+commit the new one had another index, so both paths stood in the FIB and
+`tun2-output` blackholed every packet. The commit now takes the far-end
+routes off before it deletes a WireGuard tunnel.
+
+`lab/tunnel.sh`, `lab/wireguard.sh` and `lab/ipsec.sh` run unchanged.
 
 ## Loopbacks, and the pair that makes an interface visible to FRR
 
