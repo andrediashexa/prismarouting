@@ -32,13 +32,17 @@ IMPORTS
         FROM ENTITY-MIB;
 
 prismaRouting MODULE-IDENTITY
-    LAST-UPDATED "202610200000Z"
+    LAST-UPDATED "202612010000Z"
     ORGANIZATION "NetConfig"
     CONTACT-INFO "https://prismarouting.com.br"
     DESCRIPTION
         "Prisma Routing's CGNAT, the transports of its connection records,
         and the build the box runs. Read-only: every object is
         read-only, and the agent refuses every SET."
+    REVISION "202612010000Z"
+    DESCRIPTION
+        "WireGuard tunnels' peers under prTunnel: state, the last
+        handshake, the last packet received and the bytes (#627)."
     REVISION "202610200000Z"
     DESCRIPTION
         "The per-session shapers' totals under prBng: what enforces each
@@ -1902,6 +1906,114 @@ prBngShaperBuffersCap OBJECT-TYPE
     ::= { prBngShaper 15 }
 
 --
+-- Tunnels: a WireGuard tunnel's one peer (#627).
+--
+
+prTunnel OBJECT IDENTIFIER ::= { prObjects 23 }
+
+prWgPeerTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF PrWgPeerEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION
+        "One row per WireGuard tunnel, which has one peer. A tunnel that is
+        up in IF-MIB carries nothing until its peer's handshake completes:
+        prWgPeerState and prWgPeerHandshakeAge are the alarm. WireGuard
+        renews its keys every two minutes while traffic or keepalives
+        flow, so a handshake older than three minutes is a peer that has
+        stopped answering."
+    ::= { prTunnel 1 }
+
+prWgPeerEntry OBJECT-TYPE
+    SYNTAX      PrWgPeerEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One tunnel's peer."
+    INDEX       { prWgPeerIndex }
+    ::= { prWgPeerTable 1 }
+
+PrWgPeerEntry ::= SEQUENCE {
+    prWgPeerIndex          Unsigned32,
+    prWgPeerInterface      DisplayString,
+    prWgPeerState          INTEGER,
+    prWgPeerEndpoint       DisplayString,
+    prWgPeerHandshakeAge   Integer32,
+    prWgPeerLastReceived   Integer32,
+    prWgPeerInOctets       Counter64,
+    prWgPeerOutOctets      Counter64
+}
+
+prWgPeerIndex OBJECT-TYPE
+    SYNTAX      Unsigned32 (1..4294967295)
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "The row's position, by the tunnel's name."
+    ::= { prWgPeerEntry 1 }
+
+prWgPeerInterface OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The tunnel, tun<n>, as IF-MIB's ifDescr names it."
+    ::= { prWgPeerEntry 2 }
+
+prWgPeerState OBJECT-TYPE
+    SYNTAX      INTEGER { established(1), handshaking(2), dead(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "established: a handshake completed and its keys are current.
+        handshaking: not yet, or not since the keys expired. dead: the
+        dataplane has no route to the peer's endpoint."
+    ::= { prWgPeerEntry 3 }
+
+prWgPeerEndpoint OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The address and port the peer is reached at now: the configured
+        one, or the one its last authenticated packet came from (a peer
+        behind NAT). Empty before any."
+    ::= { prWgPeerEntry 4 }
+
+prWgPeerHandshakeAge OBJECT-TYPE
+    SYNTAX      Integer32 (-1..2147483647)
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Seconds since the last completed handshake; -1 for never, and for
+        a dataplane whose build the box cannot read it from."
+    ::= { prWgPeerEntry 5 }
+
+prWgPeerLastReceived OBJECT-TYPE
+    SYNTAX      Integer32 (-1..2147483647)
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Seconds since the last authenticated packet from the peer, a
+        keepalive included; -1 for never."
+    ::= { prWgPeerEntry 6 }
+
+prWgPeerInOctets OBJECT-TYPE
+    SYNTAX      Counter64
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Bytes the tunnel received, decrypted: its interface's counter,
+        which is its one peer's. A keepalive is a packet of no bytes."
+    ::= { prWgPeerEntry 7 }
+
+prWgPeerOutOctets OBJECT-TYPE
+    SYNTAX      Counter64
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Bytes the tunnel sent, before encryption."
+    ::= { prWgPeerEntry 8 }
+
+--
 -- Conformance.
 --
 
@@ -2049,6 +2161,14 @@ prBngShaperGroup OBJECT-GROUP
     DESCRIPTION "The per-session shapers, the box's totals."
     ::= { prGroups 15 }
 
+prTunnelGroup OBJECT-GROUP
+    OBJECTS { prWgPeerInterface, prWgPeerState, prWgPeerEndpoint,
+              prWgPeerHandshakeAge, prWgPeerLastReceived,
+              prWgPeerInOctets, prWgPeerOutOctets }
+    STATUS      current
+    DESCRIPTION "The WireGuard tunnels' peers."
+    ::= { prGroups 16 }
+
 prCompliance MODULE-COMPLIANCE
     STATUS      current
     DESCRIPTION "What every Prisma Routing box serves."
@@ -2058,7 +2178,7 @@ prCompliance MODULE-COMPLIANCE
                            prIdentityGroup, prTuningGroup, prSelfTestGroup,
                            prConfigGroup, prAuditGroup,
                            prTransceiverGroup, prSensorGroup, prBngGroup,
-                           prBngShaperGroup }
+                           prBngShaperGroup, prTunnelGroup }
     ::= { prCompliances 1 }
 
 END

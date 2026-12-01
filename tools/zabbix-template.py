@@ -142,6 +142,8 @@ VALUEMAPS = {
     "PRISMA-ROUTING-MIB::prBngState": [(1, "running"), (2, "stopped"), (3, "notConfigured"),
                                        (4, "noContainers")],
     "PRISMA-ROUTING-MIB::prBngRadiusState": [(1, "active"), (2, "failed")],
+    "PRISMA-ROUTING-MIB::prWgPeerState": [(1, "established"), (2, "handshaking"),
+                                         (3, "dead")],
     "PRISMA-ROUTING-MIB::prBngShaperDownLimiter": [(1, "shaper"), (2, "policer"),
                                                    (3, "notConfigured")],
     "ENTITY-SENSOR-MIB::EntitySensorStatus": [(1, "ok"), (2, "unavailable"),
@@ -691,6 +693,35 @@ def build():
                                tags=[("scope", "availability")],
                                deps=[("Prisma Routing: bundle {#BUNDLE} has no member carrying traffic",
                                       f"last({ref(bk('active'))})=0 and last({ref(bk('members'))})>0")])]))
+
+    # ------------------------------------------------ WireGuard tunnels' peers (#627)
+    # WireGuard renews its keys every 120 s while anything flows and drops
+    # them at 180 s without a new handshake (the protocol's REKEY_AFTER_TIME
+    # and REJECT_AFTER_TIME), so a handshake older than three minutes on a
+    # tunnel with a keepalive is a peer that stopped answering.
+    wk = lambda s: f"prisma.wg.{s}[{{#SNMPINDEX}}]"
+    wtag = [("component", "tunnel"), ("tunnel", "{#WGTUNNEL}")]
+    rules.append(rule("WireGuard peer discovery", f"discovery[{{#WGTUNNEL}},{P}.23.1.1.2]",
+                      "prisma.wg.discovery", [
+                          item("WireGuard {#WGTUNNEL}: peer state", f"{P}.23.1.1.3.{{#SNMPINDEX}}", wk("state"),
+                               vmap="PRISMA-ROUTING-MIB::prWgPeerState", tags=wtag, triggers=[
+                                   trig(f"last({ref(wk('state'))})<>1",
+                                        "Prisma Routing: WireGuard {#WGTUNNEL}: peer not established",
+                                        "AVERAGE", "Nothing crosses the tunnel until a handshake completes.",
+                                        tags=[("scope", "availability")])], proto=True),
+                          item("WireGuard {#WGTUNNEL}: peer endpoint", f"{P}.23.1.1.4.{{#SNMPINDEX}}", wk("endpoint"),
+                               "CHAR", "5m", tags=wtag),
+                          item("WireGuard {#WGTUNNEL}: last handshake", f"{P}.23.1.1.5.{{#SNMPINDEX}}", wk("handshake"),
+                               "FLOAT", units="s", tags=wtag, triggers=[
+                                   trig(f"last({ref(wk('handshake'))})>180",
+                                        "Prisma Routing: WireGuard {#WGTUNNEL}: no handshake for 3m",
+                                        "WARNING", "Its keys have expired; the peer stopped answering.",
+                                        tags=[("scope", "availability")])], proto=True),
+                          item("WireGuard {#WGTUNNEL}: bits received", f"{P}.23.1.1.7.{{#SNMPINDEX}}", wk("in"),
+                               "FLOAT", units="bps", pre=[CPS, X8], tags=wtag),
+                          item("WireGuard {#WGTUNNEL}: bits sent", f"{P}.23.1.1.8.{{#SNMPINDEX}}", wk("out"),
+                               "FLOAT", units="bps", pre=[CPS, X8], tags=wtag),
+                      ]))
 
     # ------------------------------------------------ PPPoE's RADIUS servers (#597)
     rk = lambda s: f"prisma.pppoe.radius.{s}[{{#SNMPINDEX}}]"

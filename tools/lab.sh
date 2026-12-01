@@ -107,7 +107,7 @@ fi
 # (vpp-crypto-engines, strongSwan) and RouterOS CHR; their downloads are kept
 # in /var/cache/prisma/sdwan so a rerun does not fetch them again.
 case "$LAB" in
-  sdwan-*)
+  sdwan-*|wireguard)
     mkdir -p /var/cache/prisma/sdwan
     LAB_CACHE="-v /var/cache/prisma/sdwan:/cache" ;;
 esac

@@ -59,6 +59,7 @@ case "$*" in
   "show vrrp vr") cat "$D/vrrp" ;;
   "show bond") cat "$D/bond" ;;
   "show bpa identity") cat "$D/identity" ;;
+  "show bpa wireguard") cat "$D/wireguard" ;;
   "show bpa drops") cat "$D/drops" ;;
   "show bpa pool history verify") cat "$D/history" ;;
   "bpa nosuch") echo "bpa: unknown input 'nosuch'" ;;
@@ -140,6 +141,15 @@ w(f"{BOX}/identity", "identity table: 3 entry(s), read 2026/09/28 20:51:47:267\n
                      "radius accounting: listening on port 1813\n"
                      "  packets    8 received, 6 applied, 6 answered\n"
                      "  refused    2 bad authenticator, 0 malformed\n")
+# #627: two WireGuard tunnels' peers as the plugin prints them - one behind
+# NAT, established at the address it came from, and one never answered.
+WG = ("peer 1 interface tun3 state handshaking endpoint 198.51.100.2:51820 "
+      "handshake never received never sent 4 keepalive 0 rx-bytes 0 "
+      "tx-bytes 0 rx-packets 0 tx-packets 3\n"
+      "peer 0 interface tun2 state established endpoint 203.0.113.9:40312 "
+      "handshake 12 received 2 sent 7 keepalive 25 rx-bytes 384 tx-bytes "
+      "624 rx-packets 6 tx-packets 4\n")
+w(f"{BOX}/wireguard", WG)
 os.environ["PRISMA_VERSION_FILE"] = f"{BOX}/VERSION"
 ONE_SUB = STATS.replace("[0 @ 1]: 2 packets /bpa/pool/subscribers",
                         "[0 @ 1]: 0 packets /bpa/pool/subscribers")
@@ -588,6 +598,25 @@ check(_mr.get(f"{P}.13.1.1.5.1") == ("integer", 3)
       "a master, one active member, two RADIUS refusals")
 check(agent.more_rows(P, {}) == [],
       "nothing read is nothing served, not a row of zeros")
+_wg = agent.parse_bpa_wireguard(WG)
+check([r["interface"] for r in _wg] == ["tun2", "tun3"]
+      and _wg[0]["state"] == 1 and _wg[0]["handshake"] == 12
+      and _wg[0]["endpoint"] == "203.0.113.9:40312"
+      and _wg[0]["rx-bytes"] == 384 and _wg[1]["state"] == 2
+      and _wg[1]["handshake"] == -1 and _wg[1]["received"] == -1,
+      f"the WireGuard peers, by tunnel, never as -1 (#627): {_wg}")
+check(agent.parse_bpa_wireguard(
+    "wireguard: unavailable: wireguard_plugin.so is build x, the offsets "
+    "are y's\n") == [], "an unreadable build serves no row, not a wrong one")
+check(agent.parse_bpa_wireguard("peer 0 interface tun1 state dead endpoint -"
+                                " handshake never")[0]["endpoint"] == "",
+      "and no endpoint is an empty one")
+_mw = {o: (t, v) for o, t, v in agent.more_rows(P, {"wg": _wg})}
+check(_mw.get(f"{P}.23.1.1.2.1") == ("string", "tun2")
+      and _mw.get(f"{P}.23.1.1.5.1") == ("integer", 12)
+      and _mw.get(f"{P}.23.1.1.7.1") == ("counter64", 384)
+      and _mw.get(f"{P}.23.1.1.5.2") == ("integer", -1),
+      "prWgPeerTable's rows: tun2's handshake 12 s ago, tun3's never")
 print("  [ ok ] the parsers read the screens a lab printed")
 
 print("\n=== the box's own state: tuning, self-test, commits, trail (#524) ===")

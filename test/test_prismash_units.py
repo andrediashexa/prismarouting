@@ -9395,7 +9395,10 @@ check(_config._is_lcp_tap("tun4096") and _config._is_lcp_tap("tun5000")
       and _config._is_lcp_tap("tap4096"),
       "_is_lcp_tap: a TUN pair's dataplane end from 4096, as a TAP's is")
 check(_config.new_tunnel() == {"mode": "", "source": "", "destination": "",
-                               "underlay": 0}, "new_tunnel: nothing said yet")
+                               "underlay": 0, "port": 0, "private": "",
+                               "peer": "", "peer_port": 0, "allowed": [],
+                               "keepalive": 0, "psk": ""},
+      "new_tunnel: nothing said yet, WireGuard's statements included")
 check(_config._tunnel_address("2001:DB8::0001") == "2001:db8::1"
       and _config._tunnel_address("192.0.2.1") == "192.0.2.1"
       and _config._tunnel_address("224.0.0.5") is None
@@ -9404,7 +9407,7 @@ check(_config._tunnel_address("2001:DB8::0001") == "2001:db8::1"
       "_tunnel_address: canonical, unicast, or None")
 _t = _config.new_tunnel()
 for _w, _why in ((["tunnel", "mode", "gre"], ""),
-                 (["tunnel", "mode", "wireguard"], "expected: tunnel mode"),
+                 (["tunnel", "mode", "vxlan"], "expected: tunnel mode"),
                  (["tunnel", "source", "192.0.2.1"], ""),
                  (["tunnel", "destination", "2001:DB8::1"], ""),
                  (["tunnel", "destination", "nowhere"],
@@ -9417,8 +9420,8 @@ for _w, _why in ((["tunnel", "mode", "gre"], ""),
     _got = _config.tunnel_statement(_t, _w)
     check(_got.startswith(_why) if _why else _got == "",
           f"tunnel_statement {_w}: {_got!r}")
-check(_t == {"mode": "gre", "source": "192.0.2.1",
-             "destination": "2001:db8::1", "underlay": 10},
+check(_t == dict(_config.new_tunnel(), mode="gre", source="192.0.2.1",
+                destination="2001:db8::1", underlay=10),
       f"a refused statement leaves the tunnel as it was: {_t}")
 check(_config.tunnel_error(_t)[0] == "source and destination differ in family",
       f"tunnel_error: one header, one family: {_config.tunnel_error(_t)}")
@@ -9480,8 +9483,9 @@ _c = _config.Config.parse(_TUNTEXT)
 check([u[1] for u in _c.unknown] == ["tunnel mode ipip", "tcp-mss 100"],
       f"a tunnel statement on a port, and a clamp out of range, refused: "
       f"{_c.unknown}")
-check(_c.tunnels == {"tun0": {"mode": "gre", "source": "192.0.2.1",
-                              "destination": "192.0.2.2", "underlay": 10}}
+check(_c.tunnels == {"tun0": dict(_config.new_tunnel(), mode="gre",
+                                   source="192.0.2.1",
+                                   destination="192.0.2.2", underlay=10)}
       and _c.tcp_mss == {"tun0": 1300},
       f"the file read into the model: {_c.tunnels} {_c.tcp_mss}")
 check(" tunnel underlay vrf 10\n ipv4 address 10.255.0.1/30\n mtu 1400\n"
@@ -9605,10 +9609,11 @@ _sh = shell(api=_api)
 _sh.interface_names_by_index = lambda: {21: "tun0", 22: "tun1", 23: "ipip4",
                                         24: "tun5"}
 _got = _sh.device_tunnels()
-check(_got == {"tun1": {"mode": "ipip", "source": "192.0.2.1",
-                        "destination": "192.0.2.2", "underlay": 0},
-               "tun0": {"mode": "gre", "source": "2001:db8::1",
-                        "destination": "2001:db8::2", "underlay": 10}},
+check(_got == {"tun1": dict(_config.new_tunnel(), mode="ipip",
+                             source="192.0.2.1", destination="192.0.2.2"),
+               "tun0": dict(_config.new_tunnel(), mode="gre",
+                             source="2001:db8::1", destination="2001:db8::2",
+                             underlay=10)},
       f"device_tunnels: tun<n> read back canonical; ipip4 and a TEB GRE are "
       f"not this configuration's: {_got}")
 _api = _TunApi({"tun0": 21})
@@ -9684,6 +9689,296 @@ rv, text = driven(lambda: _sh.show_tunnels(["tun9"]))
 check("no tunnel named tun9 on the dataplane" in text,
       f"and one it has not got: {text!r}")
 ok("the model, the calls, the readback and the screens")
+
+# ------------------------------------------------ WireGuard as a tunnel mode (#627)
+print("\n=== WireGuard: the statements, the checks, the calls, the screens ===")
+import base64 as _b64  # noqa: E402
+import json as _json  # noqa: E402
+import wgkeys as _wgk  # noqa: E402
+# RFC 7748 section 6.1's key pair: a published test vector, nobody's key.
+_KA = _b64.b64encode(bytes.fromhex(
+    "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")).decode()
+_KB = _b64.b64encode(bytes.fromhex(
+    "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")).decode()
+_PB = _wgk.public_key(_KB)
+check(_config._wg_prefix("10.1.2.3/8") == "10.0.0.0/8"
+      and _config._wg_prefix("nope") is None, "_wg_prefix: canonical or None")
+_t = _config.new_tunnel()
+for _w in (["listen-port", "51821"], ["private-key", _KA],
+           ["peer-public-key", _PB], ["peer-port", "51820"],
+           ["allowed-prefix", "10.0.0.0/8"], ["allowed-prefix", "10.0.0.1/8"],
+           ["keepalive", "25"], ["preshared-key", _KB]):
+    check(_config.wireguard_statement(_t, _w) == "", f"taken: {_w[0]}")
+check(_t["port"] == 51821 and _t["peer_port"] == 0
+      and _t["allowed"] == ["10.0.0.0/8"] and _t["keepalive"] == 25
+      and _t["private"] == _KA and _t["psk"] == _KB,
+      f"wireguard_statement: the default port is no statement, a prefix "
+      f"once: {_t}")
+check("prompt" in _config.wireguard_statement(_t, ["private-key", "generate"]),
+      "a file cannot say generate")
+check("44 characters" in _config.wireguard_statement(_t, ["peer-public-key",
+                                                          "abc"]),
+      "a key that is not 32 bytes is refused")
+check("1-65535" in _config.wireguard_statement(_t, ["keepalive", "0"])
+      and "expected" in _config.wireguard_statement(_t, ["bogus", "1"]),
+      "and a bad number or word")
+_config.wireguard_statement(_t, ["allowed-prefix", "10.0.0.0/8"], neg=True)
+_config.wireguard_statement(_t, ["preshared-key"], neg=True)
+check(_t["allowed"] == [] and _t["psk"] == "", "no takes one prefix, or a key")
+check(_config.tunnel_statement(_t, ["tunnel", "wireguard", "keepalive", "5"])
+      == "" and _t["keepalive"] == 5, "reached through tunnel_statement")
+_wg = dict(_config.new_tunnel(), mode="wireguard", source="192.0.2.1",
+           private=_KA, peer=_PB)
+check(_config.tunnel_error(_wg) is None and _config.wireguard_error(_wg) is None,
+      "a WireGuard tunnel needs no destination: the peer's handshake says it")
+check(_config.wireguard_error(dict(_wg, peer=""))[0]
+      == "no tunnel wireguard peer-public-key", "but it needs its peer")
+check("table 0" in _config.wireguard_error(dict(_wg, underlay=10))[1],
+      "and an underlay vrf is refused, saying why")
+check(_config.wireguard_error(dict(_wg, destination="2001:db8::1"))[0]
+      == "source and destination differ in family", "ends of one family")
+check(_config._tunnel_ends_error(dict(_wg, destination="192.0.2.1"))[0]
+      == "source and destination are one address", "_tunnel_ends_error")
+check(_config.tunnel_error(dict(_gre, keepalive=5))[0]
+      .startswith("tunnel wireguard keepalive on a gre"),
+      "a GRE tunnel takes no wireguard statement")
+_twins = _config.tunnel_twins({"tun0": _wg, "tun1": dict(_wg, peer=_KA),
+                               "tun2": dict(_wg, port=51821)})
+check(_twins == [("tun1", "tun0"), ("tun2", "tun0")],
+      f"tunnel_twins: one port, one peer key per box: {_twins}")
+check(_config.wireguard_far_end("10.255.0.1/30") == "10.255.0.2"
+      and _config.wireguard_far_end("10.255.0.0/31") == "10.255.0.1"
+      and _config.wireguard_far_end("2001:db8::1/127") == "2001:db8::"
+      and _config.wireguard_far_end("2001:db8::2/126") == "2001:db8::1"
+      and _config.wireguard_far_end("2001:db8::3/126") is None
+      and _config.wireguard_far_end("10.0.0.1/24") is None
+      and _config.wireguard_far_end("x") is None,
+      "wireguard_far_end: the other address of a /30, /31, /126, /127")
+_lines = _config.tunnel_lines(dict(_wg, allowed=["10.0.0.0/8"], psk=_KB))
+check(f" tunnel wireguard private-key {_KA}" in _lines
+      and " tunnel wireguard allowed-prefix 10.0.0.0/8" in _lines
+      and not any("listen-port" in l for l in _lines),
+      f"tunnel_lines: the file holds the key; the default port is no line")
+from system import redact as _redact  # noqa: E402
+_red = _redact(_lines)
+check(not any(_KA in l or _KB in l for l in _red)
+      and " tunnel wireguard private-key <set, not shown>" in _red
+      and " tunnel wireguard preshared-key <set, not shown>" in _red
+      and f" tunnel wireguard peer-public-key {_PB}" in _red,
+      f"redact: both secrets blanked, the public key kept: {_red}")
+check(prismash.compare_redact([f"+ tunnel wireguard private-key {_KA}"])
+      == ["+ tunnel wireguard private-key <set, not shown>"],
+      "and a diff line")
+_R = ["interface tun0", " ip ospf area 0", "exit", "router ospf",
+      " network 10.255.1.0/30 area 0", "exit"]
+check(_config.ospf_on_interface(_R, "tun0", []) == (True, False)
+      and _config.ospf_on_interface(_R, "tun1", ["10.255.1.1/30"])
+      == (True, False)
+      and _config.ospf_on_interface(_R, "tun2", ["10.9.0.1/30"])
+      == (False, False),
+      "ospf_on_interface: by the interface's area or a covering network")
+check(_config.ospf_on_interface(
+    ["interface tun0", " ip ospf area 0",
+     " ip ospf network point-to-multipoint non-broadcast", "exit",
+     "router ospf", " neighbor 10.255.0.2", "exit"], "tun0", [])
+      == (True, True), "and unicast with a neighbor")
+
+check(prismash.crypto_engines(
+    "Name                Prio    Description\n"
+    "sw_scheduler        100     SW Scheduler Async Engine\n"
+    "ipsecmb             80      Intel(R) Multi-Buffer Crypto\n") == ["ipsecmb"]
+      and prismash.crypto_engines("Name Prio Description\n"
+                                  "sw_scheduler 100 SW\n") == [],
+      "crypto_engines: sw_scheduler alone is none")
+check(prismash.wg_peer_state("WIREGUARD_PEER_ESTABLISHED") == "established"
+      and prismash.wg_peer_state(1) == "dead"
+      and prismash.wg_peer_state(3) == "dead"
+      and prismash.wg_peer_state(0) == "handshaking", "wg_peer_state")
+check(prismash.wg_age(-1) == "never" and prismash.wg_age(None) == "never"
+      and prismash.wg_age(12) == "12 s ago", "wg_age")
+check(prismash.wg_key_text(list(_b64.b64decode(_KA))) == _KA
+      and prismash.wg_key_text([0] * 32) == ""
+      and prismash.wg_key_text("abc") == "abc"
+      and prismash.wg_key_text(None) == "", "wg_key_text")
+_pb, _why = prismash.parse_bpa_wireguard(
+    "peer 0 interface tun2 state established endpoint 192.0.2.2:51820 "
+    "handshake 12 received never sent 7 keepalive 5 rx-bytes 384 tx-bytes 624"
+    " rx-packets 6 tx-packets 4\n")
+check(_pb["tun2"]["handshake"] == 12 and _pb["tun2"]["received"] == -1
+      and _pb["tun2"]["rx-bytes"] == 384 and _why == "",
+      f"parse_bpa_wireguard: {_pb}")
+check(prismash.parse_bpa_wireguard(
+    "wireguard: unavailable: wireguard_plugin.so is build x\n")
+      == ({}, "wireguard_plugin.so is build x"), "and its refusal")
+_now = {"endpoint": "203.0.113.9:40312", "peer_state": "established",
+        "handshake": 12, "received": 2, "rx-bytes": 384, "tx-bytes": 624,
+        "rx-packets": 6, "tx-packets": 4}
+_rows = prismash.wireguard_rows(_wg, _now)
+check(f"    public key    {_wgk.public_key(_KA)}" in _rows
+      and "    private key   set, not shown" in _rows
+      and "    peer port     learned from its handshake" in _rows
+      and "    handshake     12 s ago" in _rows
+      and "    peer now      203.0.113.9:40312" in _rows
+      and not any(_KA in r for r in _rows)
+      and max(len(r) for r in _rows) <= 79,
+      f"wireguard_rows: the public key, never the private one: {_rows}")
+check(any("not readable" in r for r in prismash.wireguard_rows(
+    _wg, {"why": "wireguard_plugin.so is build x"})),
+      "and a dataplane whose times cannot be read says so")
+_rows = prismash.tunnel_rows("tun0", _wg, None, wg=_now)
+check(_rows[0] == "  tun0  wireguard"
+      and any("ChaCha20-Poly1305" in r for r in _rows)
+      and not any("NOT ENCRYPTED" in r or "in clear" in r for r in _rows),
+      "tunnel_rows: WireGuard is not said to be in clear")
+_f = prismash.Shell.wireguard_fields(_wg, _now)
+check(_f["public_key"] == _wgk.public_key(_KA) and _f["listen_port"] == 51820
+      and _f["handshake_age_seconds"] == 12 and _f["rx_bytes"] == 384
+      and _KA not in _json.dumps(_f),
+      f"wireguard_fields: ListTunnels' fields, no secret: {_f}")
+check(prismash.Shell.wireguard_fields(_wg, {"why": "x", "handshake": 3})
+      ["handshake_age_seconds"] == -1, "and -1 when unreadable")
+
+_sh = shell()
+rv, text = driven(lambda: _sh.wireguard_generate(
+    "tun0", ["tunnel", "wireguard", "private-key", "generate"]))
+check(rv[:3] == ["tunnel", "wireguard", "private-key"]
+      and _wgk.key_from_text(rv[3]) == rv[3] and rv[3] not in text
+      and _wgk.public_key(rv[3]) in text,
+      f"wireguard_generate: a key made here, its public half shown: {text!r}")
+rv, text = driven(lambda: _sh.wireguard_generate(
+    "tun0", ["tunnel", "wireguard", "preshared-key", "generate"]))
+check(rv[3] in text and "only time" in text,
+      "a preshared key is shown once, since both ends need it")
+check(_sh.wireguard_generate("tun0", ["tunnel", "mode", "gre"])
+      == ["tunnel", "mode", "gre"], "anything else passes")
+_pa = prismash.Shell.wireguard_peer_args(7, _wg)
+check(_pa["endpoint"] == "0.0.0.0" and _pa["port"] == 0
+      and _pa["allowed_ips"] == ["0.0.0.0/0", "::/0"]
+      and _pa["preshared_key_set"] is False and _pa["sw_if_index"] == 7,
+      f"wireguard_peer_args: no destination is a peer to learn: {_pa}")
+_pa = prismash.Shell.wireguard_peer_args(
+    7, dict(_wg, destination="192.0.2.2", psk=_KB, keepalive=25))
+check(_pa["endpoint"] == "192.0.2.2" and _pa["port"] == 51820
+      and _pa["preshared_key"] == _b64.b64decode(_KB)
+      and _pa["persistent_keepalive"] == 25, "and a configured one")
+_api = _TunApi({"tun0": 21},
+               fields={"wireguard_interface_create": {"sw_if_index": 21}})
+rv, text = driven(lambda: shell(api=_api).create_tunnel("tun0", _wg))
+check(rv is True and [m for m, _ in _api.calls] ==
+      ["wireguard_interface_create", "sw_interface_set_interface_name",
+       "wireguard_peer_add_v2"]
+      and _api.calls[0][1]["interface"]["user_instance"] == 0
+      and _api.calls[0][1]["interface"]["private_key"]
+      == _b64.b64decode(_KA),
+      f"create_wireguard: the interface, its name, its peer: {_api.calls}")
+_api = _TunApi({}, fields={"wireguard_interface_create": {"sw_if_index": 21}},
+               refuse={"wireguard_peer_add_v2"})
+rv, text = driven(lambda: shell(api=_api).create_wireguard("tun0", _wg))
+check(rv is False and "could not add tun0's peer" in text,
+      f"a peer refused is said: {text!r}")
+_api = _TunApi({}, refuse={"wireguard_interface_create"})
+rv, text = driven(lambda: shell(api=_api).create_wireguard("tun0", _wg))
+check(rv is False and "could not create tun0" in text,
+      f"an interface the dataplane refuses is said: {text!r}")
+_api = _TunApi({}, fields={"wireguard_interface_create": {"sw_if_index": 21}},
+               refuse={"sw_interface_set_interface_name"})
+rv, text = driven(lambda: shell(api=_api).create_wireguard("tun0", _wg))
+check(rv is False and "could not name tun0" in text,
+      f"and one it will not rename: {text!r}")
+_api = _TunApi({})
+_api.transport = "vat2"
+rv, text = driven(lambda: shell(api=_api).create_wireguard("tun0", _wg))
+check(rv is False and "vpp_papi" in text and _api.calls == [],
+      "a key is never handed to vat2")
+_api = _TunApi({"tun0": 21})
+rv, text = driven(lambda: shell(api=_api).delete_tunnel("tun0", _wg))
+check(rv is True and _api.calls[-1] == ("wireguard_interface_delete",
+                                        {"sw_if_index": 21}),
+      "delete_tunnel: a WireGuard tunnel by its index")
+_api = _TunApi({"tun0": 21})
+_sh = shell(api=_api)
+check(_sh.set_wireguard_far_end("tun0", "10.255.0.1/30", 5, True) is True
+      and _api.calls[-1][1]["route"]["prefix"] == "10.255.0.2/32"
+      and _api.calls[-1][1]["route"]["table_id"] == 5
+      and len(_api.calls[-1][1]["route"]["paths"][0]["label_stack"]) == 16,
+      f"set_wireguard_far_end: <far>/32 via <far>: {_api.calls[-1]}")
+_n = len(_api.calls)
+check(_sh.set_wireguard_far_end("tun0", "10.0.0.1/24", 0, True) is True
+      and len(_api.calls) == _n, "and nothing for a subnet with no far end")
+_api = _TunApi({"tun0": 21}, refuse={"ip_route_add_del"})
+rv, text = driven(lambda: shell(api=_api).set_wireguard_far_end(
+    "tun0", "10.255.0.1/30", 0, True))
+check(rv is False and "no route to its far end" in text
+      and "10.255.0.2:" in text,
+      f"a route refused is said: {text!r}")
+
+_tmp = tempfile.mkdtemp()
+_old_path = prismash.WG_ENDPOINTS_PATH
+prismash.WG_ENDPOINTS_PATH = os.path.join(_tmp, "wireguard-endpoints")
+_sh = shell()
+check(_sh.wireguard_endpoints() == {}, "wireguard_endpoints: none kept")
+check(_sh.write_wireguard_endpoints(
+    {"tun0": dict(_wg, destination="192.0.2.2", peer_port=51821),
+     "tun1": _gre}) is True
+      and _sh.wireguard_endpoints() == {"tun0": {"destination": "192.0.2.2",
+                                                 "peer_port": 51821}},
+      f"write_wireguard_endpoints: the WireGuard ones, as configured: "
+      f"{_sh.wireguard_endpoints()}")
+_api = _TunApi({}, rows={
+    "wireguard_interface_dump": [{"interface": {
+        "sw_if_index": 21, "src_ip": "192.0.2.1", "port": 51820,
+        "private_key": list(_b64.b64decode(_KA))}}],
+    "wireguard_peers_v2_dump": [{"peer": {
+        "sw_if_index": 21, "public_key": list(_b64.b64decode(_PB)),
+        "preshared_key_set": True, "preshared_key": list(_b64.b64decode(_KB)),
+        "persistent_keepalive": 25, "allowed_ips": ["0.0.0.0/0", "::/0"],
+        "endpoint": "203.0.113.9", "port": 40312,
+        "flags": "WIREGUARD_PEER_ESTABLISHED"}}]})
+_sh = shell(api=_api, dp=Dp({"show bpa wireguard":
+    "peer 0 interface tun0 state established endpoint 203.0.113.9:40312 "
+    "handshake 12 received 2 sent 7 keepalive 25 rx-bytes 384 tx-bytes 624 "
+    "rx-packets 6 tx-packets 4\n"}))
+_sh.interface_names_by_index = lambda: {21: "tun0"}
+_got = _sh.device_wireguard()["tun0"]
+check(_got["private"] == _KA and _got["peer"] == _PB and _got["psk"] == _KB
+      and _got["port"] == 0 and _got["allowed"] == []
+      and _got["destination"] == "192.0.2.2" and _got["peer_port"] == 51821,
+      f"device_wireguard: the keys read back, the endpoint as configured, "
+      f"not as followed: {_got}")
+prismash.WG_ENDPOINTS_PATH = os.path.join(_tmp, "no-such-dir", "f")
+rv, text = driven(lambda: _sh.write_wireguard_endpoints({"tun0": _wg}))
+check(rv is False and "the WireGuard endpoints could not be kept" in text,
+      f"a sidecar that cannot be written is said: {text!r}")
+prismash.WG_ENDPOINTS_PATH = os.path.join(_tmp, "none")
+check(_sh.device_wireguard()["tun0"]["destination"] == "203.0.113.9",
+      "and with nothing kept, the dataplane's")
+_n = _sh.wireguard_now()
+check(_n["tun0"]["endpoint"] == "203.0.113.9:40312"
+      and _n["tun0"]["peer_state"] == "established"
+      and _n["tun0"]["handshake"] == 12 and "why" not in _n["tun0"],
+      f"wireguard_now: {_n}")
+prismash.WG_ENDPOINTS_PATH = _old_path
+
+_tgt = _config.Config.parse(
+    "interface tun0\n tunnel mode wireguard\n tunnel source 192.0.2.1\n"
+    f" tunnel wireguard private-key {_KA}\n"
+    f" tunnel wireguard peer-public-key {_PB}\n"
+    " ipv4 address 10.255.0.1/24\n exit\n")
+_tgt.routing = ["interface tun0", " ip ospf area 0", "exit"]
+_sh = shell(dp=Dp({"show crypto engines":
+                   "Name Prio Description\nsw_scheduler 100 SW\n"}))
+rv, text = driven(lambda: _sh.check_wireguard("tun0", _tgt))
+check(rv is False and "10.255.0.1/24 has no far end" in text
+      and "OSPF cannot cross it" in text
+      and "no crypto engine" in text,
+      f"check_wireguard: a /24, OSPF multicast, no engine: {text!r}")
+_tgt.addresses["tun0"] = ["10.255.0.1/30"]
+_tgt.routing = []
+_sh = shell(dp=Dp({"show crypto engines":
+                   "Name Prio Description\nipsecmb 80 x\n"}))
+rv, text = driven(lambda: _sh.check_wireguard("tun0", _tgt))
+check(rv is True and text == "", f"and a /30 with an engine is clean: {text!r}")
+ok("WireGuard: statements, checks, calls, readback and screens")
 
 # ------------------------------------------------ agentx follows snmp (#502)
 print("\n=== agentx: the box's, carried, and following snmp enabled (#502) ===")

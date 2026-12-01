@@ -309,8 +309,53 @@ def check_tunnel():
         close(cid)
 
 
+def check_wireguard():
+    """#627: a WireGuard tunnel staged as lines is read back as fields with
+    its keys WRITE-ONLY - TunnelConfig says each is set and gives the public
+    key derived from the private one, and no reply, field or text carries
+    either secret. The keys are RFC 7748 section 6.1's published test
+    vector, nobody's key."""
+    import base64
+    ka = base64.b64encode(bytes.fromhex(
+        "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")).decode()
+    kb = base64.b64encode(bytes.fromhex(
+        "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")).decode()
+    pa = base64.b64encode(bytes.fromhex(
+        "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")).decode()
+    pb_ = base64.b64encode(bytes.fromhex(
+        "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")).decode()
+    cid, t, text, _ = staged([
+        (["interface tun8"], ["tunnel mode wireguard",
+                              "tunnel source 192.0.2.1",
+                              f"tunnel wireguard private-key {ka}",
+                              f"tunnel wireguard peer-public-key {pb_}",
+                              f"tunnel wireguard preshared-key {kb}",
+                              "tunnel wireguard keepalive 25",
+                              "ipv4 address 10.78.0.1/30"])])
+    try:
+        tu = [x for x in t.tunnels if x.name == "tun8"]
+        every = str(t) + text
+        checks = {
+            "TunnelConfig tun8: wireguard, encrypted, its peer and keepalive":
+                bool(tu) and tu[0].mode == "wireguard" and tu[0].encrypted
+                and tu[0].peer_public_key == pb_ and tu[0].keepalive == 25,
+            "the keys are said to be set, and the public key derived":
+                bool(tu) and tu[0].private_key_set and tu[0].preshared_key_set
+                and tu[0].public_key == pa,
+            "no field and no line of the candidate carries a secret":
+                ka not in every and kb not in every
+                and "tunnel wireguard private-key <set, not shown>" in text,
+        }
+        bad = [k for k, v in checks.items() if not v]
+        result("phase4-wireguard", not bad, f"failed: {bad}" if bad else
+               "TunnelConfig's WireGuard fields, both keys write-only")
+    finally:
+        close(cid)
+
+
 run("phase4-schema-covers-running", check_schema_covers_running)
 run("phase4-tunnel", check_tunnel)
+run("phase4-wireguard", check_wireguard)
 run("phase4-running-read", check_running_read)
 run("phase4-candidate-read", check_staged_read)
 run("phase4-typed-edits", check_typed_edits)
