@@ -261,8 +261,10 @@ def check_schema():
     # 32 since #572: `nat64` and `nat64 pool`, NAT64's level and its pool,
     # beside 0.150.12's three BFD modes; and #588 phase 3's system logging.
     # 35 since #580: system management. 38 since #597 (docs/bng.md 0.4
-    # item 2): pppoe, aaa and aaa radius, typed areas pppoe and aaa.
-    ok = (len(modes) == 38 and modes["pppoe"].typed_area == "pppoe"
+    # item 2): pppoe, aaa and aaa radius, typed areas pppoe and aaa. 39
+    # since #626: interface (tunnel), typed area interfaces.
+    ok = (len(modes) == 39 and modes["pppoe"].typed_area == "pppoe"
+          and modes["interface (tunnel)"].typed_area == "interfaces"
           and list(modes["aaa radius"].path) == ["aaa", "radius"] and "vrf" in modes and "router bgp" in modes and "router isis" in modes
           and list(modes["nat64 pool"].path) == ["nat", "nat64", "pool <name>"]
           and modes["nat64 pool"].typed_area == "nat64"

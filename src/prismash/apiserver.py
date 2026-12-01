@@ -3434,7 +3434,10 @@ def dict_from_msg(m):
 INTERFACE_KEYS = ("name", "kind", "description", "mtu", "shutdown", "ipv4",
                   "ipv6", "cgnat_role", "vrf", "linux_name", "vlan_outer",
                   "vlan_inner", "mac_address", "urpf", "router_advertisements",
-                  "pref64")
+                  "pref64",
+                  # #626: `tcp-mss`. Missing here, GetConfig answered 0 and
+                  # SetConfig dropped the field - lab/api-grpc.sh's phase 4.
+                  "tcp_mss")
 POOL_SCALARS = ("name", "block_size", "port_first", "port_last", "policy",
                 "mode", "max_blocks", "initial_allocation", "block_stride",
                 "reserve", "utilisation_alarm", "max_sessions",
