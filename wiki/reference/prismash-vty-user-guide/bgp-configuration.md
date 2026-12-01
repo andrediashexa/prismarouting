@@ -150,8 +150,8 @@ router bgp 4200000001
 
 | Command | What it does | Default |
 |---------|--------------|---------|
-| `bgp listen range <prefix> peer-group <group>` | accepts sessions from any address in the prefix, as members of the group; IPv4 or IPv6; may repeat | none |
-| `bgp listen limit <1-65535>` | the most sessions all the ranges together may hold; one more is refused | 100 |
+| `bgp listen range <prefix> peer-group <group>` | accepts sessions from any address in the prefix, as members of the group; IPv4 or IPv6; may repeat | none    |
+| `bgp listen limit <1-65535>` | the most sessions all the ranges together may hold; one more is refused | 100     |
 
 `remote-as external` on the group accepts whatever AS the branch announces, as long as it is not this box's own. The hub never opens these sessions: each branch configures the hub as an ordinary neighbor. TAB completes the group's name after `peer-group`.
 
