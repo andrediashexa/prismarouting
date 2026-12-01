@@ -84,6 +84,7 @@ docs/appliance.md      boot tuning, systemd, install, ISO
 docs/roadmap.md        what a CGNAT still needs, and why each item matters
 docs/ha.md             high availability: what is built and measured, and what is still a plan
 docs/bng.md            BNG: PPPoE subscribers on the box (phase 1 shipped) and the study behind it
+docs/sdwan.md          SD-WAN between headquarters and branches: a plan, nothing built yet
 docs/wiki-audit.md     the brief for auditing the wiki against this repository
 PADRAO-DOCUMENTACAO.md how a wiki page is written (not the same as CONTRIBUTING)
 wiki/                  mirror of the wiki; tools/wiki-status.sh says what is unpublished

@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+- **SD-WAN is planned, and nothing of it is built**
+  ([#624](https://github.com/andrediashexa/hexarouting/issues/624)):
+  `docs/sdwan.md` records what was measured, the VPNs to be supported (IPsec
+  IKEv2 and WireGuard), eBGP inside the tunnels, path selection by link quality
+  and the seven sub-issues, which `docs/roadmap.md` section 3.7 lists.
+
 ### Fixed
 
 ## 0.156.7 - The spill is the log volume it was sold as
