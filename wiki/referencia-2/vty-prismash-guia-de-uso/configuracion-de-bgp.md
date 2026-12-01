@@ -634,4 +634,4 @@ Verifique por el efecto, no por el texto: `show bgp <prefijo>` en el vecino debe
 * [Enrutamiento, SSH, usuarios y SNMP](/s/wiki-es/doc/enrutamiento-ssh-usuarios-y-snmp-aAKbYtvEg3): prefix-lists, políticas y el prefijo público de un pool
 * [Política de enrutamiento](/s/wiki-es/doc/politica-de-enrutamiento-policy-options-QBSNhzhSCN): todo lo que acepta `policy-options`, y dónde se aplica una política
 * [commit, rollback y save](/s/wiki-es/doc/commit-rollback-y-save-6sAWJkXNO3): cómo se aplica y se deshace un cambio
-* *SD-WAN: hub y sucursales con BGP* — un diseño completo con rangos de escucha, BFD, dos hubs y la política que separa el overlay
+* [SD-WAN: hub y sucursales con BGP](/s/wiki-es/doc/sd-wan-hub-y-sucursales-con-bgp-CQJhMQgfun) — un diseño completo con rangos de escucha, BFD, dos hubs y la política que separa el overlay
