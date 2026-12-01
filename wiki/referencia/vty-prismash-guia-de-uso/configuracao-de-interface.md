@@ -24,6 +24,8 @@ Mudar uma interface exige a capacidade de **administrador**. A exceção é o la
 | `ipv4 address` | `<prefixo>` | endereço IPv4; pode repetir |
 | `ipv6 address` | `<prefixo>` | endereço IPv6; pode repetir |
 | `no ipv4 address` | `<prefixo>` | remove **um** endereço, sem tocar nos outros |
+| `ipv4 address dhcp` |           | o endereço IPv4, a rota padrão e os servidores DNS vêm de uma concessão DHCP; ver *Endereço por DHCP* abaixo |
+| `dhcp default-route distance` | `<1-255>` | a distância da rota padrão que a concessão dá; sem ela, 254 |
 | `mtu`   | `<576-9216>` | MTU, na interface e no par Linux dela; sem ela, 1500 |
 | `linux-name` | `<nome>`  | **outro** nome pelo qual o roteamento e o `ip` enxergam esta interface; sem ele, toda interface já entra no Linux com o próprio nome |
 | `vrf`   | `<1-4294967295>` | tabela de roteamento onde os endereços vivem; `0` tira a interface de uma |
@@ -88,6 +90,67 @@ A grafia do FRR, `ip address <prefixo>`, também é recusada dentro do bloco, di
 :::info
 Ao trocar um endereço por outro, o antigo sai antes de o novo entrar — quem escreve as duas linhas no mesmo commit termina com um endereço, não com dois por um instante.
 
+:::
+
+## Endereço por DHCP
+
+Num link de filial o provedor costuma entregar o endereço por DHCP. `ipv4 address dhcp` faz o próprio dataplane pedir uma concessão naquela interface:
+
+```
+interface enp3s0
+ ipv4 address dhcp
+ dhcp default-route distance 10
+ exit
+interface enp4s0
+ ipv4 address dhcp
+ dhcp default-route distance 20
+ exit
+```
+
+Com a concessão vêm três coisas:
+
+* **o endereço**, na interface do dataplane e no par dela no Linux, de modo que o roteamento o enxerga como uma rede conectada;
+* **a rota padrão** para o roteador que o servidor indicou, entregue ao roteamento com a distância de `dhcp default-route distance`. Sem ela a distância é 254: qualquer rota configurada — uma estática, o BGP de um túnel — ganha da concessão. Com dois links por DHCP, dê uma distância a cada um: a menor vence e o outro link fica de reserva. Quando a concessão do preferido acaba, a rota dele sai e o tráfego passa ao outro sozinho;
+* **os servidores DNS** da concessão preferida, gravados em `/etc/resolv.conf` — a não ser que `dns server` esteja configurado, que manda sobre qualquer concessão.
+
+O endereço da concessão não aparece em `show running-config` nem vai para o arquivo salvo: o que se configura é `ipv4 address dhcp`. Uma interface tem o IPv4 por DHCP ou digitado, não os dois — o `commit check` recusa. Loopbacks e túneis não pedem concessão. Um túnel pode seguir o endereço que a concessão der: ver `tunnel source <interface>` em [Túneis GRE e IPIP](/s/wiki/doc/tuneis-gre-e-ipip-b6lznoUIcd).
+
+Medido em laboratório: a concessão chegou 4,4 a 4,6 segundos depois do `commit`; quando o servidor trocou o endereço, a interface ficou 3,1 segundos sem endereço e voltou com o novo; quando o servidor sumiu, a concessão expirou no fim do prazo e a rota padrão passou para o outro link.
+
+A concessão de cada interface:
+
+```
+prisma> show dhcp client
+  enp3s0  bound
+    address       192.0.2.106/24
+    router        192.0.2.1, default route at distance 10, preferred
+    server        192.0.2.1
+    resolvers     192.0.2.53
+    lease         120 s, renewed at 60 s, expires in 117 s
+    followed by   tun0
+
+  enp4s0  bound
+    address       198.51.100.107/24
+    router        198.51.100.1, default route at distance 20
+    server        198.51.100.1
+    resolvers     198.51.100.53
+    lease         120 s, renewed at 60 s, expires in 117 s
+```
+
+`show interface <nome>` mostra a concessão numa linha `dhcp`, e `show log kind dhcp` registra uma concessão obtida, um endereço trocado, uma concessão perdida e os túneis que seguiram a troca.
+
+:::info
+**Não há cliente PPPoE.** O dataplane traz só o lado servidor do PPPoE, e ele toma o PPPoE de todas as portas da caixa. Medido: nenhum pedido de um cliente PPPoE no Linux saiu da caixa enquanto o servidor estava carregado, e mesmo sem ele a sessão ficou só no Linux, fora do caminho por onde o tráfego passa. `ipv4 address pppoe` é recusado no `commit check`, com esse motivo:
+
+```
+error: interface enp3s0: ipv4 address pppoe is refused
+    the dataplane has no PPPoE client: its pppoe plugin is the server's and
+    takes PPPoE on every interface, and a client in Linux would carry none of
+    the dataplane's traffic; put a modem or a router in front, and take the
+    address by DHCP
+```
+
+Num link PPPoE, ponha um modem ou um roteador na frente da caixa e pegue o endereço dele por DHCP.
 :::
 
 ## O nome pelo qual o roteamento vê a porta
@@ -172,7 +235,7 @@ Medido num laboratório contra um bond 802.3ad do Linux: os dois membros negocia
 
 ## Túneis GRE e IPIP
 
-`interface tun<n>` (de `tun0` a `tun1023`) cria um túnel, igual a um loopback ou um bundle: o túnel nasce quando é nomeado e sai com `no interface tun<n>`. O que ele é — GRE ou IPIP, as duas pontas e a tabela por onde viajam os pacotes de fora — vem das linhas `tunnel`; o resto (endereços, `vrf`, `mtu`, `tcp-mss`, OSPF) é igual ao de qualquer interface. **GRE e IPIP não cifram nada**, e a caixa diz isso em toda tela que mostra um túnel. A página [Túneis GRE e IPIP](/s/wiki/doc/tuneis-gre-e-ipip-b6lznoUIcd) tem a referência completa.
+`interface tun<n>` (de `tun0` a `tun1023`) cria um túnel, igual a um loopback ou um bundle: o túnel nasce quando é nomeado e sai com `no interface tun<n>`. O que ele é — GRE ou IPIP, as duas pontas e a tabela por onde viajam os pacotes de fora — vem das linhas `tunnel`; o resto (endereços, `vrf`, `mtu`, `tcp-mss`, OSPF) é igual ao de qualquer interface. **GRE e IPIP não cifram nada**, e a caixa diz isso em toda tela que mostra um túnel. A página [Túneis GRE e IPIP](/s/wiki/doc/tuneis-gre-e-ipip-b6lznoUIcd) tem a referência completa. Com `tunnel source <interface>` a origem do túnel é o endereço que aquela interface tiver, e o túnel acompanha uma concessão DHCP que troca de endereço.
 
 ## Sub-interfaces e VLAN
 
@@ -648,6 +711,7 @@ prisma> system dataplane restart
 # Como conferir
 
 * `show interface <nome>` traz o relatório, com estado, endereços, VRF, MAC e contadores;
+* `show dhcp client` mostra a concessão de cada interface por DHCP: endereço, roteador, servidor, DNS, quando expira e a distância da rota padrão;
 * `show interface terse` traz uma linha por interface com **duas** colunas de estado — `Admin`, que é o que alguém configurou, e `Link`, que é o que o cabo está fazendo: up/down é problema de enlace, down/down é `shutdown`;
 * `show interface description` mostra a descrição de todas, ao lado dessas duas colunas;
 * `show interface utilization <nome>` amostra os contadores e mostra quanto está passando agora, em bit/s;

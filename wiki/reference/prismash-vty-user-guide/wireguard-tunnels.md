@@ -40,7 +40,7 @@ On the other side the tunnel is the mirror image: its own key, this box's public
 | Command | What it does | Default |
 |---------|--------------|---------|
 | `tunnel mode wireguard` | a WireGuard tunnel | none; required |
-| `tunnel source <address>` | this end's address, the one the peer sends to | none; required |
+| `tunnel source <address\|interface>` | this end's address, the one the peer sends to. With an interface's name, the source is whatever address it holds. | none; required |
 | `tunnel destination <address>` | the peer's address | none: the box learns it from the peer's first handshake |
 | `tunnel wireguard listen-port <1-65535>` | the UDP port this end listens on | `51820`; one tunnel per port |
 | `tunnel wireguard private-key <key>` or `generate` | this end's key | none; required |
@@ -93,6 +93,10 @@ router bgp 4200000001
 * `**tunnel underlay vrf**` **is refused**: the WireGuard tunnel sends and receives in the main table, so its WAN must be in the main table.
 
 Measured in a lab: eBGP between two boxes and between a box and a Linux server behind NAT, the routes in the forwarding table and traffic between the networks on each side - and again, the same, after `save`, both boxes restarted and the saved configuration loaded, with the same public keys.
+
+## A source by DHCP
+
+With `tunnel source <interface>` the source is whatever address that interface holds, and the tunnel follows a DHCP lease that changes its address: the box makes the tunnel again from the new address, and the far end learns the address from the next handshake, with nobody touching it. Measured in a lab: traffic came back 5 seconds after the address changed. It is the mode for a branch link whose address changes.
 
 ## MTU
 

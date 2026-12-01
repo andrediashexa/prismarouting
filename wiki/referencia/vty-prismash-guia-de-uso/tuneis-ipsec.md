@@ -40,7 +40,7 @@ Do outro lado o túnel é o espelho: `tunnel destination 192.0.2.1` e a mesma ch
 | Comando | O que faz | Padrão |
 |---------|-----------|--------|
 | `tunnel mode ipsec` | um túnel IPsec | nenhum; obrigatório |
-| `tunnel source <endereço>` | o endereço desta ponta, onde o IKE escuta | nenhum; obrigatório |
+| `tunnel source <endereço\|interface>` | o endereço desta ponta, onde o IKE escuta. Com o nome de uma interface, a origem é o endereço que ela tiver. | nenhum; obrigatório |
 | `tunnel destination <endereço>` | o endereço do outro lado; com ele, esta ponta inicia e mantém o túnel | nenhum: **aceita o par que se autenticar**, de onde vier |
 | `tunnel ipsec preshared-key <chave>` ou `generate` | a chave igual nas duas pontas, de 16 a 128 caracteres | nenhuma; esta ou um certificado |
 | `tunnel ipsec certificate <nome>` | o certificado desta ponta (e a chave privada dele), pelo nome no repositório da caixa | nenhum |
@@ -156,6 +156,10 @@ configure
 Medido em laboratório, com a filial atrás de um NAT que trocou primeiro de porta e depois de endereço: a matriz seguiu a filial nos dois casos sem ninguém mexer: em 12 segundos depois da troca de porta e em 45 segundos depois da troca de endereço - o tempo até as próximas mensagens do IKE da filial.
 
 :::
+
+## A filial com endereço por DHCP
+
+Na filial, `tunnel source <interface>` faz a origem ser o endereço que aquela interface tiver. Quando a concessão muda o endereço, a caixa reescreve a configuração do IKE com o endereço novo, encerra a SA do IKE e negocia de novo a partir dele; a matriz, sem `tunnel destination`, aceita a filial de onde ela vier. Medido em laboratório: o tráfego voltou 9,5 a 11 segundos depois de o endereço mudar. Sem `tunnel ipsec local-id`, a identidade da filial é o endereço dela e muda junto: na matriz, deixe `remote-id` de fora ou dê à filial um `local-id` fixo.
 
 ## Renovação, par morto e reinício
 

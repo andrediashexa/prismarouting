@@ -40,7 +40,7 @@ Del otro lado el túnel es el espejo: `tunnel destination 192.0.2.1` y la misma 
 | Comando | Qué hace | Valor por defecto |
 |---------|----------|-------------------|
 | `tunnel mode ipsec` | un túnel IPsec | ninguno; obligatorio |
-| `tunnel source <dirección>` | la dirección de este extremo, donde escucha el IKE | ninguna; obligatoria |
+| `tunnel source <dirección\|interface>` | la dirección de este extremo, donde escucha el IKE. Con el nombre de una interfaz, el origen es la dirección que tenga. | ninguna; obligatoria |
 | `tunnel destination <dirección>` | la dirección del otro lado; con ella, este extremo inicia y mantiene el túnel | ninguna: **acepta al par que se autentique**, venga de donde venga |
 | `tunnel ipsec preshared-key <clave>` o `generate` | la clave igual en los dos extremos, de 16 a 128 caracteres | ninguna; esta o un certificado |
 | `tunnel ipsec certificate <nombre>` | el certificado de este extremo (y su clave privada), por nombre en el almacén del equipo | ninguno           |
@@ -156,6 +156,10 @@ configure
 Medido en laboratorio, con la sucursal detrás de un NAT que cambió primero de puerto y después de dirección: la casa matriz siguió a la sucursal las dos veces sin que nadie interviniera: 12 segundos después del cambio de puerto y 45 segundos después del cambio de dirección - el tiempo hasta los siguientes mensajes del IKE de la sucursal.
 
 :::
+
+## La sucursal con dirección por DHCP
+
+En la sucursal, `tunnel source <interface>` hace que el origen sea la dirección que tenga esa interfaz. Cuando la concesión cambia la dirección, el equipo reescribe la configuración del IKE con la dirección nueva, termina la SA del IKE y negocia de nuevo a partir de ella; la matriz, sin `tunnel destination`, acepta a la sucursal desde donde venga. Medido en laboratorio: el tráfico volvió 9,5 a 11 segundos después del cambio de dirección. Sin `tunnel ipsec local-id`, la identidad de la sucursal es su dirección y cambia con ella: en la matriz, deje `remote-id` afuera o dé a la sucursal un `local-id` fijo.
 
 ## Renovación, par muerto y reinicio
 

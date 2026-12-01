@@ -24,6 +24,8 @@ Changing an interface requires the **administrator** capability. The exception i
 | `ipv4 address` | `<prefix>` | IPv4 address; can repeat |
 | `ipv6 address` | `<prefix>` | IPv6 address; can repeat |
 | `no ipv4 address` | `<prefix>` | removes **one** address, without touching the others |
+| `ipv4 address dhcp` |           | the IPv4 address, the default route and the DNS servers come from a DHCP lease; see *Address by DHCP* below |
+| `dhcp default-route distance` | `<1-255>` | the distance of the default route the lease gives; without it, 254 |
 | `mtu`   | `<576-9216>` | MTU, on the interface and on its Linux pair; without it, 1500 |
 | `linux-name` | `<name>` | **another** name by which routing and `ip` see this interface; without it, every interface already enters Linux with its own name |
 | `vrf`   | `<1-4294967295>` | routing table where the addresses live; `0` takes the interface out of one |
@@ -88,6 +90,67 @@ FRR's spelling, `ip address <prefix>`, is also refused inside the block, saying 
 :::info
 When replacing one address with another, the old one goes out before the new one comes in — whoever writes both lines in the same commit ends up with one address, not with two for an instant.
 
+:::
+
+## Address by DHCP
+
+On a branch link the provider usually hands the address out by DHCP. `ipv4 address dhcp` makes the dataplane itself ask for a lease on that interface:
+
+```
+interface enp3s0
+ ipv4 address dhcp
+ dhcp default-route distance 10
+ exit
+interface enp4s0
+ ipv4 address dhcp
+ dhcp default-route distance 20
+ exit
+```
+
+The lease brings three things:
+
+* **the address**, on the dataplane interface and on its pair in Linux, so routing sees it as a connected network;
+* **the default route** to the router the server named, handed to routing at the distance of `dhcp default-route distance`. Without it the distance is 254: any configured route — a static one, BGP over a tunnel — wins over the lease. With two links by DHCP, give each one a distance: the lower wins and the other link stands by. When the preferred one's lease ends, its route goes and traffic moves to the other by itself;
+* **the DNS servers** of the preferred lease, written to `/etc/resolv.conf` — unless `dns server` is configured, which outranks any lease.
+
+The lease's address does not appear in `show running-config` and is not saved to the file: what is configured is `ipv4 address dhcp`. An interface takes its IPv4 address by DHCP or typed, not both — `commit check` refuses it. Loopbacks and tunnels do not ask for a lease. A tunnel can follow the address the lease gives: see `tunnel source <interface>` in [GRE and IPIP tunnels](/s/wiki-en/doc/gre-and-ipip-tunnels-HVTdzZtzsV).
+
+Measured in a lab: the lease arrived 4.4 to 4.6 seconds after the `commit`; when the server changed the address, the interface was 3.1 seconds without one and came back with the new one; when the server went away, the lease expired at the end of its term and the default route moved to the other link.
+
+Each interface's lease:
+
+```
+prisma> show dhcp client
+  enp3s0  bound
+    address       192.0.2.106/24
+    router        192.0.2.1, default route at distance 10, preferred
+    server        192.0.2.1
+    resolvers     192.0.2.53
+    lease         120 s, renewed at 60 s, expires in 117 s
+    followed by   tun0
+
+  enp4s0  bound
+    address       198.51.100.107/24
+    router        198.51.100.1, default route at distance 20
+    server        198.51.100.1
+    resolvers     198.51.100.53
+    lease         120 s, renewed at 60 s, expires in 117 s
+```
+
+`show interface <name>` shows the lease on a `dhcp` row, and `show log kind dhcp` records a lease taken, an address changed, a lease lost and the tunnels that followed the change.
+
+:::info
+**There is no PPPoE client.** The dataplane carries only the server side of PPPoE, and it takes PPPoE from every port of the box. Measured: no request from a PPPoE client in Linux left the box while the server was loaded, and even without it the session stayed in Linux alone, off the path traffic takes. `ipv4 address pppoe` is refused at `commit check`, with that reason:
+
+```
+error: interface enp3s0: ipv4 address pppoe is refused
+    the dataplane has no PPPoE client: its pppoe plugin is the server's and
+    takes PPPoE on every interface, and a client in Linux would carry none of
+    the dataplane's traffic; put a modem or a router in front, and take the
+    address by DHCP
+```
+
+On a PPPoE link, put a modem or a router in front of the box and take the address from it by DHCP.
 :::
 
 ## The name by which routing sees the port
@@ -172,7 +235,7 @@ Measured in a lab against a Linux 802.3ad bond: both members negotiated and stay
 
 ## GRE and IPIP tunnels
 
-`interface tun<n>` (`tun0` to `tun1023`) creates a tunnel, the way a loopback or a bundle is created: the tunnel exists once it is named and goes with `no interface tun<n>`. What it is - GRE or IPIP, its two ends and the table its outer packets travel in - comes from its `tunnel` lines; everything else (addresses, `vrf`, `mtu`, `tcp-mss`, OSPF) is the same as on any interface. **GRE and IPIP encrypt nothing**, and the box says so on every screen that shows a tunnel. The page [GRE and IPIP tunnels](/s/wiki-en/doc/gre-and-ipip-tunnels-HVTdzZtzsV) has the full reference.
+`interface tun<n>` (`tun0` to `tun1023`) creates a tunnel, the way a loopback or a bundle is created: the tunnel exists once it is named and goes with `no interface tun<n>`. What it is - GRE or IPIP, its two ends and the table its outer packets travel in - comes from its `tunnel` lines; everything else (addresses, `vrf`, `mtu`, `tcp-mss`, OSPF) is the same as on any interface. **GRE and IPIP encrypt nothing**, and the box says so on every screen that shows a tunnel. The page [GRE and IPIP tunnels](/s/wiki-en/doc/gre-and-ipip-tunnels-HVTdzZtzsV) has the full reference. With `tunnel source <interface>` the tunnel's source is whatever address that interface holds, and the tunnel follows a DHCP lease that changes its address.
 
 ## Sub-interfaces and VLAN
 
@@ -648,6 +711,7 @@ prisma> system dataplane restart
 # How to check
 
 * `show interface <name>` gives the report, with state, addresses, VRF, MAC and counters;
+* `show dhcp client` shows the lease of each interface by DHCP: address, router, server, DNS, when it expires and the distance of its default route;
 * `show interface terse` gives one line per interface with **two** state columns — `Admin`, which is what someone configured, and `Link`, which is what the cable is doing: up/down is a link problem, down/down is `shutdown`;
 * `show interface description` shows every interface's description, next to those two columns;
 * `show interface utilization <name>` samples the counters and shows how much is going through right now, in bit/s;
