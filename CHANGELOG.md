@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.156.12 - IPsec IKEv2 tunnels
+
+### Added
+
 - **IPsec IKEv2 as a tunnel mode, and GRE over IPsec**
   ([#628](https://github.com/andrediashexa/hexarouting/issues/628)).
   `interface tun<n>` takes `tunnel mode ipsec` - route-based, VPP's IPsec
@@ -120,8 +126,6 @@ version has a chance of seeing it.
   into an IPsec tunnel by its name alone, which the dataplane drops. The upgrade artifact carries the new image; the medium
   does not yet - a box on the host's units has no IKE daemon until it does,
   and `commit check` warns.
-
-### Fixed
 
 ## 0.156.11 - WireGuard tunnels
 
