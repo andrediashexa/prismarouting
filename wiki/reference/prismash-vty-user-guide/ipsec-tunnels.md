@@ -43,26 +43,26 @@ At the other end the tunnel is the mirror: `tunnel destination 192.0.2.1` and th
 | `tunnel source <address>` | this end's address, where IKE listens | none; required |
 | `tunnel destination <address>` | the other end's address; with it, this end initiates and keeps the tunnel up | none: **it accepts the peer that authenticates**, from wherever it comes |
 | `tunnel ipsec preshared-key <key>` or `generate` | the key both ends hold, 16 to 128 characters | none; this or a certificate |
-| `tunnel ipsec certificate <name>` | this end's certificate (and its private key), by name in the box's store | none |
+| `tunnel ipsec certificate <name>` | this end's certificate (and its private key), by name in the box's store | none    |
 | `tunnel ipsec ca <name>` | the CA the peer's certificate is checked against | none; required with a certificate |
 | `tunnel ipsec local-id <id>` | the identity this end presents | the `tunnel source` address |
-| `tunnel ipsec remote-id <id>` | the identity the peer must present | any |
+| `tunnel ipsec remote-id <id>` | the identity the peer must present | any     |
 | `tunnel ipsec ike-proposal <proposal>` | an IKE suite; may repeat, in order of preference | AES-256-GCM first |
 | `tunnel ipsec esp-proposal <proposal>` | an ESP suite; may repeat; a DH group in it turns on PFS | `aes256gcm16`, `aes256-sha256` |
-| `tunnel ipsec ike-lifetime <60-86400>` | seconds between rekeys of the IKE SA | 14400 |
-| `tunnel ipsec sa-lifetime <20-86400>` | seconds between rekeys of the data SAs | 3600 |
-| `tunnel ipsec dpd <0-3600>` | seconds between dead-peer checks; `0` turns it off | 10 |
+| `tunnel ipsec ike-lifetime <60-86400>` | seconds between rekeys of the IKE SA | 14400   |
+| `tunnel ipsec sa-lifetime <20-86400>` | seconds between rekeys of the data SAs | 3600    |
+| `tunnel ipsec dpd <0-3600>` | seconds between dead-peer checks; `0` turns it off | 10      |
 | `tunnel ipsec local-selector <prefix>`, `remote-selector <prefix>` | the traffic selectors, for a policy-based peer; may repeat | everything |
-| `tunnel protection ipsec` | on a `tunnel mode gre` tunnel: protects the GRE with IPsec | none |
-| `no tunnel ipsec ...` | removes the statement |        |
+| `tunnel protection ipsec` | on a `tunnel mode gre` tunnel: protects the GRE with IPsec | none    |
+| `no tunnel ipsec ...` | removes the statement |         |
 
 Proposals use strongSwan's syntax, the same as many vendors': `aes256gcm16-prfsha384-ecp384` is AES-256-GCM, PRF SHA-384 and DH group 20. The ones the box offers by default, in this order, are `aes256gcm16-prfsha384-ecp384`, `aes256gcm16-prfsha256-ecp256`, `aes256gcm16-prfsha256-modp2048` and `aes256-sha256-modp2048`: AES-256-GCM first, the cheapest per packet, and AES-256-CBC with SHA-256 last, for a peer without GCM.
 
-**Changing a `tunnel ipsec` statement does not take the interface down**: addresses, routes and BGP stay; that tunnel's IKE SA is ended and negotiated again with the new configuration, in a few seconds.
+**Changing a** `**tunnel ipsec**` **statement does not take the interface down**: addresses, routes and BGP stay; that tunnel's IKE SA is ended and negotiated again with the new configuration, in a few seconds.
 
 ## The suites the box refuses
 
-Only AES-GCM, or AES-CBC with SHA-2, with DH groups 14, 19, 20 or higher. A weak proposal is taken at the prompt and **refused by `commit check`, saying why**:
+Only AES-GCM, or AES-CBC with SHA-2, with DH groups 14, 19, 20 or higher. A weak proposal is taken at the prompt and **refused by** `**commit check**`**, saying why**:
 
 ```
 error: interface tun0: 3des is refused in an ike-proposal
@@ -147,9 +147,9 @@ configure
 
 ## A branch behind NAT or on a dynamic address
 
-**The headquarters leaves `tunnel destination` out.** The tunnel accepts the peer that authenticates, from wherever it comes, and follows it when its NAT changes port or its line changes address. With several such tunnels on the same `tunnel source`, each needs its own `tunnel ipsec remote-id`: the identity is how the box picks the tunnel.
+**The headquarters leaves** `**tunnel destination**` **out.** The tunnel accepts the peer that authenticates, from wherever it comes, and follows it when its NAT changes port or its line changes address. With several such tunnels on the same `tunnel source`, each needs its own `tunnel ipsec remote-id`: the identity is how the box picks the tunnel.
 
-**The branch is the one with `tunnel destination`**: it initiates, and its NAT is held open by the keepalives the box sends every 10 seconds.
+**The branch is the one with** `**tunnel destination**`: it initiates, and its NAT is held open by the keepalives the box sends every 10 seconds.
 
 
 :::tip

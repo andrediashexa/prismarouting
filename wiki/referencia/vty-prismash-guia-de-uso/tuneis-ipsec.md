@@ -49,20 +49,20 @@ Do outro lado o túnel é o espelho: `tunnel destination 192.0.2.1` e a mesma ch
 | `tunnel ipsec remote-id <id>` | a identidade que o par precisa apresentar | qualquer uma |
 | `tunnel ipsec ike-proposal <proposta>` | uma suíte do IKE; pode repetir, na ordem de preferência | AES-256-GCM primeiro |
 | `tunnel ipsec esp-proposal <proposta>` | uma suíte do ESP; pode repetir; um grupo DH nela liga o PFS | `aes256gcm16`, `aes256-sha256` |
-| `tunnel ipsec ike-lifetime <60-86400>` | segundos entre as renovações da SA do IKE | 14400 |
-| `tunnel ipsec sa-lifetime <20-86400>` | segundos entre as renovações das SAs de dados | 3600 |
-| `tunnel ipsec dpd <0-3600>` | segundos entre as verificações de par morto; `0` desliga | 10 |
-| `tunnel ipsec local-selector <prefixo>`, `remote-selector <prefixo>` | os seletores de tráfego, para um par baseado em política; podem repetir | tudo |
+| `tunnel ipsec ike-lifetime <60-86400>` | segundos entre as renovações da SA do IKE | 14400  |
+| `tunnel ipsec sa-lifetime <20-86400>` | segundos entre as renovações das SAs de dados | 3600   |
+| `tunnel ipsec dpd <0-3600>` | segundos entre as verificações de par morto; `0` desliga | 10     |
+| `tunnel ipsec local-selector <prefixo>`, `remote-selector <prefixo>` | os seletores de tráfego, para um par baseado em política; podem repetir | tudo   |
 | `tunnel protection ipsec` | num túnel `tunnel mode gre`: protege o GRE com IPsec | nenhum |
 | `no tunnel ipsec ...` | remove a linha |        |
 
 As propostas usam a sintaxe do strongSwan, a mesma de muitos fabricantes: `aes256gcm16-prfsha384-ecp384` é AES-256-GCM, PRF SHA-384 e o grupo DH 20. As que a caixa oferece por padrão, nesta ordem, são `aes256gcm16-prfsha384-ecp384`, `aes256gcm16-prfsha256-ecp256`, `aes256gcm16-prfsha256-modp2048` e `aes256-sha256-modp2048`: AES-256-GCM primeiro, que é a mais barata por pacote, e AES-256-CBC com SHA-256 por último, para um par sem GCM.
 
-**Mudar uma linha `tunnel ipsec` não derruba a interface**: endereços, rotas e BGP ficam; a SA do IKE daquele túnel é encerrada e negociada de novo com a configuração nova, em poucos segundos.
+**Mudar uma linha** `**tunnel ipsec**` **não derruba a interface**: endereços, rotas e BGP ficam; a SA do IKE daquele túnel é encerrada e negociada de novo com a configuração nova, em poucos segundos.
 
 ## As suítes que a caixa recusa
 
-Só AES-GCM, ou AES-CBC com SHA-2, com grupos DH 14, 19, 20 ou maiores. Uma proposta fraca é aceita no prompt e **recusada pelo `commit check`, dizendo por quê**:
+Só AES-GCM, ou AES-CBC com SHA-2, com grupos DH 14, 19, 20 ou maiores. Uma proposta fraca é aceita no prompt e **recusada pelo** `**commit check**`**, dizendo por quê**:
 
 ```
 error: interface tun0: 3des is refused in an ike-proposal
@@ -147,9 +147,9 @@ configure
 
 ## Filial atrás de NAT ou com endereço dinâmico
 
-**A matriz deixa `tunnel destination` de fora.** O túnel aceita o par que se autenticar, de onde ele vier, e segue o par quando o NAT dele muda de porta ou quando a linha dele muda de endereço. Com vários túneis assim na mesma `tunnel source`, cada um precisa do seu `tunnel ipsec remote-id`: é pela identidade que a caixa escolhe o túnel.
+**A matriz deixa** `**tunnel destination**` **de fora.** O túnel aceita o par que se autenticar, de onde ele vier, e segue o par quando o NAT dele muda de porta ou quando a linha dele muda de endereço. Com vários túneis assim na mesma `tunnel source`, cada um precisa do seu `tunnel ipsec remote-id`: é pela identidade que a caixa escolhe o túnel.
 
-**A filial é quem tem `tunnel destination`**: ela inicia, e o NAT dela fica aberto pelos keepalives que a caixa envia a cada 10 segundos.
+**A filial é quem tem** `**tunnel destination**`: ela inicia, e o NAT dela fica aberto pelos keepalives que a caixa envia a cada 10 segundos.
 
 
 :::tip
