@@ -507,8 +507,14 @@ echo "  the dataplane, restarted: $RB_FRESH"
 # made by the load - on a box the cards come with the dataplane.
 vppctl create packet-generator interface pg0 >/dev/null
 vppctl create packet-generator interface pg1 >/dev/null
-$HX --load "$PRISMA_CONFIG" > /tmp/rb-load.log 2>&1
-sed 's/^/  load: /' /tmp/rb-load.log | tail -5
+# The file also names pg-1, the interface VPP's packet generator makes for
+# its own streams - which only a stream recreates, and which no box has. The
+# load refuses a file naming an interface the box lacks, as it should, so the
+# lab drops that stanza: what is asserted is the CGNAT's line, not the pg's.
+awk '/^interface pg-1$/ {skip=1; next} skip && /^[^ ]/ {skip=0} !skip' \
+  "$PRISMA_CONFIG" > /tmp/rb-load.conf
+$HX --load /tmp/rb-load.conf > /tmp/rb-load.log 2>&1
+sed 's/^/  load: /' /tmp/rb-load.log | tail -12
 RB_BACK=$(vppctl bpa rebalance 2>&1 | tr -d '\r')
 echo "  after the load: $RB_BACK"
 RB_RUNNING2=$($HX -c "show running-config" 2>&1)

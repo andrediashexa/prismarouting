@@ -93,6 +93,19 @@ version has a chance of seeing it.
   `show cgnat blocks` opens with the state - off, on, or on and idle on a
   box with one worker. **Still off by default**: the measurement that
   decides whether it should ever be on (#632) is running.
+* **`bpa rebalance` measured on an even load, and it stays off.**
+  ([#632](https://github.com/andrediashexa/hexarouting/issues/632))
+  `BENCH_EVEN=1 sh tools/lab.sh bench3vm uneven off|on` puts the same number
+  of subscribers on every slice. On 0.156.7, eight runs: near full
+  (54/53/53) it lent 55-57 blocks a run and refused 9-10% fewer packets but
+  left 4-6 windows of ~1040 unserved against 1-2 off; with every slice short
+  (80/80/80) it lent 12-17 and only moved the shortage, worker 1 going
+  unserved in 106-112 windows against 72-73, the box 0.7-2.7% worse. Never
+  better on an even load, against 66-79 unserved windows turned into 2 on the
+  uneven one, so the default stays off. `tools/lab.sh` also carried none of
+  the bench's `BENCH_GROUPS`, `BENCH_SEED`, `BENCH_SCHED_SECONDS` or
+  `BENCH_REBALANCE_AFTER` through its `sg docker` re-exec; it does now.
+  Numbers in `docs/architecture.md`.
 - **SD-WAN is planned, and nothing of it is built**
   ([#624](https://github.com/andrediashexa/hexarouting/issues/624)):
   `docs/sdwan.md` records what was measured, the VPNs to be supported (IPsec
