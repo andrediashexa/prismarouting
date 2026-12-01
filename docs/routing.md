@@ -1492,7 +1492,7 @@ on both ends, traffic crosses, and still crosses with one member cut; the
 running configuration reads the bundle back. The off run puts the address on
 one port with no bundle, and five checks go red.
 
-## Tunnels: GRE, IPIP and WireGuard (#626, #627)
+## Tunnels: GRE, IPIP, WireGuard and IPsec (#626, #627, #628)
 
 ```
 interface tun0
@@ -1514,7 +1514,7 @@ way a loopback (`loop<n>`) and a bundle (`ae<n>`) are, and removed with
 
 | Statement | What it is | Default |
 |---|---|---|
-| `tunnel mode gre\|ipip\|wireguard` | the encapsulation: GRE (RFC 2784), IP in IP (RFC 2003), or WireGuard (below) | none: a tunnel with no mode is refused at `commit check` |
+| `tunnel mode gre\|ipip\|wireguard\|ipsec` | the encapsulation: GRE (RFC 2784), IP in IP (RFC 2003), WireGuard or IPsec (below) | none: a tunnel with no mode is refused at `commit check` |
 | `tunnel source <address>` | this box's end, the outer packets' source | none, required |
 | `tunnel destination <address>` | the far end | none, required, of the source's family |
 | `tunnel underlay vrf <id>` | the table the **outer** packets are routed in (VPP's `outer-table-id`) | 0, the default table, written as no statement |
@@ -1871,6 +1871,359 @@ UDP timeout is the most a tunnel may sit idle without one. 53 checks, green
 on 2026-12-01; the off run goes 1 red, that one.
 
 `lab/tunnel.sh` (GRE and IPIP) runs unchanged.
+
+### IPsec (#628)
+
+```
+interface tun0
+  tunnel mode ipsec
+  tunnel source 192.0.2.1
+  tunnel destination 192.0.2.2
+  tunnel ipsec preshared-key generate
+  ipv4 address 10.255.0.1/30
+  mtu 1400
+  exit
+interface tun1
+  tunnel mode ipsec
+  tunnel source 192.0.2.1
+  tunnel ipsec certificate hub
+  tunnel ipsec ca lab-ca
+  tunnel ipsec local-id hub.example
+  tunnel ipsec remote-id branch1.example
+  ipv4 address 10.255.1.1/30
+  mtu 1400
+  exit
+```
+
+`tunnel mode ipsec` is the fourth mode of `tun<n>`: an IPsec tunnel
+negotiated by IKEv2, route-based - the tunnel is an interface, its
+selectors are everything (0.0.0.0/0 and ::/0), and the routing decides what
+crosses it, which is what lets BGP and BFD run inside it (docs/sdwan.md 5).
+A GRE tunnel can be protected the same way, for a peer that expects GRE
+over IPsec: `tunnel protection ipsec` on a `tunnel mode gre` tunnel, and the
+same `tunnel ipsec` statements.
+
+| Statement | What it is | Default |
+|---|---|---|
+| `tunnel source <address>` | this end's address, where IKE listens | none, required |
+| `tunnel destination <address>` | the peer's address; with one this end initiates and keeps the tunnel up | none: **any peer that authenticates** - a hub's tunnel to a branch behind NAT or on a dynamic address |
+| `tunnel ipsec preshared-key <key>\|generate` | the key both ends hold, 16 to 128 characters | none; this or a certificate |
+| `tunnel ipsec certificate <name>` | this end's certificate and private key, by name in the store (below) | none |
+| `tunnel ipsec ca <name>` | the CA the peer's certificate is checked against | none; required with a certificate |
+| `tunnel ipsec local-id <id>` | the identity this end sends | its source address |
+| `tunnel ipsec remote-id <id>` | the identity the peer must authenticate as | any |
+| `tunnel ipsec ike-proposal <proposal>` | an IKE suite, in strongSwan's syntax; repeatable, in order | `aes256gcm16-prfsha384-ecp384`, `aes256gcm16-prfsha256-ecp256`, `aes256gcm16-prfsha256-modp2048`, `aes256-sha256-modp2048` |
+| `tunnel ipsec esp-proposal <proposal>` | an ESP suite; repeatable; a DH group in it is PFS | `aes256gcm16`, `aes256-sha256` |
+| `tunnel ipsec ike-lifetime <60-86400>` | seconds between IKE SA rekeys | 14400 |
+| `tunnel ipsec sa-lifetime <20-86400>` | seconds between CHILD SA rekeys | 3600 |
+| `tunnel ipsec dpd <0-3600>` | seconds between dead-peer checks; 0 is off | 10 |
+| `tunnel ipsec local-selector <prefix>`, `remote-selector <prefix>` | the CHILD SA's traffic selectors, repeatable - for a policy-based peer | everything (0.0.0.0/0, ::/0) |
+| `tunnel ipsec ike-version <1-2>` | 2; 1 is taken and refused by `commit check` | 2 |
+| `tunnel protection ipsec` | on a GRE tunnel: protect it, transport mode | none |
+
+AES-256-GCM is offered first because #625 measured it the cheapest per
+packet on every engine (docs/sdwan.md 2.1); the last IKE and the second ESP
+proposal are AES-256-CBC with SHA-256, for a peer without GCM.
+
+#### How it is built, and why so
+
+**strongSwan negotiates; the dataplane carries.** docs/sdwan.md 2.1 measured
+VPP's own `ikev2` plugin losing the tunnel at every rekey the peer starts on
+an SA VPP initiated, and section 2.2 measured VPP's strongSwan adapter
+(`vpp_sswan`) failing a hub whose branches are behind NAT. So charon - Debian
+12's strongSwan 5.9.8, unmodified - runs with its own `kernel-netlink`: each
+CHILD SA it agrees goes into Linux's XFRM table in the dataplane's network
+namespace, where no policy points at it and no ESP packet arrives. That
+table is the record, and `prisma-ike-sync` (`src/ike/ikesync.py`) keeps
+VPP's SAD equal to it: on every XFRM event it reads the table again, adds
+what charon added (`ipsec_sad_entry_add_v2`), updates in place what moved -
+a NAT's new port, a branch's new address (`ipsec_sad_entry_update`) - and
+deletes what charon deleted or the kernel expired. The tunnel of an SA is
+its XFRM `if_id`: `tun<n>` is `if_id` n + 1, written by the VTY into the
+connection, so no other mapping is kept anywhere.
+
+**The tunnel is VPP's IPsec interface** (`ipsec_itf_create`, at the instance
+the name carries, renamed `tun<n>`), protected by tunnel-mode SAs that
+carry the outer addresses - so a hub's tunnel needs no destination: the SA
+has it, and it follows the branch. A GRE tunnel with `tunnel protection
+ipsec` is VPP's GRE protected by transport-mode SAs, the CHILD SA's
+selectors GRE between the two ends. Each tunnel is protected by its newest
+outbound SA and its four newest inbound ones (VPP's `ITP_MAX_N_SA_IN`):
+during a rekey the peer may still send on the old SA for a moment.
+
+**A GRE tunnel is never in clear.** Without a protection VPP's GRE sends
+plain GRE - measured, the far end received it - so the commit protects a GRE
+tunnel with two blocking SAs (no algorithm: VPP drops what they would
+carry, "no Encrypting SA") before bringing it up, and the IKE daemon puts
+them back whenever the tunnel has no negotiated pair. An IPsec interface
+needs none: it has no encapsulation of its own and drops what it has no SA
+for, and VPP refuses a blocking SA as its first protection (-58, "Invalid
+dst address").
+
+**A branch that changes address is followed by the plugin.** VPP stacks an
+IPsec interface's adjacency on its outbound SA's destination through a
+midchain delegate, and a delegate once made keeps the destination it was
+made with (`adj_midchain_delegate_stack` reuses it, and unstacking leaves
+it): measured, charon followed a branch to its new address and so did the
+new SA, and box a went on ARPing for the old one. So when a tunnel's
+outbound SA reaches another address than the one before it, the IKE daemon
+asks the plugin's `bpa ipsec restack <tunnel> sa <id>`
+(`src/plugins/bpa/bpa_ipsec.c`), which removes the delegate and stacks the
+adjacency again on the new far end.
+
+**What the commit does**: the interface, renamed, blocked if GRE, up, paired
+into Linux as a TUN, addressed - as any tunnel - and then strongSwan's
+configuration, `/etc/prisma-routing/ike/swanctl.conf`, written whole with
+the record the running configuration reads the IPsec statements back from
+(`tunnels.json`): the dataplane holds none of them. The IKE daemon looks at
+the file every second; a connection that changed has its IKE SA ended
+before the new configuration is loaded (charon keeps an established SA on
+the configuration it was made with), and an initiator is started again. A
+change of an IPsec statement does not rebuild the interface - its
+addresses, routes and routing stay - but `tunnel protection` does, so a GRE
+tunnel's protection is never taken off while it carries traffic.
+
+What strongSwan is told, and why each:
+
+* `policies = no`: Linux installs no XFRM policy, so the box's own traffic
+  is never diverted into the kernel's IPsec.
+* Selectors `0.0.0.0/0,::/0` both ways, unless `local-selector` and
+  `remote-selector` say otherwise: route-based, the routing decides. A
+  policy-based peer - RouterOS as it is usually set up - answers
+  TS_UNACCEPTABLE when this end proposes everything (measured in
+  `lab/ipsec-chr.sh`: RouterOS logged "no policy found/generated", charon
+  "no CHILD_SA built"); as the responder charon narrows to what such a peer
+  proposes by itself. The selectors are then set to the peer's policy.
+* `mobike = no`: charon updates a peer's address from its IKE messages only
+  without MOBIKE; with MOBIKE it waits for the kernel's `XFRM_MSG_MAPPING`,
+  sent when ESP arrives from a new port - and ESP never reaches the kernel
+  here. Measured (docs/sdwan.md 2.2): with MOBIKE on, a peer whose NAT
+  mapping moved was answered at its new port and its SA kept the old one.
+* `unique = no`: two Prisma boxes that both have a destination initiate at
+  once, and with `replace` each deleted the other's IKE SA as a duplicate -
+  measured, neither stayed. With `no` both are kept and the dataplane takes
+  either; `show tunnel` then lists two IKE SAs, and a restarted peer's
+  INITIAL_CONTACT still ends its old ones.
+* `keep_alive = 10s` (the image's `strongswan-prisma.conf`): charon's
+  default, 20 s, lost the mapping of a NAT whose UDP timeout was 20 s.
+* `retransmit_tries = 3`, `retransmit_timeout = 2`: a peer that stopped
+  answering is declared dead about 24 s after the first unanswered message,
+  not charon's 165 s.
+* `dpd_action = restart`, `close_action = start`, `start_action = start`
+  with a destination; `clear` and nothing to start without one.
+* `keyingtries = 0` (for ever) with a destination.
+* The preshared key's secret names both ends' identities - the peer's being
+  its remote id, else its destination, else any. A responder looks its key
+  up before it knows its own identity (the initiator sends no IDr unless it
+  names one): measured, with this end's identity alone charon logged "no
+  shared key found for '%any' - '192.0.2.2'" and sent AUTHENTICATION_FAILED.
+
+#### The suites, and what `commit check` refuses
+
+docs/sdwan.md 4: AES-GCM, or AES-CBC with SHA-2, with DH groups 14, 19, 20
+and above; DES, 3DES, MD5, SHA-1 and IKEv1 refused. A weak proposal is
+taken at the prompt - so that `commit check` can say why - and refused
+there:
+
+```
+error: interface tun0: 3des is refused in an ike-proposal
+    3des-sha1-modp1024: 3DES is a 64-bit block cipher (RFC 8221: SHOULD NOT;
+    refused here)
+```
+
+The same for `des`, `md5`, `sha1`, `modp768`, `modp1024`, `modp1536`, the groups 22
+to 24, `null`, `aesxcbc` and ChaCha20-Poly1305 (VPP has it; docs/sdwan.md 4
+does not offer it), each with its reason; an AES-CBC proposal with no SHA-2
+integrity, an IKE proposal with no DH group, and `ike-version 1` ("IKEv1 is
+deprecated (RFC 9395); this box speaks IKEv2 only"). Also refused: a static route into an IPsec tunnel by its name alone
+(`router static` / `10.20.0.0/24 next-hop tun0`) - linux_nl installs it as a
+glean on the IPsec interface and the dataplane drops everything routed by it
+(measured: "dpo-drop", "tun0-output blackholed"); its next hop is the far end
+of the tunnel's subnet, which need not answer, and with it the same route
+carried 3/3 each way. Also refused: no key and
+no certificate, or both; a certificate with no CA; a certificate or CA the
+store does not hold; GRE over IPsec with no destination; `tunnel underlay
+vrf` (IKE runs in Linux's default table, where charon's sockets are); and
+two IPsec tunnels charon could not tell apart - the same source,
+destination (or none) and remote id. Two tunnels between the same two boxes
+- an IPsec one and a GRE one over IPsec - differ by their ids. Warned: no
+IKE daemon answering on the box, and a dataplane with no crypto engine.
+
+#### Keys and certificates
+
+**A preshared key** is masked on every screen and in the API's typed reads,
+exactly as WireGuard's keys are (`system.redact`, `typedcfg.shown_lines`);
+`generate`, typed at the prompt, makes one on the box - 32 random bytes in
+base64url, 43 characters every vendor's form takes - and prints it once.
+The configuration's text (`GetRunning`, `ShowCandidate`) carries it, as it
+carries every secret (docs/api.md).
+
+**Certificates are files, not statements.** A certificate is a page of
+base64 and its key a secret; the configuration is lines. `ipsec pki import
+certificate <name>` (the certificate and its unencrypted private key, PEM,
+pasted at the prompt and ended by an empty line) and `ipsec pki import ca
+<name>` write `/etc/prisma-routing/ike/x509/`, `x509ca/` and `private/` -
+the directories strongSwan reads - under the configuration's umask; a
+tunnel names one. So the running configuration never carries a private
+key, a backup of it cannot leak one, and the API's `ImportIpsecPki` takes
+the PEM in its request and gives nothing back but the certificate's
+subject, issuer, expiry and fingerprint. The import refuses a key that is
+not the certificate's (openssl compares their public halves) and an
+encrypted one (charon cannot ask for a passphrase). The cost, said plainly:
+a configuration restored onto another box needs its certificates imported
+again, and `commit check` refuses the tunnel until they are. `ipsec pki
+delete <name>` refuses one a tunnel names. Administrators only, at the VTY
+and the API.
+
+#### What it shows
+
+```
+prisma> show tunnel tun1
+  tun1  ipsec
+    source        192.0.2.1
+    destination   -: any peer that authenticates
+    underlay vrf  0 (default)
+    ike           IKEv2, certificate hub, CA lab-ca
+    local id      hub.example
+    remote id     s.example
+    ike proposals aes256gcm16-prfsha384-ecp384 and 3 more
+    esp proposals aes256gcm16, aes256-sha256
+    lifetimes     IKE 14400 s, CHILD 3600 s, dpd 10 s
+    ike sa        ESTABLISHED, 5 s old, rekey in 3 h 55 min
+    peer now      192.0.2.3:23391 (behind NAT)
+    ike suite     AES_GCM_16-256/PRF_HMAC_SHA2_384/ECP_384
+    child sa      in ca6db95d out cadec115, INSTALLED, 5 s old
+                  AES_GCM_16-256, rekey in 55 min
+    bytes         in 2228, out 2076 (18 and 20 packets)
+    last failure  none recorded
+    state         up
+    addresses     10.255.1.1/30
+    mtu           1400, 1465 on the underlay (65 bytes of ipsec)
+    linux         tun4098 tun1
+    tcp-mss       not clamped
+    encryption    IPsec ESP, AES_GCM_16-256
+prisma> show ipsec
+IKE daemon: strongSwan up, 10 SAs in the dataplane
+  tunnel  IKE SA      peer                   age       SAs  last failure
+  tun0    ESTABLISHED 192.0.2.2:500          6 s       2    -
+  tun1    ESTABLISHED 192.0.2.3:23391        5 s       1    -
+  tun2    ESTABLISHED 192.0.2.2:500          6 s       2    -
+```
+
+Where each figure comes from: the IKE SA - state, age, time to rekey, the
+peer as IKE sees it (a NAT's address and port), whether a NAT is between,
+the suite - from charon, over vici (`src/ike/vici.py`); the CHILD SAs'
+SPIs, ages and suites from charon too; their **bytes and packets from the
+dataplane's stats segment** (`/net/ipsec/sa`, by the SA's stat index) -
+charon's own counters are Linux's, which never sees a packet. The last
+failure is read from charon's log (`/var/log/prisma-routing/ike/charon.log`)
+by `failure_from_line()`: a peer's NO_PROPOSAL_CHOSEN, AUTHENTICATION_FAILED
+or TS_UNACCEPTABLE, keys that differ, a certificate that failed, a peer
+that stopped answering; one that came before charon chose a tunnel (an
+identity nobody has) is `show ipsec`'s "unattributed". The daemon writes
+all of it to `/run/prisma-routing/ike/sas.json` (0644, no key in it) every
+few seconds; a file older than 30 s is a daemon that stopped, and every
+screen says so instead of calling the tunnels down. `encryption` is the
+suite the CHILD SA was agreed with, or what will be proposed first.
+
+* `show log`: the host's watcher (kind `ipsec`) records an IKE SA
+  established - with the peer it was established with, which is how a hub
+  learns where a branch is - an IKE SA gone with its last failure, and a
+  negotiation that failed; at a boot's first reading, a tunnel with no IKE
+  SA is said once as standing.
+* SNMP: PRISMA-ROUTING-MIB's `prIpsecTunnelTable` (`prTunnel 2`): the
+  tunnel, its IKE SA's state (established 1, connecting 2, none 3, other
+  4), the peer, the IKE SA's age, the CHILD SAs, their octets and packets
+  in and out, the last failure and its age; no row at all while the IKE
+  daemon's state is stale. The Zabbix template discovers it and raises a
+  problem for a tunnel with no IKE SA for two readings.
+* The API: `TunnelConfig` gains the statements (`ike_preshared_key_set`,
+  never the key; `ike_certificate`, `ike_ca`, the ids, the proposals, the
+  lifetimes, `dpd`, `protection`); `Tunnel` (ListTunnels) the IKE SA
+  (`ike_state`, `ike_peer`, `ike_peer_behind_nat`, `ike_established_seconds`,
+  `ike_suite`), `child_sas` and the last failure; and `ListIpsecPki`,
+  `ImportIpsecPki`, `DeleteIpsecPki` the store.
+
+The CGNAT note of #626 holds unchanged: a subscriber's traffic into an IPsec
+tunnel is translated unless the pool has `bypass destination <far side>`,
+and `show tunnel` says so on a box with a pool.
+
+#### Where it runs: the prisma-ike container
+
+charon and `prisma-ike-sync` run in a container of their own,
+`prisma-ike` (`build/Dockerfile.ike`, from the dataplane's image, with
+Debian's `strongswan-charon`, `strongswan-swanctl`,
+`libstrongswan-standard-plugins` and `python3-vpp-api` at the VPP pin;
+272 MB, of which 225 MB are the dataplane image's own layers, and 41 MiB
+resident with no tunnel, measured with `docker stats`),
+for #597's reasons: restarted or upgraded alone, its memory its own, no
+IKE daemon or key in the dataplane's image. `compose.yaml`'s `ike` service
+shares the host's network namespace (IKE arrives through `linux_cp` on the
+pairs there, and the XFRM table is that namespace's), `NET_ADMIN`, the
+dataplane's API and stats sockets, the generated configuration read-only,
+its own run and log directories. It is always started: with no IPsec tunnel
+charon loads an empty configuration. On SIGTERM charon sends DELETE to
+every peer; a new charon first removes the SAs a killed one left in the
+kernel. `sh tools/build-images.sh check` starts the image and asks charon
+for the algorithms - AES-GCM, AES-CBC, SHA-2, ECP and Curve25519 - and
+imports the daemon. The images travel in the upgrade artifact (#427), so a
+box on the containers gets IPsec from a patch release. **A box that runs
+the host's `vpp.service` and `frr.service` (no containers) has no IKE
+daemon until a medium carries one**: its tunnels are made and nothing
+negotiates them, and `commit check` warns ("no IKE daemon answers").
+
+#### Measured (`lab/ipsec.sh`)
+
+Box a (the hub), box b (a branch, Prisma) and strongSwan 5.9.8 as the third
+party, on an XFRM interface behind a masquerading NAT that picks a random
+port. Everything on the two boxes typed at their VTYs, certificates
+included; each box's IKE daemon is the container's own entrypoint run in the
+box's namespace with its own run, configuration and log directories - what
+`compose.yaml` mounts. Box a's tun0 to box b with a preshared key made by
+`generate`, its tun2 to box b GRE over IPsec with another, its tun1 to the
+peer with certificates (a lab CA) and no destination. eBGP over tun0 and
+tun1: Established, each far loopback's route in box a's **dataplane** via
+its tunnel, pings sent by VPP 5/5 each way, 5/5 across GRE over IPsec; the
+suite agreed AES-256-GCM; the peer seen at the NAT's address and port.
+Every screen above, the API's readings, the agent's rows, both dataplanes'
+logs, both IKE daemons' and charons' logs, `sas.json` and the record of
+events searched for the three preshared keys and a line of the hub's private
+key: none found. Then:
+
+| Row | Result |
+|---|---|
+| Weak suites and IKEv1 at `commit check` | refused, each with its reason, every row within 79 columns |
+| Box b rekeys every 30 s (CHILD) and 60 s (IKE), 60 s of 0.1 s pings | 600/600 back |
+| Box a rekeys every 30 s toward box b | 600/600 |
+| strongSwan rekeys every 20 s | 597/600 |
+| strongSwan killed and started again | traffic again after 0 s; the dataplane held exactly the kernel's SAs (16 and 16) |
+| Box b's IKE daemon restarted (SIGTERM, as `docker stop`) | back after 0 s |
+| The path between a and b cut 60 s | box a's DPD saw it in 21 s; traffic 3 s after the path returned; `show log`: "IKE SA gone" and "IKE SA established with 192.0.2.2:500" |
+| The NAT forgets the peer: a new port | followed in 12 s, the SA updated in place |
+| The NAT's address changes | followed in 45 s, the adjacency restacked by the plugin |
+| `save`, both boxes' dataplanes, FRRs and IKE daemons stopped and started empty, `--load` | all of the first section again |
+
+86 checks, green on 2026-12-01. The off run does not start box a's IKE
+daemon: the tunnels are made and nothing negotiates them, `commit check`
+warns that no IKE daemon answers, and 40 checks go red: every one across a
+tunnel.
+
+`lab/ipsec-chr.sh` (a measurement, not in the suite) runs the same box
+against MikroTik RouterOS 7.25.2: PSK and certificates either way, rekeys
+by either end, DPD and NAT-T all carried traffic, once the box's selectors
+were narrowed to RouterOS's policy for the rows where the box initiates;
+ESP AES-256-GCM was not agreed by RouterOS (docs/sdwan.md 2.2 has the
+table).
+
+Three things the lab had to learn, about the lab: the veth under a box's WAN
+answered ARP for the box's address (the VTY pairs the WAN into Linux in the
+same namespace), so the other box learned the veth's MAC about half the time
+and its frames were dropped as "l3 mac mismatch" - the veths have ARP off;
+a strongSwan answered NO_PROPOSAL_CHOSEN does not try again, so the peer is
+started after box a's daemon has loaded the commit; and two charons in one
+container need a /run each.
+
+`lab/tunnel.sh` (GRE and IPIP) and `lab/wireguard.sh` run unchanged.
 
 ## Loopbacks, and the pair that makes an interface visible to FRR
 

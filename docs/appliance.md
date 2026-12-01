@@ -3475,9 +3475,11 @@ default.
 
 ### The management plane: the VTY in a container of its own
 
-The third step (#448, phase C). An installed box runs four containers -
-the dataplane, FRR, this one and the log container (#550) - and a fifth,
-`prisma-bng`, once PPPoE is configured. This one is
+The third step (#448, phase C). An installed box runs five containers -
+the dataplane, FRR, this one, the log container (#550) and the IKE
+container `prisma-ike` (#628: strongSwan and the daemon that mirrors its SAs
+into the dataplane; docs/routing.md, *IPsec*) - and a sixth, `prisma-bng`,
+once PPPoE is configured. This one is
 `prisma-routing_mgmt_1`, from the `prisma-mgmt` image. The image is built on
 the dataplane's own image, so `vppctl`, `vat2` and this tree's plugin API
 are the same build as the VPP they talk to. It adds FRR's clients at the

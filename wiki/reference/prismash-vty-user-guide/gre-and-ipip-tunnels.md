@@ -4,7 +4,7 @@ How a GRE or IPIP tunnel is configured on the box, what each of its lines does a
 
 
 :::warning
-**GRE and IPIP encrypt nothing.** What crosses the tunnel crosses the network underneath in clear. On a private circuit (MPLS, a fibre of your own) that is the design; over the internet, whoever is on the path reads and changes the traffic. The box says `NOT ENCRYPTED` on every screen that shows such a tunnel. For an encrypted tunnel, `tunnel mode wireguard` has a page of its own, [WireGuard tunnels](/s/wiki-en/doc/wireguard-tunnels-XwOVnIMyo2).
+**GRE and IPIP encrypt nothing.** What crosses the tunnel crosses the network underneath in clear. On a private circuit (MPLS, a fibre of your own) that is the design; over the internet, whoever is on the path reads and changes the traffic. The box says `NOT ENCRYPTED` on every screen that shows such a tunnel. For an encrypted tunnel, `tunnel mode wireguard` has a page of its own, [WireGuard tunnels](/s/wiki-en/doc/wireguard-tunnels-XwOVnIMyo2); so do `tunnel mode ipsec` and GRE protected by IPsec: *IPsec tunnels*.
 
 :::
 
