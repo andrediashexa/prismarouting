@@ -611,6 +611,7 @@ Quem confere todos é o **autoteste de boot**, uma vez por boot, contra a lista 
 | `show interface transceiver`, `show interface <nome> transceiver` | o módulo de cada porta: identidade, temperatura, tensão, bias, potências de TX e RX e os limites do módulo (acima) |
 | `show hardware` | as placas de rede físicas da caixa, com endereço PCI, driver, enlace e **qual delas carrega a rota padrão** |
 | `show lacp` | os bundles LACP: cada membro e se ele está no bundle |
+| `show tunnel [<túnel>]` | os túneis: tipo, pontas, tabelas, MTU, MSS, e se cifram — GRE e IPIP aparecem como `NOT ENCRYPTED` |
 | `show system cpu` | quais núcleos fazem o quê: o configurado e o que está em vigor |
 | `show system cpu cores` | cada CPU lógica, uma por linha: soquete, núcleo, nó NUMA, irmãos de HT, o plano que ela serve neste boot (plano de controle, thread principal, worker N ou nenhum) e quanto ela está ocupada, com o steal à parte, medido em um segundo. Uma CPU onde uma thread do VPP faz polling marca `polling` — ela aparece perto de 100% ocupada não importa o que encaminhe — e, num worker, o busy do próprio VPP ao lado, que é a carga de verdade |
 | `show system memory` | a RAM por papel: o configurado e o que está em vigor |

@@ -500,6 +500,7 @@ prisma# [edit interface enp1s0] ?
   replace      a regular expression substituted across this level
   show         display information
   shutdown     take the interface administratively down
+  tcp-mss      lower the MSS of TCP handshakes crossing this interface, both ways; IPv6 gets 20 less
   top          go to the top of the configuration
   traceroute   the path to a host, one row per hop
   up           go up one level, or <n> levels

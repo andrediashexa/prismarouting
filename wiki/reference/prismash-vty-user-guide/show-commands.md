@@ -611,6 +611,7 @@ What checks all of them is the **boot self-test**, once per boot, against the li
 | `show interface transceiver`, `show interface <name> transceiver` | each port's module: identity, temperature, voltage, bias, TX and RX power and the module's thresholds (above) |
 | `show hardware` | the box's physical network cards, with PCI address, driver, link and **which of them carries the default route** |
 | `show lacp` | the LACP bundles: each member and whether it is in the bundle |
+| `show tunnel [<tunnel>]` | the tunnels: kind, ends, tables, MTU, MSS, and whether they encrypt - GRE and IPIP show as `NOT ENCRYPTED` |
 | `show system cpu` | which cores do what: the configured and what is in effect |
 | `show system cpu cores` | each logical CPU, one per line: socket, core, NUMA node, HT siblings, the plane it serves at this boot (control plane, main thread, worker N or none) and how busy it is, with steal separately, measured over one second. A CPU where a VPP thread polls is marked `polling` — it appears close to 100% busy no matter what it forwards — and, on a worker, VPP's own busy alongside, which is the real load |
 | `show system memory` | RAM per role: the configured and what is in effect |
