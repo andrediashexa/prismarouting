@@ -311,9 +311,10 @@ def check_tunnel():
 
 def check_wireguard():
     """#627: a WireGuard tunnel staged as lines is read back as fields with
-    its keys WRITE-ONLY - TunnelConfig says each is set and gives the public
-    key derived from the private one, and no reply, field or text carries
-    either secret. The keys are RFC 7748 section 6.1's published test
+    its keys WRITE-ONLY in the typed reads - TunnelConfig says each is set
+    and gives the public key derived from the private one, and Compare
+    masks both - while ShowCandidate, the configuration's text, carries
+    them as it carries every secret the box holds. The keys are RFC 7748 section 6.1's published test
     vector, nobody's key."""
     import base64
     ka = base64.b64encode(bytes.fromhex(
@@ -334,7 +335,7 @@ def check_wireguard():
                               "ipv4 address 10.78.0.1/30"])])
     try:
         tu = [x for x in t.tunnels if x.name == "tun8"]
-        every = str(t) + text
+        diff = cfg.Compare(pb.CandidateRef(candidate_id=cid), timeout=60).diff
         checks = {
             "TunnelConfig tun8: wireguard, encrypted, its peer and keepalive":
                 bool(tu) and tu[0].mode == "wireguard" and tu[0].encrypted
@@ -342,9 +343,15 @@ def check_wireguard():
             "the keys are said to be set, and the public key derived":
                 bool(tu) and tu[0].private_key_set and tu[0].preshared_key_set
                 and tu[0].public_key == pa,
-            "no field and no line of the candidate carries a secret":
-                ka not in every and kb not in every
-                and "tunnel wireguard private-key <set, not shown>" in text,
+            "no typed field carries a secret, and Compare masks both":
+                ka not in str(t) and kb not in str(t)
+                and ka not in diff and kb not in diff
+                and "tunnel wireguard private-key <set, not shown>" in diff,
+            # The configuration's TEXT is the text the box holds, keys and
+            # all, as it is for an SNMP community or a BGP password
+            # (docs/api.md, #597): it is what a client saves and restores.
+            "ShowCandidate is the text the box holds":
+                f"tunnel wireguard private-key {ka}" in text,
         }
         bad = [k for k, v in checks.items() if not v]
         result("phase4-wireguard", not bad, f"failed: {bad}" if bad else
