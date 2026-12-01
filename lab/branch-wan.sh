@@ -314,7 +314,7 @@ expect_not_in "and no IPsec or WireGuard far end needs telling" \
 PP=$(hx a -c configure -c "interface host-a-w2" -c "no ipv4 address dhcp" \
        -c "ipv4 address pppoe" -c exit -c "commit check" 2>&1)
 expect_said "commit check refuses a PPPoE client, saying why" \
-  "interface host-a-w2: ipv4 address pppoe is refused" "$PP"
+  "ipv4 address pppoe is refused interface host-a-w2:" "$PP"
 expect_said "the dataplane has no PPPoE client" "the dataplane has no PPPoE client" "$PP"
 
 # ------------------------------------------------------------ the leases
@@ -346,8 +346,13 @@ hub_points() {  # <address>: box b's GRE and IPIP tunnels to it
 }
 echo "  b: $(hub_points "$A1")"
 
-dfl_dev() {  # <box>: the interface the dataplane's default route leaves by
-  vb "$1" show ip fib 0.0.0.0/0 | sed -n 's/.*\[@[0-9]*\]: .*via [0-9.]* \(host-[a-z0-9-]*\).*/\1/p' | head -1
+dfl_dev() {  # <box>: the interface FRR's default route leaves by, in the FIB
+  # The lcp-rt source's path, not the first path of the entry: VPP's own
+  # DHCP route stands in the same entry as two equal paths, and the first
+  # of those named WAN1 in the off run, where FRR had no route at all.
+  vb "$1" show ip fib 0.0.0.0/0 | awk '/^  lcp-rt/ {f = 1; next}
+    f && /^  [a-zA-Z]/ {f = 0} f && / via / {print; exit}' \
+    | sed -n 's/.* via [0-9.]* \(host-[a-z0-9-]*\).*/\1/p'
 }
 frr_default() { vt a "show ip route" | grep '0\.0\.0\.0/0'; }
 wait_for() { _s=$1; shift; _n=0

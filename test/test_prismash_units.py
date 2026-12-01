@@ -11213,7 +11213,8 @@ check("warning: interface tun2: no address on its source yet" in text
       f"wan_warnings: waiting, and a GRE far end on a lease: {text!r}")
 _tv = Config.parse("interface w1\n vrf 7\n ipv4 address dhcp\n exit\n")
 rv, text = driven(_sh.wan_warnings, _tv)
-check("interface w1: the lease's default route is not given" in text,
+check("a lease's default route is not given" in text
+      and "interface w1 is in table 7" in text,
       f"wan_warnings: a lease in a table FRR has no VRF for: {text!r}")
 
 # Frr.lease_routes and wan_sync: FRR's lease routes made what the leases

@@ -2272,8 +2272,9 @@ dataplane has no way to prefer one. So the box hands FRR a static route per
 lease, `ip route 0.0.0.0/0 <router> <the interface's Linux end> tag
 3631631631 <distance>`, zebra picks by distance against every other route
 to 0.0.0.0/0 - a static, BGP over a tunnel - and linux_nl brings the winner
-into the FIB as source `lcp-rt`, which outranks source DHCP (0x10 against
-0xb0, `fib_source.h`): measured, the `lcp-rt` path forwarded and the DHCP
+into the FIB as source `lcp-rt-dynamic`, which outranks source DHCP (0x11
+against 0xb0, `fib_source.h` and linux_cp's `lcp_router.c`): measured, the
+`lcp-rt-dynamic` path forwarded and the DHCP
 paths stood behind it. The interface is named and not only the router,
 because two modems on two WANs commonly both answer 192.168.1.1. Those
 routes are the box's: `show running-config` leaves them out (by the tag),
