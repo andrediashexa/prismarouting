@@ -227,6 +227,25 @@ for fmt in ("TCP streams carried by the log container (pid %u)",
             "  file        %Lu bytes now of %Lu MB at most, %Lu dropped over it"):
     check(fmt in flat, f"bpa_cli.c still prints {fmt!r}")
 
+print("=== the ceiling the log volume gives (#616) ===")
+vol = screen(tcp=True).replace(
+    "  file        0 bytes now of 256 MB at most, 0 dropped over it, 0 resynced, 0 stalls\n",
+    "  file        0 bytes now of 27059 MB at most, 0 dropped over it, 0 resynced, 0 stalls\n"
+    "  ceiling     log volume of 30065 MB, 3006 kept back, 1 stream(s)\n"
+    "              ~267 day(s) of collector outage at 200k subscribers\n")
+check("27059 MB" in vol, "the fixture carries the derived ceiling")
+pv = L.parse_logging(vol)
+rv = {r["kind"]: r for r in L.stream_rows(pv)}
+check(pv["ipfix-tcp"]["spill_cap_mb"] == 27059
+      and rv["ipfix-tcp"]["spill_cap_bytes"] == 27059 << 20
+      and rv["ipfix-tcp"]["records"] == 5 and rv["syslog"]["spill_cap_bytes"] == 256 << 20,
+      f"the API's spill_cap_bytes is the ceiling in force, and the two lines under it "
+      f"disturb nothing: {rv['ipfix-tcp']['spill_cap_bytes']}")
+for fmt in ("  ceiling     log volume of %Lu MB, %Lu kept back, ",
+            "  ceiling     fixed at %Lu MB: the spill directory ",
+            "~%Lu day(s) of collector outage at 200k "):
+    check(fmt in flat, f"bpa_cli.c prints {fmt!r}")
+
 print()
 print("ALL TESTS PASSED" if not fail else f"{fail} FAILURES")
 sys.exit(1 if fail else 0)

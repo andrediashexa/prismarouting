@@ -168,6 +168,45 @@ expect_in "reloading the saved configuration brought the collector back" \
 expect_not_in "and a file that does not name the pair takes the pair down" \
   "vppmgmt0" "$(vppctl show lcp)"
 
+# --- the spill's ceiling is the log volume's (#616) ---
+#
+# It was 256 MB whatever the volume: about 2 days of IPFIX at 200k
+# subscribers, on a box whose installer had sold 30 GB as outage time. Here
+# the spill directory is first a directory of the container's own root -
+# the fixed 256 MB, said so - and then an 8 GB tmpfs, which mountinfo shows
+# as a filesystem mounted whole: 8192 MB less the 1 GB kept back. Enabling
+# a second stream is what halves it; disabling it gives it back.
+LOGGING=$(vppctl show bpa logging | tr -d '\r')
+printf '%s\n' "$LOGGING" | grep -E "^  (file|ceiling) |day\(s\)" | sed 's/^/  /'
+expect_in "a spill on the root filesystem keeps the fixed 256 MB, and says why" \
+  "ceiling     fixed at 256 MB: the spill directory is not a log volume" "$LOGGING"
+if mount -t tmpfs -o size=8g tmpfs /var/log/prisma-routing; then
+  vppctl bpa logging tcp disable
+  vppctl bpa logging tcp 10.0.0.2 port 4740
+  LOGGING=$(vppctl show bpa logging | tr -d '\r')
+  printf '%s\n' "$LOGGING" | grep -E "^  (file|ceiling) |day\(s\)" | sed 's/^/  /'
+  expect_in "an 8 GB log volume gives the stream 7 GB" \
+    "bytes now of 7168 MB at most" "$LOGGING"
+  expect_in "and the screen says where that came from" \
+    "ceiling     log volume of 8192 MB, 1024 kept back, 1 stream(s)" "$LOGGING"
+  DAYS=$(printf '%s\n' "$LOGGING" | sed -n 's/^ *~\([0-9]*\) day(s) of collector outage.*/\1/p' | head -1)
+  # 7168 MB over 2 million 53-byte messages a day.
+  expect "in days at 200k subscribers: ${DAYS:-none}" test "${DAYS:-0}" -eq 70
+  vppctl bpa logging syslog 10.0.0.2 enterprise 32473 port 6601
+  LOGGING=$(vppctl show bpa logging | tr -d '\r')
+  printf '%s\n' "$LOGGING" | grep -E "^  (file|ceiling) " | sed 's/^/  /'
+  N=$(printf '%s\n' "$LOGGING" | grep -c "bytes now of 3584 MB at most")
+  expect "two streams share it, 3.5 GB each (${N} of 2)" test "$N" -eq 2
+  vppctl bpa logging syslog disable
+  vppctl bpa logging tcp disable
+  umount /var/log/prisma-routing
+  vppctl bpa logging tcp 10.0.0.2 port 4740
+  expect_in "and back on the root filesystem, 256 MB again" \
+    "bytes now of 256 MB at most" "$(vppctl show bpa logging | tr -d '\r')"
+else
+  expect "an 8 GB tmpfs could be mounted on the spill directory" false
+fi
+
 SKEW=$(worst_skew "$(cat /tmp/c1.out /tmp/c2.out)")
 expect "the record carries the time of day, not time since boot (worst skew ${SKEW:-none}s)" \
   test "${SKEW:-99999}" -lt 120

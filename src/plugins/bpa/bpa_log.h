@@ -238,10 +238,24 @@ void bpa_log_handover (void);
 
 /* A TCP stream's spill file's ceiling on disk: past it a record is dropped
  * and counted (#547). A collector away for days must not fill the box's
- * disk. */
+ * disk. Since #616 it is the FLOOR, and the ceiling itself is the log
+ * volume's share (bpa_log_spill_cap()): 256 MB was about 3 days of outage at
+ * 200k subscribers while the installer sold the volume - 30 GB by default -
+ * as the time the box could spill. It stays the whole ceiling where the
+ * spill is not on a volume of its own, because there filling it fills the
+ * root filesystem and stops the box writing its configuration (#83). */
 #ifndef BPA_TCP_SPILL_MAX
 #define BPA_TCP_SPILL_MAX (256ULL << 20)
 #endif
+/* What the log volume keeps back from the spills: the configuration trail,
+ * the PPPoE session trail and accel-ppp's log live there too. The larger of
+ * 1 GB and a tenth of the volume (#616). */
+#define BPA_TCP_SPILL_RESERVE_MIN (1ULL << 30)
+#define BPA_TCP_SPILL_RESERVE_DIV 10
+/* docs/logging.md#volume: ~2 million block records a day at 200k
+ * subscribers in dynamic mode. What `show cgnat logging` turns the ceiling
+ * into days with, at this wire's own bytes per record. */
+#define BPA_LOG_DOC_RECORDS_DAY 2000000ULL
 
 typedef struct
 {
@@ -330,6 +344,27 @@ typedef struct
    * collector's 55 million rows on the #475 bench (#547). */
   u8 marker_written;
   /*
+   * A marker the spill's ceiling refused, or records it refused behind one
+   * (#616). The marker goes once per boot, so a boot into an outage whose
+   * spill was already full - an earlier boot's backlog - put this
+   * incarnation's marker nowhere, and the collector read its records under
+   * the last incarnation it had seen. Owed, it is written again the moment
+   * the backlog has been replayed: behind everything the ceiling kept, in
+   * front of what comes after. marker_init is the boot it announces.
+   */
+  u8 marker_owed;
+  f64 marker_init;
+  /*
+   * THE SPILL'S CEILING (#616): bpa_log_spill_caps() measures it from the
+   * spill directory's filesystem when the set of enabled streams changes,
+   * and again when a backlog starts - never per record. 0 until measured,
+   * which is read as BPA_TCP_SPILL_MAX.
+   */
+  u64 spill_cap;
+  u64 spill_fs_bytes;		/* the filesystem's size, as statvfs says */
+  u8 spill_own;			/* 1: the spill directory is a volume of its own */
+  u8 spill_shares;		/* enabled streams sharing that volume */
+  /*
    * THE BACKLOG (#547). While the spill file holds anything not yet sent, it
    * is read a chunk at a time from spill_off - never whole: a 573 MB spill
    * read whole aborted VPP for want of heap on the #475 bench - and every new
@@ -393,6 +428,15 @@ void bpa_log_seg_publish (bpa_log_stream_t *s);
 /* `show cgnat logging`: the log container's counters into s, when it owns. */
 u64 bpa_log_stream_shown (bpa_log_stream_t *s);
 #endif
+/* The spill's ceiling (#616): the arithmetic, where the spill directory
+ * is, and both streams measured at once. */
+u64 bpa_log_spill_cap (u64 fs_bytes, int own, u32 shares);
+int bpa_log_spill_own_volume (const char *mountinfo, const char *dir);
+void bpa_log_spill_measure (bpa_log_stream_t *s, const char *mountinfo);
+void bpa_log_spill_caps (bpa_log_stream_t *a, bpa_log_stream_t *b);
+u64 bpa_log_spill_ceiling (const bpa_log_stream_t *s);
+u32 bpa_log_stream_record_bytes (const bpa_log_stream_t *s);
+#define BPA_LOG_MOUNTINFO "/proc/self/mountinfo"
 clib_error_t *bpa_log_stream_enable (bpa_log_stream_t *s,
 				     ip4_address_t *collector, u16 port,
 				     int enable);

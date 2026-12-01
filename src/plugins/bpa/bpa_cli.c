@@ -3185,6 +3185,43 @@ VLIB_CLI_COMMAND (bpa_stop_drain_command, static) = {
 };
 
 /*
+ * not a unit: two vlib_cli_output lines of what bpa_log_spill_measure() and
+ * bpa_log_stream_record_bytes() worked out, each of which
+ * test/test_bpa_log_tcp.c drives; lab/log-container.sh reads them.
+ *
+ * Where the `file` line's ceiling came from, and what it buys (#616): the
+ * operator sized the log volume for outage time, and the number that answers
+ * whether they got it is days, not megabytes. Days at docs/logging.md's 2
+ * million records a day for 200k subscribers, at this wire's own bytes per
+ * record - a syslog line is several IPFIX records' worth. 79 columns at a
+ * 100 TB volume.
+ */
+static void
+bpa_show_spill_ceiling (vlib_main_t *vm, bpa_log_stream_t *s)
+{
+  u64 cap = bpa_log_spill_ceiling (s);
+  u64 per_day = BPA_LOG_DOC_RECORDS_DAY * bpa_log_stream_record_bytes (s);
+  u64 keep = s->spill_fs_bytes / BPA_TCP_SPILL_RESERVE_DIV;
+
+  if (keep < BPA_TCP_SPILL_RESERVE_MIN)
+    keep = BPA_TCP_SPILL_RESERVE_MIN;
+  if (s->spill_own)
+    vlib_cli_output (vm,
+		     "  ceiling     log volume of %Lu MB, %Lu kept back, "
+		     "%u stream(s)",
+		     s->spill_fs_bytes >> 20, keep >> 20, s->spill_shares);
+  else
+    vlib_cli_output (vm, "  ceiling     fixed at %Lu MB: the spill directory "
+			 "is not a log volume",
+		     (u64) (BPA_TCP_SPILL_MAX >> 20));
+  if (per_day)
+    vlib_cli_output (vm,
+		     "              ~%Lu day(s) of collector outage at 200k "
+		     "subscribers",
+		     cap / per_day);
+}
+
+/*
  * not a unit: one vlib_cli_output of a stat(). The spill line above gives
  * TOTALS since start, and on the #475 bench "171600136 bytes on disk" was
  * read as a file that size when it held 1.75 MB (#547): what is in the file
@@ -3201,8 +3238,9 @@ bpa_show_spill_now (vlib_main_t *vm, bpa_log_stream_t *s)
   vlib_cli_output (vm,
 		   "  file        %Lu bytes now of %Lu MB at most, %Lu dropped "
 		   "over it, %Lu resynced, %Lu stalls",
-		   now, (u64) (BPA_TCP_SPILL_MAX >> 20), s->n_capped,
+		   now, bpa_log_spill_ceiling (s) >> 20, s->n_capped,
 		   s->n_resynced, s->n_stalls);
+  bpa_show_spill_ceiling (vm, s);
 }
 
 /*
