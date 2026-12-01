@@ -2,6 +2,7 @@
 
 How a WireGuard tunnel is configured on the box, how its keys are made and kept, and what the screens, SNMP and the management API show about it. For whoever is joining two boxes - or the box and a Linux server, a router of another vendor or a branch behind NAT - by an encrypted tunnel and running BGP inside it.
 
+
 :::info
 A WireGuard tunnel is the same `tun<n>` interface as a GRE or IPIP one, with `tunnel mode wireguard`. Addresses, VRF, MTU, MSS and routing work as on the *GRE and IPIP tunnels* page; this page covers what is different.
 
@@ -46,9 +47,9 @@ On the other side the tunnel is the mirror image: its own key, this box's public
 | `tunnel wireguard peer-public-key <key>` | the peer's public key | none; required |
 | `tunnel wireguard peer-port <1-65535>` | the peer's port, when there is a destination | `51820` |
 | `tunnel wireguard allowed-prefix <prefix>` | a prefix the peer may send from; may repeat | any address |
-| `tunnel wireguard keepalive <1-65535>` | seconds between keepalives | off |
-| `tunnel wireguard preshared-key <key>` or `generate` | an optional second key, the same on both ends | none |
-| `no tunnel wireguard ...` | removes the line |  |
+| `tunnel wireguard keepalive <1-65535>` | seconds between keepalives | off     |
+| `tunnel wireguard preshared-key <key>` or `generate` | an optional second key, the same on both ends | none    |
+| `no tunnel wireguard ...` | removes the line |         |
 
 **One peer per tunnel.** Each tunnel is a point-to-point link with its own counters; a hub with several branches has one tunnel per branch, each on a port of its own.
 
@@ -56,19 +57,21 @@ On the other side the tunnel is the mirror image: its own key, this box's public
 
 ## The keys
 
+
 :::warning
 **The private key and the preshared key are never shown.** Every screen - `show running-config`, `show configuration`, `show this`, `show configuration compare` - writes `<set, not shown>` in their place, and the management API never returns them: it says only whether each is set, and gives the public key. A key changed in the candidate shows in `show configuration compare` as a `-` line and a `+` line, both masked.
 
 :::
 
-* **`private-key generate`** is typed at the prompt and prints only the public key. The configuration file keeps the key itself, so the box can load it at boot; the file is readable by the box's administrators only.
-* **`preshared-key generate`** prints the key **once**, at that prompt: the other side needs the same key, and no screen shows it again.
+* `**private-key generate**` is typed at the prompt and prints only the public key. The configuration file keeps the key itself, so the box can load it at boot; the file is readable by the box's administrators only.
+* `**preshared-key generate**` prints the key **once**, at that prompt: the other side needs the same key, and no screen shows it again.
 * A key can also be typed whole - 44 characters of base64, the format of `wg genkey` and of other vendors.
 * `show tunnel` gives this end's public key at any time.
 
 ## Behind NAT
 
 The side behind NAT is the one with `tunnel destination` and `keepalive`; the side with the public address can leave `tunnel destination` out and learns the NAT's address and port from the first handshake.
+
 
 :::tip
 **Behind NAT, the keepalive is what keeps the tunnel reachable.** A NAT forgets an idle flow after its UDP timeout, and from then on the side outside cannot reach the one inside. Measured in a lab, a NAT with a 20-second timeout and the tunnel idle for 45 seconds: with `keepalive 10` on the side behind it, 5 of 5 pings crossed; without a keepalive, 0 of 5. Use a keepalive shorter than the NAT's timeout - 25 seconds is the usual value.
@@ -85,9 +88,9 @@ router bgp 4200000001
  exit
 ```
 
-* **The tunnel's addresses are `/30` or `/31`** (`/126` or `/127` in IPv6): the box reaches the peer through the other address of that subnet, and `commit check` refuses any other length.
+* **The tunnel's addresses are** `**/30**` **or** `**/31**` (`/126` or `/127` in IPv6): the box reaches the peer through the other address of that subnet, and `commit check` refuses any other length.
 * **OSPF's ordinary hellos do not cross WireGuard**: they go to a multicast address, which the tunnel does not carry. OSPF works with `ip ospf network non-broadcast` on the tunnel and a `neighbor` under `router ospf`; `commit check` warns when that is missing. BGP needs nothing.
-* **`tunnel underlay vrf` is refused**: the WireGuard tunnel sends and receives in the main table, so its WAN must be in the main table.
+* `**tunnel underlay vrf**` **is refused**: the WireGuard tunnel sends and receives in the main table, so its WAN must be in the main table.
 
 Measured in a lab: eBGP between two boxes and between a box and a Linux server behind NAT, the routes in the forwarding table and traffic between the networks on each side - and again, the same, after `save`, both boxes restarted and the saved configuration loaded, with the same public keys.
 
