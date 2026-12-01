@@ -202,7 +202,7 @@ Sin BFD la misma falla dura hasta el hold time de BGP, 9 segundos con `timers 3 
 
 ## OSPF sobre un túnel
 
-Soportado sobre túneles GRE e IPIP, punto a punto. **Sobre WireGuard no está soportado** como red común: un túnel WireGuard no lleva los hellos multicast de OSPF, y la adyacencia solo se forma con `point-to-multipoint non-broadcast` y un `neighbor` configurado. Use eBGP, como arriba.
+Soportado sobre túneles GRE, IPIP e IPsec, punto a punto. **Sobre WireGuard no está soportado** como red común: un túnel WireGuard no lleva los hellos multicast de OSPF, y la adyacencia solo se forma con `point-to-multipoint non-broadcast` y un `neighbor` configurado. Use eBGP, como arriba.
 
 # Cómo verificar
 
@@ -218,3 +218,4 @@ Soportado sobre túneles GRE e IPIP, punto a punto. **Sobre WireGuard no está s
 * [Política de enrutamiento (policy-options)](/s/wiki-es/doc/politica-de-enrutamiento-policy-options-QBSNhzhSCN) — todo lo que acepta una política
 * [Túneles GRE e IPIP](/s/wiki-es/doc/tuneles-gre-e-ipip-yWOBnXRzat) — los túneles y la VRF de underlay
 * [Túneles WireGuard](/s/wiki-es/doc/tuneles-wireguard-0QIN26leO0) — el túnel cifrado
+* [Túneles IPsec](/s/wiki-es/doc/tuneles-ipsec-UOStHl8Pfc) — el túnel para un router de otro fabricante

@@ -202,7 +202,7 @@ Without BFD the same failure lasts until the BGP hold time, 9 seconds with `time
 
 ## OSPF over a tunnel
 
-Supported over GRE and IPIP tunnels, point-to-point. **Over WireGuard it is not supported** as an ordinary network: a WireGuard tunnel does not carry OSPF's multicast hellos, and the adjacency only forms with `point-to-multipoint non-broadcast` and a configured `neighbor`. Use eBGP, as above.
+Supported over GRE, IPIP and IPsec tunnels, point-to-point. **Over WireGuard it is not supported** as an ordinary network: a WireGuard tunnel does not carry OSPF's multicast hellos, and the adjacency only forms with `point-to-multipoint non-broadcast` and a configured `neighbor`. Use eBGP, as above.
 
 # How to check
 
@@ -218,3 +218,4 @@ Supported over GRE and IPIP tunnels, point-to-point. **Over WireGuard it is not 
 * [Routing policy (policy-options)](/s/wiki-en/doc/routing-policy-policy-options-WXZOz2enzp) — everything a policy takes
 * [GRE and IPIP tunnels](/s/wiki-en/doc/gre-and-ipip-tunnels-HVTdzZtzsV) — the tunnels and the underlay VRF
 * [WireGuard tunnels](/s/wiki-en/doc/wireguard-tunnels-XwOVnIMyo2) — the encrypted tunnel
+* [IPsec tunnels](/s/wiki-en/doc/ipsec-tunnels-ldcUgBR7wA) — the tunnel for a router of another vendor
