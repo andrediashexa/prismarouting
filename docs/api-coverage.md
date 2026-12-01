@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1014 |
+| typed | 1016 |
 | text | 4 |
 | none | 0 |
 | n/a | 59 |
@@ -1213,6 +1213,8 @@ Entered with `router bgp <asn>`; `EditRequest.path` = `["router bgp <asn>"]`; ch
 | `bgp graceful-shutdown` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as a key/value in the block's `settings` since 0.149.24; written as lines |
 | `bgp default ipv4-unicast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as a key/value in the block's `settings` since 0.149.24; written as lines |
 | `bgp bestpath as-path multipath-relax` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as a key/value in the block's `settings` since 0.149.24; written as lines |
+| `bgp listen range <A.B.C.D/M\|X:X::X:X/M> peer-group <peer-group>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `bgp listen limit <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
 | `neighbor <neighbour>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
 | `address-family ipv4 unicast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
 | `address-family ipv6 unicast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
