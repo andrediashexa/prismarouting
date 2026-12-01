@@ -88,6 +88,8 @@ want = {
                            "ListPools", "GetSubscriber", "GetSessionsSummary",
                            "ListBgpNeighbors", "ListOspfNeighbors",
                            "ListIsisAdjacencies", "ListVrrp", "ListBundles",
+                           # #626: `show tunnel`.
+                           "ListTunnels",
                            "ListPolicies", "GetPolicyCounters",
                            "TestPolicy",
                            "Show",

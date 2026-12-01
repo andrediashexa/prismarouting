@@ -77,7 +77,47 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A tunnel is an interface of the product: GRE and IPIP**
+  ([#626](https://github.com/andrediashexa/hexarouting/issues/626)).
+  `interface tun<n>` (tun0-tun1023) is created by being named, like a
+  loopback or a bundle, and takes `tunnel mode gre|ipip`, `tunnel source`,
+  `tunnel destination` and `tunnel underlay vrf <id>` - the table the outer
+  packets use - beside every statement an interface takes: addresses of both
+  families, `vrf` (the overlay's table), `mtu`, OSPF and BGP over it. It is
+  committed, rolled back, saved and loaded at boot like any interface, offered
+  by `?` and TAB, read back from the dataplane, and paired into Linux as a TUN
+  (linux_cp refuses a tunnel a TAP) under its own name, so FRR routes over it.
+  A change of mode, ends or table rebuilds it with what it carried.
+  `commit check` refuses a tunnel with no mode or no end, or ends of two
+  families, and warns of a source no interface in the underlay table holds.
+  A new interface statement, `tcp-mss <536-9000>`, clamps the MSS of TCP
+  handshakes both ways (IPv6 20 less), on a tunnel or any interface. The new
+  `show tunnel [<name>]`, `show interface` and `show interface <name>` say a
+  GRE or IPIP tunnel is `NOT ENCRYPTED`, its overhead, and - on a box with a
+  pool - that a subscriber's traffic into it is translated unless the pool
+  has `bypass destination`. IF-MIB lists a tunnel as `tunnel(131)` under its
+  own name; the API gains `InterfaceConfig.tcp_mss`, `TunnelConfig`
+  (GetConfig area `tunnels`) and `ListTunnels`, additively. `commit check`
+  also refuses two tunnels of one mode with the same ends and table, which
+  the dataplane refuses with -79. `lab/tunnel.sh`: two dataplanes configured only
+  through the VTY, the WAN in VRF 10, BGP and OSPF with BFD over a GRE and an
+  IPIP tunnel, traffic between them, and all of it again after `save`, both
+  dataplanes and FRRs restarted and the files loaded; then a rollback and a
+  rebuild. WireGuard and IPsec are further modes of the same object (#627,
+  #628).
+
 ### Fixed
+
+- **A loopback the commit creates is brought up**
+  ([#626](https://github.com/andrediashexa/hexarouting/issues/626)). VPP
+  creates one down, and nothing in the commit raised it: `interface loop0 /
+  ipv4 address ... / no shutdown` left loop0 down - FRR saw no connected
+  route and BGP announced nothing - until a second commit, and a saved file
+  with no `shutdown` under a loopback came back from `--load` with it down.
+  Found by `lab/tunnel.sh`, whose loopbacks carry the prefixes the tunnels
+  route. An IPv6 address on a tunnel no longer asks the dataplane to
+  suppress router advertisements a point-to-point tunnel does not send (it
+  answered -62, printed as an error on a commit that succeeded).
 
 ## 0.156.9 - What a tunnel does on this dataplane, measured
 

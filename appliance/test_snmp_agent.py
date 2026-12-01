@@ -1007,9 +1007,24 @@ ens19.100                         2     down         1500/0/0/0
 local0                            0     down          0/0/0/0
 """
 attrs = agent.parse_show_interface(SHOW_IF)
-check(attrs.get("ens19") == {"admin": "up", "mtu": 1500}
-      and attrs.get("ens19.100") == {"admin": "down", "mtu": 1500},
+check(attrs.get("ens19") == {"admin": "up", "mtu": 1500, "idx": 1}
+      and attrs.get("ens19.100") == {"admin": "down", "mtu": 1500, "idx": 2},
       f"show interface read as {attrs}")
+# A TUNNEL UNDER THE NAME IT HAS NOW (#626): the statistics segment keeps
+# ipip3 for the tunnel the VTY renamed tun3, and a bundle's BondEthernet0 is
+# left as it is - IEEE8023-LAG-MIB and the labs read that name.
+_n = agent.renamed({3: "ipip3", 4: "BondEthernet0", 5: "ens19"},
+                   {"tun3": {"admin": "up", "mtu": 1400, "idx": 3},
+                    "ae0": {"admin": "up", "mtu": 1500, "idx": 4},
+                    "ens19": {"admin": "up", "mtu": 1500, "idx": 5}})
+check(_n == {3: "tun3", 4: "BondEthernet0", 5: "ens19"},
+      f"renamed: the tunnel by its index, the bundle kept: {_n}")
+_tc = agent.vpp_cards({3: "tun3", 6: "tun4096"}, {},
+                      {"tun3": {"admin": "up", "mtu": 1400, "idx": 3}}, {}, {})
+check([r["name"] for r in _tc] == ["tun3"],
+      f"the tunnel is a row and its pair's TUN end is not: {_tc}")
+check(agent.if_type("tun3") == 131 and agent.if_type("tun4096") == 6,
+      "a tunnel is ifType tunnel(131); the TUN end of a pair is not one")
 SHOW_HW = """              Name                Idx   Link  Hardware
 ens19                              1     up   ens19
   Link speed: 10 Gbps

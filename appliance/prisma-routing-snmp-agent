@@ -1378,7 +1378,27 @@ def parse_show_interface(text):
                 mtu = int(f[3].split("/")[0])
             except ValueError:
                 mtu = 0
-            out[f[0]] = {"admin": f[2], "mtu": mtu}
+            out[f[0]] = {"admin": f[2], "mtu": mtu, "idx": int(f[1])}
+    return out
+
+
+def renamed(names, attrs):
+    """
+    `names` ({sw_if_index: name}, /if/names) with each TUNNEL under the
+    name the dataplane gives it now (#626). The VTY renames ipip3 or gre3
+    to tun3, and the statistics segment keeps the name an interface was
+    created with - lab/lacp.sh reads a renamed bundle as BondEthernet0 in
+    ifDescr for that reason - so a tunnel would be listed as ipip3, with
+    none of its attributes (they are keyed by `show interface`'s name).
+    Tunnels only: the bundle's ifDescr is what IEEE8023-LAG-MIB's rows and
+    the labs already read.
+    """
+    now = {a["idx"]: n for n, a in attrs.items() if "idx" in a}
+    out = dict(names)
+    for idx, name in names.items():
+        cur = now.get(idx)
+        if cur and cur != name and re.fullmatch(r"tun[0-9]{1,3}", cur):
+            out[idx] = cur
     return out
 
 
@@ -1485,7 +1505,10 @@ def vpp_cards(names, counters, attrs, hw, aliases):
     out = []
     for idx in sorted(names):
         name = names[idx]
-        if name == "local0" or name.startswith("tap"):
+        # And the TUN end of a tunnel's pair (#626), tun4096 up, which is
+        # the same inside of a pair as a tap.
+        if name == "local0" or name.startswith("tap") \
+                or re.fullmatch(r"tun[0-9]{4,}", name):
             continue
         parent = name.split(".")[0]
         h = hw.get(name) or hw.get(parent) or {}
@@ -1541,9 +1564,12 @@ def if_indexes(names, path=IFINDEX_FILE):
 
 
 def if_type(name):
-    """ifType: a bundle, a VLAN sub-interface, or an Ethernet card."""
+    """ifType: a bundle, a tunnel, a VLAN sub-interface, or an Ethernet
+    card."""
     if name.startswith("BondEthernet"):
         return 161                      # ieee8023adLag
+    if re.fullmatch(r"tun[0-9]{1,3}", name):
+        return 131                      # tunnel (#626)
     if "." in name:
         return 135                      # l2vlan
     return 6                            # ethernetCsmacd
@@ -1624,6 +1650,7 @@ class Interfaces:
             stats = ""
         names, counters = parse_stats_dump(stats)
         attrs = parse_show_interface(vppctl("show interface") or "")
+        names = renamed(names, attrs)
         hw = parse_show_hardware(vppctl("show hardware-interfaces") or "")
         aliases = {n: _read(os.path.join(SYS_CLASS_NET, n, "ifalias"))
                    for n in names.values()}

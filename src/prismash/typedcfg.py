@@ -39,7 +39,7 @@ ROUTING_AREAS = ("static", "bgp", "ospf", "ospf6", "isis", "interface_routing",
 #: in step with SYSTEM_AREAS below, which the readers are keyed by.
 OTHER_AREAS = ("system", "users", "snmp_users", "policy", "route_maps",
                "frr_lists", "rpki", "routing_attachments", "vrfs", "vrrp",
-               "bundles", "cgnat_globals")
+               "bundles", "tunnels", "cgnat_globals")
 #: The BNG's blocks (#597, docs/bng.md 0.4 item 2): `pppoe` and `aaa`.
 BNG_AREAS = ("pppoe", "aaa")
 AREAS = CONFIG_AREAS + ROUTING_AREAS + OTHER_AREAS + BNG_AREAS
@@ -51,9 +51,12 @@ TRANSPORTS = ("udp", "tcp", "syslog")
 
 
 def interface_kind(cfg, name):
-    """What an interface IS: a bundle, a loopback, a sub-interface or a port."""
+    """What an interface IS: a bundle, a tunnel, a loopback, a sub-interface
+    or a port."""
     if name in getattr(cfg, "bundles", {}):
         return "bundle"
+    if name in getattr(cfg, "tunnels", {}):
+        return "tunnel"
     if name in getattr(cfg, "loopbacks", set()):
         return "loopback"
     if name in getattr(cfg, "vlans", {}):
@@ -84,6 +87,8 @@ def interface_typed(cfg, name):
         "urpf": cfg.urpf.get(name, ""),
         "router_advertisements": name in cfg.ra_enabled,
         "pref64": list(cfg.pref64.get(name, [])),
+        # #626: `tcp-mss <n>`, 0 for no statement.
+        "tcp_mss": int(getattr(cfg, "tcp_mss", {}).get(name, 0)),
     }
 
 
@@ -1332,7 +1337,7 @@ def routing_typed(cfg, areas):
 
 SYSTEM_AREAS = ("system", "users", "snmp_users", "policy", "route_maps",
                 "frr_lists", "rpki", "routing_attachments", "vrfs", "vrrp",
-                "bundles", "cgnat_globals")
+                "bundles", "tunnels", "cgnat_globals")
 
 
 def _kv(d):
@@ -1659,6 +1664,20 @@ def bundles_typed(cfg):
             for n, b in sorted(cfg.bundles.items())]
 
 
+def tunnels_typed(cfg):
+    """
+    The tunnels (#626): mode, ends, underlay table, and whether the mode
+    encrypts - read only, false for GRE and IPIP, so a client can say what
+    the box's own screens say.
+    """
+    from config import TUNNEL_ENCRYPTED
+    return [{"name": n, "mode": t["mode"], "source": t["source"],
+             "destination": t["destination"],
+             "underlay_vrf": int(t["underlay"] or 0),
+             "encrypted": bool(TUNNEL_ENCRYPTED.get(t["mode"], False))}
+            for n, t in sorted(getattr(cfg, "tunnels", {}).items())]
+
+
 #: The system fields a typed edit may set, flattened: a nested setting is
 #: named by its block and key, `ssh.port`. Secrets are not among them - an
 #: SNMP community, a password or a key is set as a line, never typed here.
@@ -1774,7 +1793,7 @@ SYSTEM_READERS = {"system": system_typed, "users": users_typed,
                   "frr_lists": frr_lists_typed, "rpki": rpki_typed,
                   "routing_attachments": routing_attachments_typed,
                   "vrfs": vrfs_typed, "vrrp": vrrp_typed,
-                  "bundles": bundles_typed,
+                  "bundles": bundles_typed, "tunnels": tunnels_typed,
                   "cgnat_globals": cgnat_globals_typed}
 
 
@@ -2200,7 +2219,7 @@ def box_owned_lines(cfg):
 INTERFACE_FIELDS = ("linux_name", "mac_address", "router_advertisements",
                     "pref64",
                     "vrf", "vlan", "description", "ipv4", "ipv6", "shutdown",
-                    "mtu", "urpf", "cgnat_role")
+                    "mtu", "tcp_mss", "urpf", "cgnat_role")
 
 #: Pool fields a typed edit may set, in the order their lines go.
 POOL_FIELDS = ("prefix_inside", "prefix_outside", "prefix_list_inside",
@@ -2275,6 +2294,8 @@ def interface_lines(current, desired, fields=()):
                        else "ipv6 nd suppress-ra")
         elif f in ("mtu", "vrf"):
             out.append(f"{f} {int(want)}" if want else f"no {f}")
+        elif f == "tcp_mss":
+            out.append(f"tcp-mss {int(want)}" if want else "no tcp-mss")
         else:
             word = {"linux_name": "linux-name", "mac_address": "mac-address",
                     "cgnat_role": "cgnat"}.get(f, f)
@@ -2288,7 +2309,7 @@ def interface_typed_blank(name):
             "shutdown": False, "ipv4": [], "ipv6": [], "cgnat_role": "",
             "vrf": 0, "linux_name": "", "vlan_outer": 0, "vlan_inner": 0,
             "mac_address": "", "urpf": "", "router_advertisements": False,
-            "pref64": []}
+            "pref64": [], "tcp_mss": 0}
 
 
 def pool_typed_blank(name):
@@ -2559,7 +2580,10 @@ def config_modes(P):
         ("interface (port)", "interface <name>", '["interface <name>"]',
          P.PORT_BLOCK, adm, ["interface <name>"]),
         ("interface (bundle)", "interface bond<n>", '["interface bond<n>"]',
-         P.INTERFACE_BLOCK, adm, ["interface bond<n>"]),
+         P.BUNDLE_BLOCK, adm, ["interface bond<n>"]),
+        # #626: a tunnel's block, its `tunnel` statements its own.
+        ("interface (tunnel)", "interface tun<n>", '["interface tun<n>"]',
+         P.TUNNEL_BLOCK, adm, ["interface tun<n>"]),
         ("router static", "router static", '["router static"]',
          P.STATIC_BLOCK_GRAMMAR, adm, ["router static"]),
         ("rpki", "rpki", '["rpki"]', P.RPKI_BLOCK, adm, ["rpki"]),
@@ -2608,6 +2632,7 @@ def config_modes(P):
 #: and which of their statements: None is every one.
 TYPED_MODES = {"interface (port)": ("interfaces", None),
                "interface (bundle)": ("interfaces", None),
+               "interface (tunnel)": ("interfaces", None),
                "pool": ("pools", None),
                "nat64 pool": ("nat64", None),
                "cgnat": ("logging", ("logging",)),
