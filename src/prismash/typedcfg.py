@@ -461,7 +461,8 @@ def bgp_typed(cfg):
                 routers[stmt] = {"asn": w[2] if len(w) > 2 else "",
                                  "vrf": _vrf_of_block(stmt), "router_id": "",
                                  "default_ipv4_unicast": True,
-                                 "neighbors": {}, "families": {}, "other": []}
+                                 "neighbors": {}, "families": {}, "other": [],
+                                 "listen_ranges": [], "listen_limit": 0}
                 order.append(stmt)
             continue
         if not path or not path[0].startswith("router bgp"):
@@ -471,7 +472,8 @@ def bgp_typed(cfg):
                                          "router_id": "",
                                          "default_ipv4_unicast": True,
                                          "neighbors": {}, "families": {},
-                                         "other": []})
+                                         "other": [], "listen_ranges": [],
+                                         "listen_limit": 0})
         if path[0] not in order:
             order.append(path[0])
         if len(path) == 1:
@@ -492,6 +494,14 @@ def bgp_typed(cfg):
                 r["default_ipv4_unicast"] = False
             elif w == ["bgp", "default", "ipv4-unicast"]:
                 r["default_ipv4_unicast"] = True
+            elif w[:3] == ["bgp", "listen", "range"] and len(w) == 6 \
+                    and w[4] == "peer-group":
+                # A hub's dynamic neighbours (#629), fields of their own
+                # rather than `other`: a client lists a hub's ranges.
+                r["listen_ranges"].append({"prefix": w[3],
+                                           "peer_group": w[5]})
+            elif w[:3] == ["bgp", "listen", "limit"] and len(w) == 4:
+                r["listen_limit"] = _int(w[3])
             elif w[:1] == ["neighbor"] and len(w) > 2:
                 _bgp_neighbor_statement(_neighbor(r["neighbors"], w[1]), w[2:])
             elif w[:1] == ["neighbor"] and len(w) == 2:
