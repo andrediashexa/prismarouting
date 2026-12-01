@@ -634,4 +634,4 @@ Confira pelo efeito, não pelo texto: `show bgp <prefixo>` no vizinho deve mostr
 * [Roteamento, SSH, usuários e SNMP](/s/wiki/doc/roteamento-ssh-usuarios-e-snmp-LoibxwFM5m) — prefix-lists, políticas e o prefixo público de um pool
 * [Política de roteamento](/s/wiki/doc/politica-de-roteamento-policy-options-DULDDxEALE) — tudo o que `policy-options` aceita, e onde uma política se aplica
 * [commit, rollback e save](/s/wiki/doc/commit-rollback-e-save-jqCB7kxPuA) — como uma mudança é aplicada e desfeita
-* *SD-WAN: hub e filiais com BGP* — um desenho completo com faixas de escuta, BFD, dois hubs e a política que separa o overlay
+* [SD-WAN: hub e filiais com BGP](/s/wiki/doc/sd-wan-hub-e-filiais-com-bgp-h51eoJcmc2) — um desenho completo com faixas de escuta, BFD, dois hubs e a política que separa o overlay

@@ -634,4 +634,4 @@ Check by the effect, not by the text: `show bgp <prefix>` on the neighbor should
 * [Routing, SSH, users and SNMP](/s/wiki-en/doc/routing-ssh-users-and-snmp-jjxcPssV72) — prefix-lists, policies and a pool's public prefix
 * [Routing policy](/s/wiki-en/doc/routing-policy-policy-options-WXZOz2enzp) — everything `policy-options` takes, and where a policy applies
 * [commit, rollback and save](/s/wiki-en/doc/commit-rollback-and-save-HVsz5GElE1) — how a change is applied and undone
-* *SD-WAN: hub and branches with BGP* — a worked design with listen ranges, BFD, two hubs and the policy that keeps the overlay apart
+* [SD-WAN: hub and branches with BGP](/s/wiki-en/doc/sd-wan-hub-and-branches-with-bgp-OdC7VMFFDa) — a worked design with listen ranges, BFD, two hubs and the policy that keeps the overlay apart
