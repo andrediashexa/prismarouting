@@ -1,6 +1,6 @@
 # Configuração de interface
 
-Tudo o que se configura dentro de uma interface: endereços, VLAN, VRF, MTU, MAC, estado administrativo, filtro de origem, o lado do CGNAT, VRRP, OSPF e IS-IS na porta, loopbacks e bundles LACP. Para quem está subindo um enlace, terminando assinantes em VLAN ou investigando uma porta que não passa tráfego.
+Tudo o que se configura dentro de uma interface: endereços, VLAN, VRF, MTU, MAC, estado administrativo, filtro de origem, o lado do CGNAT, VRRP, OSPF e IS-IS na porta, loopbacks, bundles LACP e túneis. Para quem está subindo um enlace, terminando assinantes em VLAN ou investigando uma porta que não passa tráfego.
 
 Entra-se numa interface a partir do modo de configuração, e sai-se com `exit`:
 
@@ -41,6 +41,8 @@ Mudar uma interface exige a capacidade de **administrador**. A exceção é o la
 | `vrrp`  | `<1-255> track <interface> decrement <1-254>` | quanto a prioridade cai quando aquela outra porta cai |
 | `no vrrp` | `<1-255>` | tira o roteador virtual inteiro desta interface |
 | `member`, `lacp`, `load-balance` |           | só num bundle `ae<n>`; ver *Bundles LACP* abaixo |
+| `tunnel mode`, `tunnel source`, `tunnel destination`, `tunnel underlay vrf` |           | só num túnel `tun<n>`; ver *Túneis GRE e IPIP* abaixo |
+| `tcp-mss` | `<536-9000>` | baixa o MSS de toda conexão TCP que atravessa a interface, nos dois sentidos; o IPv6 fica 20 abaixo. `no tcp-mss` tira |
 | `ip ospf ...`, `ipv6 ospf6 ...` |           | OSPF e OSPFv3 nesta interface; ver *OSPF e IS-IS na interface* abaixo |
 | `ip router isis`, `ipv6 router isis` | `<instância>` | IS-IS nesta interface, para IPv4 e para IPv6 |
 | `isis ...` |           | ajustes do IS-IS nesta interface |
@@ -167,6 +169,10 @@ Mudar `lacp mode`, `lacp rate` ou `load-balance` refaz o bundle: o balanceamento
 `show lacp` mostra o estado de cada membro. Um membro que está no bundle aparece com `MUX-state: COLLECTING_DISTRIBUTING`.
 
 Medido num laboratório contra um bond 802.3ad do Linux: os dois membros negociaram e ficaram agregados dos dois lados, o tráfego atravessou o bundle e continuou atravessando com um membro cortado.
+
+## Túneis GRE e IPIP
+
+`interface tun<n>` (de `tun0` a `tun1023`) cria um túnel, igual a um loopback ou um bundle: o túnel nasce quando é nomeado e sai com `no interface tun<n>`. O que ele é — GRE ou IPIP, as duas pontas e a tabela por onde viajam os pacotes de fora — vem das linhas `tunnel`; o resto (endereços, `vrf`, `mtu`, `tcp-mss`, OSPF) é igual ao de qualquer interface. **GRE e IPIP não cifram nada**, e a caixa diz isso em toda tela que mostra um túnel. A página *Túneis GRE e IPIP*, nesta mesma seção, tem a referência completa.
 
 ## Sub-interfaces e VLAN
 
