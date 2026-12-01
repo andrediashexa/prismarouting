@@ -8138,6 +8138,102 @@ for _l, _want in (("member ae1", "a bundle's member is a port, not a bundle"),
           f"{_l!r} is refused at the prompt: {out.getvalue().strip()!r}")
 print("  a bundle as a member, and an unknown lacp mode: refused at the prompt")
 
+print("\n=== a tunnel: offered by ? and TAB, and asked at commit check (#626) ===")
+# `?` inside `interface tun0` offers `tunnel` and its words, a port's does
+# not, and TAB completes them. Mutation shown red: TUNNEL_ONLY left out of
+# PORT_BLOCK's exclusions, which offered `tunnel` on every card.
+sh = shell_with_frr()
+sh.feed("configure")
+sh.feed("interface tun0")
+_o, _, _ = sh._options("", False)
+check("tunnel" in _o and "tcp-mss" in _o and "member" not in _o,
+      f"interface tun0 offers tunnel and tcp-mss, not a bundle's: {sorted(_o)}")
+_o, _, _ = sh._options("tunnel ", False)
+check(set(_o) == {"mode", "source", "destination", "underlay"},
+      f"tunnel offers its four words: {sorted(_o)}")
+_o, _, _ = sh._options("tunnel mode ", False)
+check(set(_o) == {"gre", "ipip"}, f"tunnel mode offers gre and ipip: {_o}")
+_o, _, _ = sh._options("tunnel underlay ", False)
+check(set(_o) == {"vrf"}, f"tunnel underlay offers vrf: {_o}")
+_o, _, _ = sh._options("no tunnel ", False)
+check({"mode", "source", "destination", "underlay"} <= set(_o),
+      f"no tunnel offers what can be taken back: {sorted(_o)}")
+_o, _, _ = sh._options("tun", True)
+check("tunnel" in _o, f"TAB on `tun` completes tunnel: {sorted(_o)}")
+sh = shell_with_frr()
+sh.feed("configure")
+sh.feed("interface TenGigabitEthernet0/8/0")
+_o, _, _ = sh._options("", False)
+check("tunnel" not in _o and "tcp-mss" in _o,
+      f"a port offers tcp-mss and not tunnel: {sorted(_o)}")
+sh = shell_with_frr()
+sh.feed("configure")
+_o, _hint, _ = sh._options("interface ", False)
+check("tun<n> a tunnel" in prismash.HINT_NOTES[prismash.ARG_INTERFACE_NEW],
+      "the note under interface's hint says tun<n> makes a tunnel")
+
+# At the prompt: what tunnel_statement refuses is refused where it is typed.
+for _l, _want in (("tunnel mode wireguard", "expected: tunnel mode <gre|ipip>"),
+                  ("tunnel source nowhere", "expected: tunnel source"),
+                  ("tcp-mss 100", "expected: tcp-mss <536-9000>")):
+    sh = shell_with_frr()
+    sh.feed("configure")
+    sh.feed("interface tun0")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        sh.feed(_l)
+    check("error:" in out.getvalue() and _want in out.getvalue(),
+          f"{_l!r} is refused at the prompt: {out.getvalue().strip()!r}")
+sh = shell_with_frr()
+sh.feed("configure")
+sh.feed("interface TenGigabitEthernet0/8/0")
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    sh.feed("tunnel mode gre")
+check("only a tun<n> tunnel takes tunnel statements" in out.getvalue(),
+      f"a tunnel statement on a port is refused: {out.getvalue()!r}")
+
+# At commit check: a tunnel the dataplane cannot make is refused before the
+# commit would fail on it, and one whose source is no address in its
+# underlay table is warned about. The control: a whole tunnel whose source
+# is on the WAN in the same table passes, with no warning.
+for _lines, _want in (
+        (["interface tun0", "tunnel mode gre", "exit"],
+         "interface tun0: no tunnel source"),
+        (["interface tun0", "tunnel mode gre", "tunnel source 192.0.2.1",
+          "tunnel destination 2001:db8::2", "exit"],
+         "interface tun0: source and destination differ in family"),
+        (["interface tun0", "tunnel mode ipip", "tunnel source 192.0.2.1",
+          "tunnel destination 192.0.2.2", "exit"],
+         "warning: interface tun0: its source is not held here"),
+        (["interface tun0", "tunnel mode gre", "tunnel source 192.0.2.1",
+          "tunnel destination 192.0.2.2", "exit",
+          "interface tun1", "tunnel mode gre", "tunnel source 192.0.2.1",
+          "tunnel destination 192.0.2.2", "exit"],
+         "error: interface tun1: a tunnel already made")):
+    sh = shell_with_frr()
+    sh.feed("configure")
+    for _l in _lines:
+        sh.feed(_l)
+    _t = commit_check(sh)
+    check(_want in _t, f"{_lines} should say {_want!r}: {_t!r}")
+sh = shell_with_frr()
+sh.feed("configure")
+for _l in ("interface host-veth-vpp", "vrf 10", "ipv4 address 192.0.2.1/30",
+           "exit", "interface tun0", "tunnel mode ipip",
+           "tunnel source 192.0.2.1", "tunnel destination 192.0.2.2",
+           "tunnel underlay vrf 10", "exit"):
+    sh.feed(_l)
+_t = commit_check(sh)
+check("tun0" not in _t and "this box has no such interface" not in _t,
+      f"a whole tunnel, its source on its underlay, passes: {_t!r}")
+# And `no interface tun0` takes it, as it takes a loopback.
+sh.feed("no interface tun0")
+check("tun0" not in sh.candidate.tunnels
+      and "tun0" not in sh.candidate.interface_names(),
+      "no interface tun0 takes the tunnel out of the candidate")
+print("  offered, refused where typed, and asked at commit check")
+
 # ---------------------------------------------------------------------------
 # #568: FRR's refusal of a line the VTY relays is a failure of the batch.
 # Measured on 10.40.200.166 (0.150.4): `vtysh -c "show bpa nonsense"` prints

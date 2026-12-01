@@ -282,6 +282,7 @@ Nothing you type reaches a shell: the box builds the argument list and executes 
 |---------|--------------|
 | `nat`   | enters the NAT hierarchy; inside it, `cgnat` holds the pools, logging, timeouts and CGNAT memory, and `nat64` holds the NAT64 pools |
 | `interface <name>` | enters the configuration of an interface, or creates a sub-interface, a loopback or a LACP bundle |
+| `interface tun<n>` — GRE and IPIP tunnels: mode, ends, underlay table | [GRE and IPIP tunnels](/s/wiki-en/doc/gre-and-ipip-tunnels-HVTdzZtzsV) |
 | `router static` | enters the static routes block |
 | `router bgp <AS>` / `router ospf [vrf <name>]` / `router ospf6` / `router isis <name>` | routing protocols (FRR) |
 | `rpki`  | origin validation: the caches this box queries |
@@ -500,6 +501,7 @@ prisma# [edit interface enp1s0] ?
   replace      a regular expression substituted across this level
   show         display information
   shutdown     take the interface administratively down
+  tcp-mss      lower the MSS of TCP handshakes crossing this interface, both ways; IPv6 gets 20 less
   top          go to the top of the configuration
   traceroute   the path to a host, one row per hop
   up           go up one level, or <n> levels

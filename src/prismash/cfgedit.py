@@ -38,7 +38,7 @@ import re
 
 from config import (block_paths, ROUTING_HEADER, NAT_HIERARCHY,
                     CGNAT_LEVEL, NAT64_LEVEL, _is_bundle, _is_loopback,
-                    is_number)
+                    _is_tunnel, is_number)
 
 #: The two words, at every level of configuration mode.
 EDIT_WORDS = ("replace", "rename")
@@ -509,11 +509,14 @@ def rename_lines(lines, paths, kind, where, old, new):
 def interface_shape(name):
     """
     What an interface name says it is, for interface_rename_error(): "bundle",
-    "loopback", "sub <parent>", or "port" for anything else - by the model's
-    own two predicates, which are what `interface <name>` creates by.
+    "tunnel" (#626), "loopback", "sub <parent>", or "port" for anything else
+    - by the model's own predicates, which are what `interface <name>`
+    creates by.
     """
     if _is_bundle(name):
         return "bundle"
+    if _is_tunnel(name):
+        return "tunnel"
     if _is_loopback(name):
         return "loopback"
     if "." in name and re.fullmatch(r"[0-9]+", name.rsplit(".", 1)[1]):
@@ -541,7 +544,8 @@ def interface_rename_error(old, new, names):
                     f"the new name is <parent>.<n> with the parent "
                     f"{old.rsplit('.', 1)[0]}")
         return (f"a {what} is renamed to a {what}; nothing renamed",
-                "ae<n> for a bundle, loop<n> for a loopback")
+                "ae<n> for a bundle, loop<n> for a loopback, tun<n> for a "
+                "tunnel")
     under = sorted(n for n in names if n.startswith(old + "."))
     if under:
         return ("its sub-interfaces are named after it; nothing renamed",
