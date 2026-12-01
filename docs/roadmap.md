@@ -591,7 +591,7 @@ internet breakout at the branch is left out and is the maintainer's to decide.
 | Item | Why | Effort |
 |---|---|---|
 | **SD-WAN, the whole feature** - [#624](https://github.com/andrediashexa/hexarouting/issues/624), open | Parent of the seven below, which are listed in the order they are worked. | L |
-| **SD-WAN 1: measure encryption, IKE and routing over tunnels** - [#625](https://github.com/andrediashexa/hexarouting/issues/625), open | The shipped dataplane image has no synchronous crypto engine and no tunnel has carried traffic here; it decides the size of two others. | M |
+| **SD-WAN 1: measure encryption, IKE and routing over tunnels** - [#625](https://github.com/andrediashexa/hexarouting/issues/625), delivered in 0.156.9 | Measured (docs/sdwan.md 2.1): the shipped image forwards nothing encrypted; with `vpp-crypto-engines` one core carries 8.2-9.6 Gbit/s of ESP AES-256-GCM and 5.2-5.5 of WireGuard at 1400 B. VPP's `ikev2` never answers a peer's rekey of an SA it started, so IKE goes to strongSwan. BGP and BFD run over every tunnel type; OSPF not over WireGuard; an underlay VRF works except for WireGuard; the CGNAT needs `bpa bypass` for the overlay. | M |
 | **SD-WAN 2: tunnel interfaces and underlay/overlay VRFs** - [#626](https://github.com/andrediashexa/hexarouting/issues/626), open | The object every VPN and the routing inside it hang on. | M |
 | **SD-WAN 3: WireGuard** - [#627](https://github.com/andrediashexa/hexarouting/issues/627), open | Prisma, RouterOS 7 and Linux peers. | M |
 | **SD-WAN 4: IPsec IKEv2, route-based** - [#628](https://github.com/andrediashexa/hexarouting/issues/628), open | Third-party peers; changes the dataplane image. | L |

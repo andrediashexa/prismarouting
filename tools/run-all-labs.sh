@@ -369,6 +369,11 @@ boot-iso:the release gate runs this, against a tag
 install-iso:the release gate runs this, against a tag
 bfd-measure:a measurement and not a pass or fail: it sweeps BFD intervals for docs/bfd.md and takes about fifteen minutes by design (#559). Run it deliberately: sh tools/lab.sh bfd-measure
 soak:hours of churn is the point of it (#30), and four minutes is its SHORTEST run. The longest lab here is about two minutes, and a suite that waited on this one would stop being run - which is how a suite loses the assertion instead of the lab losing it. Run it deliberately: sh tools/lab.sh soak, or sh tools/lab.sh soak 28800 for the eight hours it is for
+sdwan-engines:a measurement and not a pass or fail: Gbit/s and clocks per packet for WireGuard and ESP per crypto engine, for docs/sdwan.md (#625), about seven minutes. Run it deliberately: sh tools/lab.sh sdwan-engines
+sdwan-ike:a measurement and not a pass or fail: VPP's ikev2 plugin against strongSwan, row by row, for docs/sdwan.md (#625), about fifteen minutes. Run it deliberately: sh tools/lab.sh sdwan-ike
+sdwan-chr:a measurement and not a pass or fail: VPP against MikroTik RouterOS 7 (CHR, downloaded from mikrotik.com into /var/cache/prisma/sdwan), for docs/sdwan.md (#625), about twenty-five minutes. Run it deliberately: sh tools/lab.sh sdwan-chr
+sdwan-routing:a measurement and not a pass or fail: BGP, BFD and OSPF over each tunnel type through linux_cp, underlay in table 0 and in a VRF, for docs/sdwan.md (#625). Run it deliberately: sh tools/lab.sh sdwan-routing
+sdwan-cgnat:a measurement and not a pass or fail: what the CGNAT on the WAN does to a tunnel and to the traffic inside it, for docs/sdwan.md (#625). Run it deliberately: sh tools/lab.sh sdwan-cgnat
 bench3vm:a measurement bench that installs the released ISO and boots three machines (#475): about ten minutes with its disks cached, a quarter of an hour the first time, and its numbers are the point. Run it deliberately: sh tools/lab.sh bench3vm, and sh tools/lab.sh bench3vm off to watch it go red
 "
 
