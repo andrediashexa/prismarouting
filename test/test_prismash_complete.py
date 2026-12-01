@@ -8199,7 +8199,12 @@ for _l, _want in (("tunnel mode vxlan",
                    "expected: tunnel protection ipsec"),
                   ("tunnel wireguard keepalive 0",
                    "expected: tunnel wireguard keepalive <1-65535>"),
-                  ("tunnel source nowhere", "expected: tunnel source"),
+                  # #631: a word that is no address is an interface's
+                  # name now (`tunnel source <interface>`), refused at
+                  # commit check when the configuration has no such one;
+                  # a prefix is still refused where it is typed.
+                  ("tunnel source 10.0.0.0/8", "expected: tunnel source"),
+                  ("tunnel source tun1", "a tunnel's source is a port"),
                   ("tcp-mss 100", "expected: tcp-mss <536-9000>")):
     sh = shell_with_frr()
     sh.feed("configure")

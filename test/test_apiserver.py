@@ -299,6 +299,24 @@ check(len(I) == 1 and I[0]["name"] == "pg0" and I[0]["admin_up"] and I[0]["link_
 check(A.link_speed_bps(0xFFFFFFFF) == 0 and A.link_speed_bps(None) == 0
       and A.link_speed_bps("x") == 0 and A.link_speed_bps(1_000_000) == 10 ** 9,
       "link_speed_bps: VPP's unknown speed (~0 kbps) and garbage are 0, a known one in bits (#545)")
+# #631: the leased address back in ListInterfaces' addresses, first, and
+# the lease as DhcpLease's fields. Mutation shown red: the address put in
+# twice when the configuration already says it.
+_lease = {"interface": "w1", "state": "bound", "address": "192.0.2.9/24",
+          "router": "192.0.2.1", "server": "192.0.2.1", "dns": ["192.0.2.53"],
+          "lease_seconds": 120, "renewal_seconds": 60,
+          "expires_in_seconds": 99, "distance": 10, "preferred": True,
+          "followed_by": ["tun0"]}
+check(A.lease_first(["2001:db8::1/64"], _lease)
+      == ["192.0.2.9/24", "2001:db8::1/64"]
+      and A.lease_first(["192.0.2.9/24"], _lease) == ["192.0.2.9/24"]
+      and A.lease_first(["10.0.0.1/24"], None) == ["10.0.0.1/24"]
+      and A.lease_first([], dict(_lease, address="")) == [],
+      "lease_first: the leased address first, once, when there is one")
+check(A.lease_pb_fields(None) is None
+      and A.lease_pb_fields(_lease) == {k: v for k, v in _lease.items()
+                                        if k != "interface"},
+      "lease_pb_fields: DhcpLease's fields, and none with no client")
 check(I[0]["speed_bps"] == 10_000_000_000,
       f"the link speed in bits a second, from the dataplane's kbps (#533): {I[0]['speed_bps']}")
 check(A.interfaces_of(sh, ["other"]) == [], "only the interfaces asked for")

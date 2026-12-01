@@ -3975,7 +3975,11 @@ def new_tunnel() -> dict:
     import ipsec
     t = {"mode": "", "source": "", "destination": "", "underlay": 0,
          "port": 0, "private": "", "peer": "", "peer_port": 0,
-         "allowed": [], "keepalive": 0, "psk": ""}
+         "allowed": [], "keepalive": 0, "psk": "",
+         # `tunnel source <interface>` (#631): the interface whose address
+         # the source is; `source` is then what it resolved to at the last
+         # commit, and the address the dataplane holds.
+         "source_if": ""}
     # IPsec's (#628), empty the same way on every other tunnel.
     t.update(ipsec.new_ipsec())
     return t
@@ -4019,11 +4023,25 @@ def tunnel_statement(tunnel: dict, w) -> str:
     if what in ("source", "destination"):
         if neg:
             tunnel[what] = ""
+            if what == "source":
+                tunnel["source_if"] = ""
             return ""
         addr = _tunnel_address(val[0]) if len(val) == 1 else None
+        if addr is None and what == "source" and len(val) == 1:
+            # An interface's name (#631): the source follows its address.
+            why = tunnel_source_if_error(val[0])
+            if why:
+                return why
+            tunnel["source"], tunnel["source_if"] = "", val[0]
+            return ""
         if addr is None:
+            if what == "source":
+                return ("expected: tunnel source <address|interface>, one "
+                        "unicast address or an interface's name")
             return f"expected: tunnel {what} <address>, one unicast address"
         tunnel[what] = addr
+        if what == "source":
+            tunnel["source_if"] = ""
         return ""
     if what == "underlay" and val[:1] == ["vrf"]:
         if neg:
@@ -4141,7 +4159,7 @@ def tunnel_error(tunnel: dict):
     if tunnel.get("mode") == "ipsec":
         # The far end is the SA's, not the interface's: a hub's tunnel to a
         # branch behind NAT or on a dynamic address has no destination.
-        if not tunnel.get("source"):
+        if not tunnel_has_source(tunnel):
             return ("no tunnel source",
                     "an IPsec tunnel is created with its source, the "
                     "address IKE listens on")
@@ -4151,7 +4169,8 @@ def tunnel_error(tunnel: dict):
                 return why
         return ipsec.ipsec_error(tunnel)
     missing = [w for w in ("mode", "source", "destination")
-               if not tunnel.get(w)]
+               if not (tunnel_has_source(tunnel) if w == "source"
+                       else tunnel.get(w))]
     if missing:
         return (f"no tunnel {missing[0]}",
                 "a tunnel is created with its mode, its source and its "
@@ -4161,7 +4180,12 @@ def tunnel_error(tunnel: dict):
 
 
 def _tunnel_ends_error(tunnel: dict):
-    """(verdict, prose) when the two ends cannot be one tunnel, or None."""
+    """(verdict, prose) when the two ends cannot be one tunnel, or None.
+    A source that is an interface's and has not resolved yet (#631) has
+    nothing to compare: the commit resolves it first, and says when it
+    cannot."""
+    if not tunnel.get("source"):
+        return None
     src = ipaddress.ip_address(tunnel["source"])
     dst = ipaddress.ip_address(tunnel["destination"])
     if src.version != dst.version:
@@ -4185,7 +4209,8 @@ def wireguard_error(tunnel: dict):
     missing = [w for w, k in (("source", "source"),
                               ("wireguard private-key", "private"),
                               ("wireguard peer-public-key", "peer"))
-               if not tunnel.get(k)]
+               if not (tunnel_has_source(tunnel) if k == "source"
+                       else tunnel.get(k))]
     if missing:
         return (f"no tunnel {missing[0]}",
                 "a WireGuard tunnel is created with its source, its private "
@@ -4216,15 +4241,15 @@ def tunnel_twins(tunnels: dict) -> list:
     for name in sorted(tunnels, key=lambda n: int(n[3:]) if is_number(n[3:])
                        else 0):
         t = tunnels[name]
-        if not t.get("mode") or not t.get("source"):
+        if not t.get("mode") or not tunnel_has_source(t):
             continue
         if t["mode"] == "ipsec":
             # An IPsec interface has no ends in the dataplane: its SAs
             # carry them, so two never collide there (#628). The IKE
             # daemon's own twins are ipsec.ipsec_twins().
             continue
-        keys = [(t["mode"], t["source"], t.get("destination"),
-                 int(t.get("underlay") or 0))]
+        keys = [(t["mode"], t.get("source") or t.get("source_if"),
+                 t.get("destination"), int(t.get("underlay") or 0))]
         if t["mode"] == "wireguard":
             # A WireGuard tunnel is keyed by what the dataplane demultiplexes
             # on instead: its UDP port - measured, VPP 26.06 took a second
@@ -4246,10 +4271,13 @@ def tunnel_twins(tunnels: dict) -> list:
 
 
 def tunnel_overhead(tunnel: dict) -> int:
-    """The bytes `tunnel` adds to every packet, 0 while it is incomplete."""
-    if not tunnel.get("mode") or not tunnel.get("source"):
+    """The bytes `tunnel` adds to every packet, 0 while it is incomplete.
+    The family is the source's, else - an interface's source not resolved
+    yet (#631) - the destination's, else IPv4."""
+    if not tunnel.get("mode") or not tunnel_has_source(tunnel):
         return 0
-    family = 6 if ":" in tunnel["source"] else 4
+    ends = tunnel.get("source") or tunnel.get("destination") or ""
+    family = 6 if ":" in ends else 4
     extra = IPSEC_TRANSPORT_OVERHEAD if tunnel.get("protection") == "ipsec" \
         else 0
     return TUNNEL_OVERHEAD.get((tunnel["mode"], family), 0) + extra
@@ -4275,8 +4303,11 @@ def tunnel_dataplane(tunnel: dict) -> dict:
     # `protection` stays: a GRE tunnel that gains or loses it is made again,
     # so that its protection - blocking, then negotiated - is never taken
     # off a tunnel that keeps carrying traffic.
+    # Nor the interface a source follows (#631): what the dataplane holds
+    # is the address it resolved to, and naming the interface that has it
+    # rebuilds nothing.
     out = {k: v for k, v in tunnel.items()
-           if k not in ipsec.IPSEC_WORDS.values()}
+           if k not in ipsec.IPSEC_WORDS.values() and k != "source_if"}
     if tunnel.get("mode") == "ipsec":
         out["source"] = out["destination"] = ""
     return out
@@ -4289,6 +4320,8 @@ def tunnel_source_held(cfg, tunnel: dict) -> bool:
     does not have - and sends from it: nothing answers what comes back.
     """
     src = tunnel.get("source")
+    if tunnel.get("source_if"):
+        return True        # followed, not held: tunnel_source_warnings()
     for name, addrs in cfg.addresses.items():
         if cfg.vrfs.get(name, 0) != int(tunnel.get("underlay") or 0):
             continue
@@ -4304,8 +4337,9 @@ def tunnel_lines(tunnel: dict) -> list:
     if tunnel.get("mode"):
         out.append(f" tunnel mode {tunnel['mode']}")
     for k in ("source", "destination"):
-        if tunnel.get(k):
-            out.append(f" tunnel {k} {tunnel[k]}")
+        v = tunnel.get("source_if") if k == "source" else ""
+        if v or tunnel.get(k):
+            out.append(f" tunnel {k} {v or tunnel[k]}")
     if tunnel.get("underlay"):
         out.append(f" tunnel underlay vrf {tunnel['underlay']}")
     # WireGuard's (#627), in the order an operator says them: this end, then
@@ -4321,6 +4355,274 @@ def tunnel_lines(tunnel: dict) -> list:
     # IPsec's (#628), the preshared key whole for the same reason.
     import ipsec
     out += ipsec.ipsec_lines(tunnel)
+    return out
+
+
+# ------------------------------------------------------------ a WAN (#631)
+#
+# A branch's links come with their addressing: a DHCP lease on one, an
+# address that changes on the next. Measured on VPP 26.06 with linux_cp
+# (lab/branch-wan.sh, docs/sdwan.md 2.3): the dataplane's own `dhcp` client
+# takes the lease on a dataplane interface, puts the address on it, and
+# lcp-sync carries the address to the Linux end; on a lease that changes it
+# swaps the address in both. Its default route it puts in the FIB itself, as
+# source DHCP, and two leases there are two equal paths with no preference -
+# so the route an operator can rank is the one this box hands FRR instead,
+# at the interface's distance (Shell.wan_routes), which linux_nl brings back
+# into the FIB as lcp-rt and which outranks source DHCP.
+
+#: The distance a lease's default route gets when nothing says otherwise.
+#: Cisco's: a route anybody configured - a static, BGP over a tunnel - wins
+#: over one a lease handed in, and two DHCP links need a distance each to
+#: say which is preferred (equal, they are two equal paths).
+DHCP_DISTANCE_DEFAULT = 254
+DHCP_DISTANCE_MIN, DHCP_DISTANCE_MAX = 1, 255
+DHCP_USAGE = ("ipv4 address dhcp | dhcp default-route distance "
+              f"<{DHCP_DISTANCE_MIN}-{DHCP_DISTANCE_MAX}>")
+
+
+def is_dhcp_statement(w) -> bool:
+    """Is `w` (a statement's words, `no` and all) one of an interface's
+    DHCP statements (#631): `ipv4 address dhcp` or `dhcp ...`?"""
+    v = w[1:] if w[:1] == ["no"] else w
+    return v[:3] == ["ipv4", "address", "dhcp"] or v[:1] == ["dhcp"]
+
+
+def dhcp_statement(dhcp: dict, iface: str, w) -> str:
+    """
+    One DHCP statement of interface `iface` (#631) into `dhcp` ({interface:
+    distance}); why it cannot be taken, or "". The same reader for a file
+    and for the prompt.
+
+    The distance is the lease's default route's, so it means nothing on an
+    interface that takes no lease: refused there rather than kept for a
+    statement that may never come. `no ipv4 address dhcp` takes both.
+    """
+    neg = w[:1] == ["no"]
+    v = w[1:] if neg else w
+    if v[:3] == ["ipv4", "address", "dhcp"]:
+        if len(v) != 3:
+            return f"expected: {DHCP_USAGE}"
+        if neg:
+            dhcp.pop(iface, None)
+        else:
+            dhcp.setdefault(iface, 0)
+        return ""
+    if neg and v[:2] in (["dhcp"], ["dhcp", "default-route"]) \
+            and (len(v) <= 2 or v[2:3] == ["distance"]):
+        if iface in dhcp:
+            dhcp[iface] = 0
+        return ""
+    if v[:3] != ["dhcp", "default-route", "distance"] or len(v) != 4 \
+            or not is_number(v[3]) \
+            or not DHCP_DISTANCE_MIN <= int(v[3]) <= DHCP_DISTANCE_MAX:
+        return f"expected: {DHCP_USAGE}"
+    if iface not in dhcp:
+        return ("dhcp default-route distance: this interface takes no "
+                "lease; 'ipv4 address dhcp' comes first")
+    n = int(v[3])
+    dhcp[iface] = 0 if n == DHCP_DISTANCE_DEFAULT else n
+    return ""
+
+
+def dhcp_lines(dhcp: dict, iface: str) -> list:
+    """The DHCP statements of `iface`'s block, in the order it carries
+    them; a distance at its default is not written, as everywhere here."""
+    if iface not in dhcp:
+        return []
+    out = [" ipv4 address dhcp"]
+    if dhcp[iface]:
+        out.append(f" dhcp default-route distance {dhcp[iface]}")
+    return out
+
+
+def dhcp_distance(dhcp: dict, iface: str) -> int:
+    """The distance `iface`'s lease's default route is given."""
+    return int(dhcp.get(iface) or DHCP_DISTANCE_DEFAULT)
+
+
+def dhcp_errors(cfg) -> list:
+    """
+    [(verdict, prose)] for each interface of `cfg` that cannot take a lease
+    as configured (#631), for `commit check`:
+
+    * a loopback or a tunnel: there is no link to ask on;
+    * an interface that also has an IPv4 address typed: the dataplane's
+      client puts the lease's address BESIDE the others and takes it away
+      at expiry, so which address the box answers from would depend on the
+      lease - an interface's IPv4 address is leased or typed, not both.
+    """
+    out = []
+    for name in sorted(cfg.dhcp):
+        if name in cfg.loopbacks or _is_tunnel(name) \
+                or _is_loopback(name):
+            what = "tunnel" if _is_tunnel(name) else "loopback"
+            out.append((f"interface {name}: ipv4 address dhcp on a {what}",
+                        "a lease is asked for on a link, and a " + what +
+                        " has none to ask on"))
+            continue
+        typed = [a for a in cfg.addresses.get(name, []) if ":" not in a]
+        if typed:
+            out.append((f"interface {name}: ipv4 address dhcp and "
+                        f"ipv4 address {typed[0]}",
+                        "an interface's IPv4 address is leased or typed, "
+                        "not both: the lease's would stand beside the "
+                        "typed one and go at its expiry"))
+    return out
+
+
+def is_pppoe_client_statement(w) -> bool:
+    """Is `w` `ipv4 address pppoe`, or its `no` (#631)?"""
+    return (w[1:] if w[:1] == ["no"] else w) == ["ipv4", "address", "pppoe"]
+
+
+def pppoe_client_statement(clients: set, iface: str, w) -> str:
+    """`ipv4 address pppoe` on `iface` into `clients`, or out with `no`.
+    Taken so that `commit check` can say why it is refused."""
+    if w[:1] == ["no"]:
+        clients.discard(iface)
+    else:
+        clients.add(iface)
+    return ""
+
+
+#: Why the box has no PPPoE client (#631), measured by
+#: lab/wan-pppoe-study.sh (docs/sdwan.md 2.3): pppd with rp-pppoe on the
+#: Linux end of a WAN's pair sent 3 PADIs and the server received none
+#: with the dataplane's `pppoe` plugin loaded - every box loads it, for the
+#: PPPoE server of #597 - in four arrangements; linux_cp refused the two
+#: ethertypes beside the plugin (-31); and with the plugin removed and
+#: linux_cp cross-connecting them, the session came up in Linux, ppp0 was
+#: no dataplane interface, and a route through it never reached the FIB.
+PPPOE_CLIENT_WHY = ("the dataplane has no PPPoE client: its pppoe plugin is "
+                    "the server's and takes PPPoE on every interface, and a "
+                    "client in Linux would carry none of the dataplane's "
+                    "traffic; put a modem or a router in front, and take "
+                    "the address by DHCP")
+
+
+def pppoe_client_errors(cfg) -> list:
+    """[(verdict, prose)] for each `ipv4 address pppoe` in `cfg` (#631),
+    for `commit check`: refused, with PPPOE_CLIENT_WHY."""
+    return [(f"interface {name}: ipv4 address pppoe is refused",
+             PPPOE_CLIENT_WHY) for name in sorted(cfg.pppoe_client)]
+
+
+def unresolved_source(name: str, v6=False) -> str:
+    """
+    The source tunnel `name` (tun<n>) is made from while the interface its
+    source follows has no address (#631): an address of 0.0.0.0/8 (RFC 1122,
+    "this network", never routed) or of 100::/64 (RFC 6666's discard
+    prefix), one per tunnel. Per tunnel, because the dataplane keys a GRE or
+    IPIP tunnel by its ends: measured on VPP 26.06, a second GRE tunnel from
+    0.0.0.0 to the same destination was refused -79 ("exists"), and from
+    0.0.0.1 and 0.0.0.2 both were made - two WANs' tunnels to one hub,
+    loaded at boot before either lease, would otherwise fail the load.
+    """
+    n = (int(name[3:]) if is_number(name[3:]) else 0) + 1
+    return f"100::{n:x}" if v6 else f"0.0.{n >> 8}.{n & 255}"
+
+
+def is_unresolved_source(addr: str) -> bool:
+    """Is `addr` no source yet: empty, or one unresolved_source() makes?"""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return True
+    if ip.version == 4:
+        return ip in ipaddress.ip_network("0.0.0.0/8")
+    return ip in ipaddress.ip_network("100::/64")
+
+
+def tunnel_has_source(tunnel: dict) -> bool:
+    """Does `tunnel` say where its source is: an address, or an interface
+    whose address it follows (#631)?"""
+    return bool(tunnel.get("source") or tunnel.get("source_if"))
+
+
+def tunnel_source_if_error(name: str):
+    """
+    Why `name` cannot be the interface a tunnel's source follows (#631), or
+    None. Anything that reads as an address or a prefix was meant as one
+    and is refused as one; a tunnel cannot carry another tunnel's outer
+    packets from its own address.
+    """
+    try:
+        ipaddress.ip_address(name)
+        return ("expected: tunnel source <address|interface>, one unicast "
+                "address or an interface's name")
+    except ValueError:
+        pass
+    try:
+        ipaddress.ip_network(name, strict=False)
+        return ("expected: tunnel source <address|interface>: a prefix is "
+                "neither")
+    except ValueError:
+        pass
+    if _is_tunnel(name):
+        return (f"tunnel source {name}: a tunnel's source is a port, a "
+                "VLAN, a bundle or a loopback, never another tunnel")
+    if name.startswith("<") or len(name) > 64:
+        return ("expected: tunnel source <address|interface>, one unicast "
+                "address or an interface's name")
+    return None
+
+
+def tunnel_source_address(tunnel: dict, prefixes) -> str:
+    """
+    The address `tunnel`'s source resolves to (#631), out of `prefixes`
+    ("a/len" strings, the interface's own): of the destination's family when
+    it has one, else IPv4 before IPv6; never a link-local IPv6 address,
+    which no far end can reach. "" when the interface holds none.
+    """
+    want = None
+    if tunnel.get("destination"):
+        want = 6 if ":" in tunnel["destination"] else 4
+    found = {4: [], 6: []}
+    for p in prefixes or []:
+        a = _tunnel_address(p.split("/")[0])
+        if a is None:
+            continue
+        ip = ipaddress.ip_address(a)
+        if ip.version == 6 and ip.is_link_local:
+            continue
+        found[ip.version].append(a)
+    for fam in ((want,) if want else (4, 6)):
+        if found[fam]:
+            return found[fam][0]
+    return ""
+
+
+def tunnel_sources(tunnels: dict) -> dict:
+    """{tun<n>: interface} for each tunnel of `tunnels` whose source
+    follows an interface (#631): what WAN_PATH keeps of them."""
+    return {n: t["source_if"] for n, t in sorted(tunnels.items())
+            if t.get("source_if")}
+
+
+def tunnel_source_errors(cfg) -> list:
+    """
+    [(verdict, prose)] for each tunnel of `cfg` whose source names an
+    interface it cannot follow (#631), for `commit check`: one the
+    configuration has no block for, or one with no address to follow -
+    neither typed nor leased.
+    """
+    out = []
+    names = cfg.interface_names()
+    for tname in sorted(cfg.tunnels, key=lambda n: int(n[3:])
+                        if is_number(n[3:]) else 0):
+        src = cfg.tunnels[tname].get("source_if")
+        if not src:
+            continue
+        if src not in names:
+            out.append((f"interface {tname}: its source {src} is not "
+                        "configured",
+                        "a tunnel's source follows an interface this "
+                        "configuration gives an address, typed or by DHCP"))
+        elif src not in cfg.dhcp and not cfg.addresses.get(src):
+            out.append((f"interface {tname}: {src} has no address to follow",
+                        f"give {src} an address, typed or 'ipv4 address "
+                        "dhcp', or name an address as the source"))
     return out
 
 
@@ -4575,6 +4877,18 @@ class Config:
         # `tcp-mss <n>` (#626): the MSS handshakes crossing the interface
         # are lowered to. Read back from the dataplane's clamp.
         self.tcp_mss: dict[str, int] = {}
+        # `ipv4 address dhcp` (#631): the interfaces whose IPv4 address,
+        # default route and resolvers come from a DHCP lease, each with the
+        # distance its `dhcp default-route distance` gives the lease's
+        # default route - 0 for none said, which is DHCP_DISTANCE_DEFAULT.
+        # Read back from the dataplane's DHCP clients and, for the distance,
+        # from WAN_PATH: VPP's client has no distance.
+        self.dhcp: dict[str, int] = {}
+        # `ipv4 address pppoe` (#631): a PPPoE client asked for, which this
+        # box refuses at `commit check` with the measurement - kept so the
+        # candidate shows what was typed, and never in a running
+        # configuration (pppoe_client_errors).
+        self.pppoe_client: set = set()
         # Virtual routers on an interface: name -> {vrid -> vr}, where a vr
         # is {"addresses": [...], "priority": int, "track": {ifname: dec}}.
         #
@@ -4803,6 +5117,12 @@ class Config:
             out.append(f" description {self.descriptions[ifname]}")
         for a in self.addresses.get(ifname, []):
             out.append(f" ipv{'6' if ':' in a else '4'} address {a}")
+        # Beside the addresses it stands for (#631), and never the leased
+        # address itself: that is the lease's, read back off the box, and
+        # saved it would pin one lease's answer into the file.
+        out += dhcp_lines(self.dhcp, ifname)
+        if ifname in self.pppoe_client:
+            out.append(" ipv4 address pppoe")
         if ifname in self.admin_down:
             out.append(" shutdown")
         if ifname in self.mtus:
@@ -4984,7 +5304,8 @@ class Config:
                 | set(self.admin_down) | set(self.addresses) | set(self.vlans)
                 | set(self.vrfs) | set(self.macs) | set(self.linux_names)
                 | set(self.loopbacks) | set(self.bundles)
-                | set(self.tunnels) | set(self.tcp_mss)
+                | set(self.tunnels) | set(self.tcp_mss) | set(self.dhcp)
+                | self.pppoe_client
                 | set(self.ra_enabled) | set(self.pref64)
                 | set(self.vrrp) | set(self.interfaces) | self.declared)
 
@@ -5217,7 +5538,7 @@ class Config:
         out = copy.deepcopy(self)
         for d in (out.mtus, out.urpf, out.descriptions, out.addresses,
                   out.vlans, out.vrfs, out.macs, out.linux_names, out.pref64,
-                  out.vrrp, out.interfaces, out.tcp_mss):
+                  out.vrrp, out.interfaces, out.tcp_mss, out.dhcp):
             for name in [n for n in d if n in dep]:
                 del d[name]
         out.admin_down -= dep
@@ -5895,6 +6216,14 @@ class Config:
                                         "<parent>.<n>"))
                     else:
                         cfg.vlans[iface] = tag
+                elif is_pppoe_client_statement(w):
+                    # #631: taken, and refused at commit check.
+                    pppoe_client_statement(cfg.pppoe_client, iface, w)
+                elif is_dhcp_statement(w):
+                    # #631: the prompt's reader too (Shell.do_config).
+                    why = dhcp_statement(cfg.dhcp, iface, w)
+                    if why:
+                        cfg.unknown.append((lineno, s, why))
                 elif w[0] in ("ipv4", "ipv6") and w[1:2] == ["address"] \
                         and len(w) > 2:
                     why = _address_family_error(w[0], w[2])
@@ -6636,10 +6965,10 @@ class Config:
         """
         for d in (self.addresses, self.mtus, self.urpf, self.descriptions,
                   self.interfaces, self.linux_names, self.tcp_mss, self.macs,
-                  self.vrfs, self.pref64, self.vrrp):
+                  self.vrfs, self.pref64, self.vrrp, self.dhcp):
             d.pop(name, None)
         for st in (self.admin_down, self.ra_enabled, self.declared,
-                   self.soft_pairs):
+                   self.soft_pairs, self.pppoe_client):
             st.discard(name)
 
     def tunnels_rebuilt(self, other: "Config") -> list:
@@ -6816,6 +7145,14 @@ class Config:
                       if k not in self.tunnels or k in rebuilt}
         tunnel_del = {k: v for k, v in self.tunnels.items()
                       if k not in other.tunnels or k in rebuilt}
+        # DHCP clients (#631): added and removed. One whose interface moves
+        # between tables is removed before the move and added after it: the
+        # dataplane refuses to move an interface holding an address (-114),
+        # and the lease's is one.
+        dhcp_add = {k: v for k, v in other.dhcp.items()
+                    if k not in self.dhcp or k in vrf_set}
+        dhcp_del = sorted(k for k in self.dhcp
+                          if k not in other.dhcp or k in vrf_set)
         mss_set = {k: v for k, v in other.tcp_mss.items()
                    if self.tcp_mss.get(k) != v}
         mss_del = sorted(k for k in self.tcp_mss if k not in other.tcp_mss)
@@ -6947,6 +7284,14 @@ class Config:
             != _ipsec_conf(other.tunnels),
             "mss_set": mss_set,
             "mss_del": mss_del,
+            "dhcp_add": dhcp_add,
+            "dhcp_del": dhcp_del,
+            # A distance is FRR's route, not the client: one flag, and the
+            # routes are handed over again (Shell.wan_sync).
+            "dhcp_changed": self.dhcp != other.dhcp,
+            # Where each tunnel's source follows (#631), written whole.
+            "tunnel_sources_changed": tunnel_sources(self.tunnels)
+            != tunnel_sources(other.tunnels),
             "lcp_set": lcp_set,
             "lcp_del": lcp_del,
             "subif_add": subif_add,

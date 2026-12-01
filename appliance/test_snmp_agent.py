@@ -998,6 +998,21 @@ check(not any(".254.128." in o for o in _ip)
       and not any(o.endswith(".10.0.0.9") for o in _ip),
       "no link-local address, and no tap")
 check(len(agent.ip_rows({}, {})) == 2, "no address: the two scalars alone")
+# #631: a leased address. Mutations shown red: origin left manual for it;
+# the lease read off a client that is not installed.
+_leased = agent.parse_dhcp_leased(
+    "[0] pg0 state DHCP_BOUND installed 1 addr 100.64.3.254/22 gw 100.64.0.1"
+    " server 100.64.0.1\n[1] pg1 state DHCP_REQUEST installed 0 addr "
+    "10.9.9.9/24\n")
+check(_leased == {"100.64.3.254"}, f"parse_dhcp_leased: {_leased}")
+_ip = {o: (t, v) for o, t, v in agent.ip_rows(_px, {"pg0": 7, "tap1": 9},
+                                              _leased)}
+check(_ip.get(f"{I}.34.1.6.1.4.100.64.3.254") == ("integer", 4)
+      and _ip.get(f"{I}.34.1.11.1.4.100.64.3.254") == ("integer", 2)
+      and _ip.get(f"{I}.32.1.5.7.1.4.100.64.0.0.22") == ("integer", 4),
+      "a leased address: origin dhcp, storage volatile, its prefix dhcp")
+check(_ip.get(f"{I}.34.1.6.2.16.32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.1")
+      == ("integer", 2), "a typed one beside it stays manual")
 # Every column served is one IP-MIB defines, with the type it declares.
 _IM = open(os.path.join(os.path.dirname(AGENT), "..", "test", "mibs",
                         "IP-MIB.txt")).read()

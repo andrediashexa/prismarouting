@@ -90,7 +90,15 @@ from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
                     VRRP_PRIORITY_DEFAULT,
                     VRRP_DECREMENT_MIN, VRRP_DECREMENT_MAX,
                     vrrp_statement, vrrp_remove, vrrp_pair_findings,
-                    vrrp_problems, vrrp_track_findings)
+                    vrrp_problems, vrrp_track_findings,
+                    DHCP_DISTANCE_DEFAULT, DHCP_DISTANCE_MIN,
+                    DHCP_DISTANCE_MAX, is_dhcp_statement, dhcp_statement,
+                    dhcp_distance, dhcp_errors, tunnel_source_address,
+                    is_pppoe_client_statement, pppoe_client_statement,
+                    unresolved_source, is_unresolved_source,
+                    pppoe_client_errors,
+                    tunnel_source_errors, tunnel_sources)
+import wan
 import doors
 import cpuview
 import tuneadvice
@@ -100,6 +108,7 @@ import aaa as aaa_mod
 import pppoe as pppoe_mod
 import pppoetrail
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
+                    RESOLV_CONF, DNS_OWNED,
                     hostname_error, HOSTNAME_DEFAULT,
                     can_anyone_log_in, can_anyone_configure, redact,
                     identity_redact,
@@ -1951,7 +1960,7 @@ def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False, wg=None,
     """
     import ipsec
     out = [f"  {name}  {tunnel_kind(tunnel)}",
-           f"    source        {tunnel.get('source') or '-'}",
+           f"    source        {tunnel_source_row(tunnel)}",
            f"    destination   {tunnel.get('destination') or '-'}"
            + (": any peer that authenticates"
               if ipsec.protected(tunnel) and not tunnel.get("destination")
@@ -1993,6 +2002,46 @@ def tunnel_rows(name, tunnel, state=None, mss=0, cgnat=False, wg=None,
         out.append("                  unless the pool has 'bypass "
                    "destination <far side>'")
     return out
+
+
+def dhcp_rows(r) -> list:
+    """
+    `show dhcp client`'s rows for one lease (#631), from a dhcp_data() row:
+    what it holds, from whom, until when, and what its default route is
+    worth beside the others.
+    """
+    state = {"bound": "bound", "discover": "asking: no lease",
+             "request": "asking for its lease"}.get(r["state"], r["state"])
+    out = [f"  {r['interface']}  {state}",
+           f"    address       {r['address'] or '-'}"]
+    if r["router"]:
+        out.append(f"    router        {r['router']}, default route at "
+                   f"distance {r['distance']}"
+                   + (", preferred" if r["preferred"] else ""))
+    else:
+        out.append(f"    router        - (distance {r['distance']})")
+    out.append(f"    server        {r['server'] or '-'}")
+    out.append(f"    resolvers     {', '.join(r['dns']) or '-'}")
+    if r["address"]:
+        out.append(f"    lease         {r['lease_seconds']} s, renewed at "
+                   f"{r['renewal_seconds']} s, expires in "
+                   f"{r['expires_in_seconds']} s")
+    if r["followed_by"]:
+        out.append(f"    followed by   {', '.join(r['followed_by'])}")
+    return out
+
+
+def tunnel_source_row(tunnel) -> str:
+    """
+    `show tunnel`'s source (#631): the address, and when it follows an
+    interface, which - or that it waits for that interface's address.
+    """
+    src, iface = tunnel.get("source") or "", tunnel.get("source_if") or ""
+    if not iface:
+        return src or "-"
+    if is_unresolved_source(src):
+        return f"none yet: follows {iface}, which has no address"
+    return f"{src}, {iface}'s, followed"
 
 
 def wireguard_rows(tunnel, wg):
@@ -2559,6 +2608,9 @@ ARG_LIMIT = "<0-4294967295>"
 # nothing and says so, rather than hanging or raising: a VTY that cannot be
 # used while the dataplane is down is a VTY that cannot be used to fix it.
 ARG_INTERFACE = "<interface>"
+#: A tunnel's source (#631): an address, or the interface whose address it
+#: follows - the interface first, so its names complete (DYNAMIC).
+ARG_TUNNEL_SOURCE = "<interface> | <A.B.C.D | X:X::X:X>"
 #: The same names, where typing one the box has NOT got is how an interface is
 #: made (#406). Two shapes do that: `<parent>.<tag>` creates a VLAN
 #: sub-interface and `loop<n>` creates a loopback, and both worked for
@@ -2877,6 +2929,11 @@ SHOW = {
     # #626: what each tunnel is and costs, an unencrypted one said as such.
     "tunnel": ("tunnels: kind, ends, tables, and whether they encrypt",
                {ARG_TUNNEL: ("only this tunnel", None)}),
+    # #631: a branch's WAN, each lease as the dataplane's client holds it.
+    "dhcp": ("DHCP on the dataplane's interfaces", {
+        "client": ("each lease: address, router, server, resolvers, expiry "
+                   "and the distance of its default route",
+                   {ARG_INTERFACE: ("only this interface", None)})}),
     # #628: the IPsec tunnels' IKE and CHILD SAs, and the certificates.
     "ipsec": ("IPsec tunnels: each one's IKE SA, peer, SAs and last failure",
               {"pki": ("the certificates and CAs this box holds; never a "
@@ -3242,8 +3299,11 @@ INTERFACE_BLOCK = {
             # #628: negotiated by IKEv2, with any vendor.
             "ipsec": ("IPsec, IKEv2 with a preshared key or certificates; "
                       "no destination waits for any peer", None)}),
-        "source": ("this box's end: the outer packets' source address",
-                   "<A.B.C.D | X:X::X:X>"),
+        # An interface's name (#631): the source is whatever address it
+        # holds, and the tunnel follows a lease that changes it.
+        "source": ("this box's end: the outer packets' source address, or "
+                   "an interface whose address it follows",
+                   ARG_TUNNEL_SOURCE),
         "destination": ("the far end's address", "<A.B.C.D | X:X::X:X>"),
         "underlay": ("where the outer packets are routed", {
             "vrf": ("the table the outer packets use, apart from the one "
@@ -3311,8 +3371,18 @@ INTERFACE_BLOCK = {
         "inside": ("subscribers arrive here", None),
         "outside": ("translated traffic leaves here", None)}),
     "ipv4": ("IPv4 addressing", {
-        "address": ("an address on this interface, may repeat", ARG_PREFIX),
+        # `dhcp` (#631): the address, the default route and the resolvers
+        # from a lease, by the dataplane's own DHCP client.
+        "address": ("an address on this interface, may repeat; 'dhcp' "
+                    "takes one from a lease", ARG_PREFIX + " | dhcp"),
     }),
+    # The lease's default route (#631): what it is worth beside the others.
+    "dhcp": ("what this interface's DHCP lease is worth", {
+        "default-route": ("the default route the lease gives", {
+            "distance": ("its distance; unset is "
+                         f"{DHCP_DISTANCE_DEFAULT}, so any route "
+                         "configured wins; the lower wins",
+                         f"<{DHCP_DISTANCE_MIN}-{DHCP_DISTANCE_MAX}>")})}),
     "ip": ("routing-protocol settings FRR owns on this interface", {
         "ospf": ("OSPF on this interface", OSPF_INTERFACE),
         "router": ("join a routing instance", {
@@ -3391,6 +3461,7 @@ INTERFACE_DATAPLANE = (
     ("load-balance",),
     ("tunnel",),
     ("tcp-mss",),
+    ("dhcp",),
     ("cgnat",),
     ("ipv6", "nd", "suppress-ra"),
     ("ipv6", "nd", "nat64"),
@@ -3450,7 +3521,8 @@ def block_without(words):
 
 PORT_BLOCK = block_without(BUNDLE_ONLY + TUNNEL_ONLY)
 BUNDLE_BLOCK = block_without(TUNNEL_ONLY)
-TUNNEL_BLOCK = block_without(BUNDLE_ONLY)
+#: A tunnel takes no lease (#631): there is no link under it to ask on.
+TUNNEL_BLOCK = block_without(BUNDLE_ONLY + ("dhcp",))
 
 
 def created_by_naming(name):
@@ -4328,6 +4400,10 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "loopback_add", "loopback_del", "lcp_set", "lcp_del",
                "bundle_add", "bundle_del", "member_add", "member_del",
                "tunnel_add", "tunnel_del", "mss_set", "mss_del",
+               # A branch's WAN (#631): a lease's client, its route's
+               # distance, a tunnel's source that follows an interface.
+               "dhcp_add", "dhcp_del", "dhcp_changed",
+               "tunnel_sources_changed",
                "mac_set", "ra_on", "ra_off")
 
 
@@ -9578,9 +9654,21 @@ class Frr:
         # `snmp enabled`, and read back as routing it would be saved into the
         # routing an operator typed and shown as if they had. `hostname` is
         # the same since #516: it follows the box's `hostname`.
-        return [l.rstrip() for l in out.splitlines()
-                if l.strip() and not l.startswith(skip)
-                and l.strip() != "agentx" and not l.startswith("hostname ")]
+        # And a DHCP lease's default route (#631) is the lease's, written
+        # by the box at the distance the interface says: read back as
+        # routing it would be saved as an operator's static route.
+        return wan.strip_lease_routes(
+            [l.rstrip() for l in out.splitlines()
+             if l.strip() and not l.startswith(skip)
+             and l.strip() != "agentx" and not l.startswith("hostname ")])
+
+    def lease_routes(self) -> dict:
+        """The lease routes FRR holds now (#631), wan.lease_routes_in()'s
+        shape; {} when FRR cannot be asked."""
+        rc, out = self.show("show running-config")
+        if rc:
+            return {}
+        return wan.lease_routes_in(out.splitlines())
 
     def drop_empty_bfd(self, handed):
         """
@@ -9694,6 +9782,11 @@ class Frr:
         # All of them, so it sees nothing to change.
         if not any(l.startswith("hostname ") for l in lines):
             lines = self.hostname_lines() + list(lines)
+        # Carried, as the two above are (#631): the default routes DHCP
+        # leases gave are the box's, written by Shell.wan_sync(), and
+        # frr-reload would take every one of them away at each commit -
+        # the branch's way out gone until the watcher's next pass.
+        lines = wan.carry(lines, self.lease_routes())
         # A directory of our own, per run, and every path frr-reload writes to
         # pointed into it - because with --reload it writes to two places that
         # belong to FRR and not to the account applying the change (#186):
@@ -10763,6 +10856,13 @@ class Shell:
         cfg.bundles = self.device_bundles()
         cfg.tunnels = self.device_tunnels()
         cfg.tcp_mss = self.device_tcp_mss()
+        # The leases (#631): the clients are configuration and the addresses
+        # they leased are not - read back as `ipv4 address`, `save` would
+        # pin one lease's answer into the file and the next boot would type
+        # it beside the lease. And each tunnel's source that follows an
+        # interface, from what the commit kept: the dataplane holds the
+        # address it resolved to.
+        self.read_wan_config(cfg)
         cfg.admin_down = self.device_admin_down()
         cfg.ra_enabled = self.device_ra_enabled()
         cfg.vrrp = self.device_vrrp()
@@ -11291,6 +11391,311 @@ class Shell:
         return {name: list(info["addresses"])
                 for name, info in found.items()
                 if info["addresses"] and name != "local0"}
+
+    def device_dhcp(self) -> dict:
+        """
+        The dataplane's DHCP clients (#631), {interface: lease} as
+        wan.parse_clients() reads `show dhcp client verbose`; {} when it
+        cannot be asked. A client is on an interface whatever its lease.
+        """
+        rc, out = self.dp.run("show dhcp client verbose")
+        if rc != 0:
+            return {}
+        return wan.parse_clients(out)
+
+    def read_wan_config(self, cfg, leases=None):
+        """
+        Into `cfg` (a running configuration being read): its DHCP clients
+        with their distances, its leased addresses taken back out of
+        `cfg.addresses`, and the interface each tunnel's source follows
+        (#631). A distance or a source WAN_PATH keeps for an interface the
+        dataplane has no client on, or a tunnel it has not got, is a
+        leftover and is not reported.
+        """
+        leases = self.device_dhcp() if leases is None else leases
+        kept = wan.read_wan()
+        cfg.dhcp = {n: int(kept["dhcp"].get(n) or 0) for n in leases}
+        for n, lease in leases.items():
+            have = cfg.addresses.get(n)
+            if have and lease.get("address") in have:
+                have.remove(lease["address"])
+                if not have:
+                    cfg.addresses.pop(n)
+        for tname, iface in kept["sources"].items():
+            if tname in cfg.tunnels:
+                cfg.tunnels[tname]["source_if"] = iface
+
+    def write_wan_config(self, target) -> bool:
+        """WAN_PATH from `target` (#631), whole, under the configuration's
+        umask: the distances and the sources the dataplane cannot hold."""
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            os.makedirs(os.path.dirname(wan.WAN_PATH), exist_ok=True)
+            tmp = wan.WAN_PATH + ".new"
+            with open(tmp, "w") as f:
+                f.write(wan.wan_text(
+                    target.dhcp, tunnel_sources(target.tunnels),
+                    target.vrfs, {t: n for n, t in
+                                  target.vrf_devices.items()}))
+            os.replace(tmp, wan.WAN_PATH)
+        except OSError as e:
+            self.err_prose("what the WAN needs kept could not be written",
+                           f"{wan.WAN_PATH}: {e.strerror or e}")
+            return False
+        finally:
+            os.umask(old_umask)
+        return True
+
+    def set_dhcp_client(self, ifname, on) -> bool:
+        """
+        The dataplane's DHCP client on `ifname`, on or off (#631). It asks
+        with the box's hostname, so a lease shows whose it is on the
+        server, and with the broadcast flag set, so the server answers to
+        the broadcast address rather than to one the interface does not
+        hold yet (RFC 2131 4.1). Already there, or already gone, is the
+        state asked for.
+        """
+        idx = self.api.interface_index(ifname)
+        if idx is None:
+            return self._missing(ifname)
+        name = (self.sys.read_hostname() or HOSTNAME_DEFAULT)[:63]
+        # The client id, a u8[64] nothing here sets, written as vat2 takes
+        # it: vat2 refused the message without one ("Failed converting JSON
+        # to API") and crashed on an empty list; vppapi.encode() packs it as
+        # the bytes vpp_papi takes.
+        r = self.api_call("dhcp_client_config", {
+            "is_add": bool(on), "client": {
+                "sw_if_index": idx, "hostname": name, "id": "0x00",
+                "want_dhcp_event": False, "set_broadcast_flag": True,
+                "dscp": "IP_API_DSCP_CS0", "pid": 0}})
+        if r.state != vppapi.OK and not (
+                r.state == vppapi.REFUSED and not on):
+            self.err_dataplane(f"interface {ifname}: DHCP client: "
+                               f"{r.reason}")
+            return False
+        return True
+
+    def resolve_tunnel_sources(self, target, running):
+        """
+        Each tunnel of `target` whose source follows an interface (#631),
+        given the address that interface holds: a DHCP interface's from the
+        dataplane (the lease's), any other's from `target` (what is typed,
+        and about to be put there). With none, the address `running`'s
+        tunnel already has - a lease being renewed is not a tunnel to take
+        down - or, for a tunnel not made yet, config.unresolved_source():
+        the dataplane takes it and sends nothing anywhere from it (measured
+        in lab/branch-wan.sh for GRE, IPIP and WireGuard), so the tunnel,
+        its pair, its addresses and FRR's view of it exist from the commit,
+        and the follow makes it again from the address when one comes.
+        strongSwan is told %any (ipsec.local_addrs).
+        """
+        follow = {n: t for n, t in target.tunnels.items()
+                  if t.get("source_if")}
+        if not follow:
+            return
+        have = None
+        for name, t in sorted(follow.items()):
+            iface = t["source_if"]
+            if iface in target.dhcp:
+                if have is None:
+                    have = self.device_addresses()
+                prefixes = have.get(iface, [])
+            else:
+                prefixes = target.addresses.get(iface, [])
+            addr = tunnel_source_address(t, prefixes)
+            if not addr:
+                # Whatever the running tunnel holds, the unresolved source
+                # included: the same source is no rebuild, at every commit
+                # until a lease comes.
+                v6 = ":" in (t.get("destination") or "")
+                addr = ((running.tunnels.get(name) or {}).get("source")
+                        or unresolved_source(name, v6))
+            t["source"] = addr
+
+    def wan_warnings(self, target):
+        """
+        What `commit check` says of a branch's WAN that is not a refusal
+        (#631): a tunnel that waits for its interface's lease; a GRE or IPIP
+        tunnel following a lease, whose far end is told no new address; and
+        a lease in a table FRR has no VRF for, whose default route is not
+        given.
+        """
+        for name in sorted(target.tunnels, key=lambda n: int(n[3:])):
+            t = target.tunnels[name]
+            iface = t.get("source_if")
+            if not iface:
+                continue
+            if is_unresolved_source(t.get("source") or ""):
+                print(f"warning: interface {name}: no address on its "
+                      "source yet")
+                print_prose(f"{iface} holds none now; {name} is made, sends "
+                            "nothing, and is made again from the address "
+                            f"{iface} takes")
+            if iface in target.dhcp and t.get("mode") in ("gre", "ipip"):
+                print(f"warning: interface {name}: the far end is not told "
+                      "a new lease")
+                kind = "a GRE" if t["mode"] == "gre" else "an IPIP"
+                print_prose(f"{name} follows {iface}'s lease on this end; "
+                            f"{kind} far end has no way to learn the new "
+                            "address, and its 'tunnel destination' must be "
+                            "changed there; WireGuard and IPsec learn it")
+        tables = set(target.vrf_devices.values())
+        for name in sorted(target.dhcp):
+            table = int(target.vrfs.get(name, 0) or 0)
+            if table and table not in tables:
+                print(f"warning: interface {name}: the lease's default "
+                      "route is not given")
+                print_prose(f"{name} is in table {table}, which has no VRF "
+                            "device for FRR to route in; 'vrf <name> table "
+                            f"{table}' makes one")
+
+    def wan_sync(self, cfg=None, leases=None) -> bool:
+        """
+        FRR's lease routes made what the leases say (#631): one default
+        route per bound lease with a router, at its interface's distance,
+        through its Linux end, in its VRF; the routes of leases gone or
+        changed taken away first. `cfg` is a configuration just committed;
+        without one - the host's watcher - the distances are WAN_PATH's and
+        the tables the box's. False when FRR cannot be asked.
+        """
+        if not self.frr.available():
+            return False
+        leases = self.device_dhcp() if leases is None else leases
+        if cfg is None:
+            kept = wan.read_wan()
+            dhcp, vrfs, names = kept["dhcp"], kept["tables"], \
+                kept["vrf_names"]
+        else:
+            dhcp, vrfs = cfg.dhcp, cfg.vrfs
+            names = {t: n for n, t in cfg.vrf_devices.items()}
+        want = wan.route_lines(leases, dhcp, self.device_linux_names(), vrfs,
+                               names, DHCP_DISTANCE_DEFAULT)
+        for args in wan.route_changes(self.frr.lease_routes(), want):
+            self.frr.apply_lines(args)
+        return True
+
+    def wan_dns(self, leases, dhcp) -> bool:
+        """
+        /etc/resolv.conf made the preferred lease's resolvers (#631), unless
+        `dns server` owns the file (the configuration's resolvers are the
+        operator's word, and outrank any lease) or a link makes it somebody
+        else's. True when it was written.
+        """
+        iface, servers = wan.dns_servers(leases, dhcp, DHCP_DISTANCE_DEFAULT)
+        if not servers:
+            return False
+        path = self.sys.root + RESOLV_CONF
+        if os.path.islink(path):
+            return False
+        try:
+            with open(path) as f:
+                now = f.read()
+        except OSError:
+            now = ""
+        if now.split("\n", 1)[0] == DNS_OWNED:
+            return False
+        text = wan.resolv_text(iface, servers)
+        if now == text:
+            return False
+        try:
+            self.sys.files.write(path, text, mode=0o644, atomic=True)
+        except OSError:
+            return False
+        return True
+
+    def wan_tick(self, state, now=None, follow=None):
+        """
+        One pass of the host's watcher over the WAN (#631), every second
+        between its ticks: the leases read, what changed said in `show log`
+        (kind dhcp), the lease routes and the resolvers made what the leases
+        say, and the follow run when an interface a tunnel's source follows
+        changed address (wan.follow_trigger). Returns the state to keep.
+        Nothing is read on a box with no lease and no source to follow.
+        `follow` is the seam the suite hands in for the process.
+        """
+        now = time.time() if now is None else now
+        kept = wan.read_wan()
+        out = dict(state)
+        if not kept["dhcp"] and not kept["sources"]:
+            return out
+        leases = self.device_dhcp() if kept["dhcp"] else {}
+        seen = {n: {k: v.get(k, "") for k in ("address", "router", "server")}
+                for n, v in leases.items()}
+        before = state.get("leases")
+        evs = wan.lease_events(before, seen) if before is not None else []
+        said, out["held"] = wan.settle_events(state.get("held"), evs, now)
+        for ev in said:
+            sev, text = wan.event_text(ev)
+            events.record(events.make_event("dataplane", sev, text,
+                                            kind="dhcp", subject=ev["iface"]))
+        if before != seen or now - float(state.get("synced") or 0) >= 30:
+            # On a change, and every 30 s besides: FRR restarted, or a
+            # commit of somebody else's, may have taken a route away.
+            self.wan_sync(leases=leases)
+            self.wan_dns(leases, kept["dhcp"])
+            out["synced"] = now
+        out["leases"] = seen
+        go, fstate = wan.follow_trigger(state.get("follow") or {},
+                                        self.device_addresses()
+                                        if kept["sources"] else {},
+                                        kept["sources"], now)
+        if go:
+            rc = (follow or self.follow_wan_detached)()
+            fstate.update(at=now, failed=rc != 0)
+        out["follow"] = fstate
+        return out
+
+    # not a unit: it starts the product itself as a process
+    # (`prismash --follow-wan`); follow_wan() is held by
+    # test/test_prismash_units.py and the process by lab/branch-wan.sh.
+    def follow_wan_detached(self) -> int:
+        """
+        `prismash --follow-wan` in a process of its own (#631), as the
+        watcher's dataplane door runs `--reapply`: a fresh connection to a
+        dataplane that may have restarted since the watcher started, and a
+        failure that cannot take the watcher with it. Its exit status.
+        """
+        try:
+            p = subprocess.run([sys.executable, os.path.abspath(__file__),
+                                "--follow-wan"], capture_output=True,
+                               text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return 1
+        if p.returncode != 0:
+            print(f"watch-events: the WAN follow failed: "
+                  f"{(p.stdout + p.stderr).strip()[-300:]}", file=sys.stderr)
+        return p.returncode
+
+    def follow_wan(self) -> int:
+        """
+        `prismash --follow-wan` (#631): each tunnel whose source follows an
+        interface, made again from the address that interface holds now
+        when it differs from the one the tunnel has - by putting the
+        configuration in effect back (reapply), whose delta is then exactly
+        those tunnels: rebuilt (GRE, IPIP, WireGuard) or strongSwan's
+        configuration rewritten (IPsec). Said in `show log`. 0 when nothing
+        had to move or all of it did.
+        """
+        running = self.running_config()
+        sources = tunnel_sources(running.tunnels)
+        need = wan.follow_needed(sources, running.tunnels,
+                                 self.device_addresses())
+        if not need:
+            return 0
+        self.booting = True
+        self.reapply()
+        after = self.running_config().tunnels
+        rc = 0
+        for tname, (iface, addr) in sorted(need.items()):
+            got = (after.get(tname) or {}).get("source")
+            ok = got == addr
+            rc |= 0 if ok else 1
+            events.record(events.make_event(
+                "dataplane", "notice" if ok else "warning",
+                f"tunnel {tname} follows {iface} to {addr}" if ok else
+                f"tunnel {tname} could not follow {iface} to {addr}",
+                kind="dhcp", subject=tname))
+        return rc
 
     def device_ra_enabled(self) -> set:
         """
@@ -12952,21 +13357,36 @@ class Shell:
             return False
         return True
 
-    def delete_tunnel(self, ifname, tunnel):
+    def delete_tunnel(self, ifname, tunnel, running=None):
         """
         Remove a tunnel (#626). Already gone is the outcome asked for. Its
         linux_cp pair goes with it: measured, deleting a paired ipip0 or gre0
         took the pair off `show lcp` and the TUN device out of Linux.
+
+        A WireGuard tunnel's far-end routes are taken off FIRST, by the
+        addresses `running` (the configuration in effect) gives it (#631).
+        Measured in lab/branch-wan.sh: deleting the interface left
+        `10.255.2.2/32 via 10.255.2.2 if_index:4` in the FIB, its path
+        unresolved, and when three tunnels were made again in one commit
+        the new tun2 was given another index - so the old path stayed
+        beside the new one, both dropped, and tun2-output blackholed every
+        packet. A tunnel made again at its old index had hidden it.
         """
         idx = self.api.interface_index(ifname)
         if idx is None:
             return True
+        if tunnel["mode"] == "wireguard" and running is not None:
+            for a in running.addresses.get(ifname, []):
+                self.set_wireguard_far_end(ifname, a,
+                                           running.vrfs.get(ifname, 0), False)
         if tunnel["mode"] == "wireguard":
             # Its peer goes with it (wg_if_delete removes the interface's
             # peers), and so does its pair and the routes via the far end:
             # measured, after wireguard_interface_delete of a renamed and
             # paired tun3, `show lcp` had no pair, Linux no tun3, and the
-            # far end's /32 had left the table.
+            # far end's /32 had left the table - but not always: #631 found
+            # its path left behind, unresolved (the docstring above), so
+            # the route is taken off before this.
             r = self.api_call("wireguard_interface_delete",
                               {"sw_if_index": idx})
         elif tunnel["mode"] == "ipip":
@@ -13354,7 +13774,10 @@ class Shell:
                 continue
             spec = new_tunnel()
             spec["mode"] = "wireguard"
-            spec["source"] = _tunnel_address(str(i.get("src_ip", ""))) or ""
+            # 0.0.0.0 kept as such (#631): a source not resolved yet,
+            # which the next commit must not read as a change.
+            _src = str(i.get("src_ip", ""))
+            spec["source"] = _tunnel_address(_src) or _src
             spec["private"] = wg_key_text(i.get("private_key"))
             port = int(i.get("port") or 0)
             spec["port"] = 0 if port == WG_PORT_DEFAULT else port
@@ -14252,6 +14675,10 @@ class Shell:
         # refusals are said by the check, and stop an apply that was not
         # checked - `rollback`, `--load` - before anything is touched.
         list_refusals = target.resolve_pool_lists()
+        # Each tunnel's source that follows an interface, resolved to the
+        # address that interface holds now (#631), before the delta: a
+        # source that moved is then a tunnel rebuilt like any other.
+        self.resolve_tunnel_sources(target, running)
         d = running.delta_to(target)
         self.remap = []
         self.cutoff = []
@@ -14558,6 +14985,20 @@ class Shell:
                                    "give it a 'tunnel ipsec remote-id' of "
                                    "its own")
                     ok = False
+                # A branch's WAN (#631): a lease where there is no link or
+                # beside a typed address, a tunnel's source following an
+                # interface with nothing to follow, and an operator's route
+                # with the tag that marks a lease's.
+                for _why in (dhcp_errors(target)
+                             + pppoe_client_errors(target)
+                             + tunnel_source_errors(target)):
+                    self.err_prose(*_why)
+                    ok = False
+                _why = wan.route_tag_refusal(target.routing)
+                if _why:
+                    self.err_prose(*_why)
+                    ok = False
+                self.wan_warnings(target)
                 # And the LINUX side of a linux_cp pair the configuration
                 # creates, which is the third name in the same sentence and was
                 # the one still missing. `pairs` above is read from `show lcp`,
@@ -14575,6 +15016,7 @@ class Shell:
                 named |= set(target.mtus)
                 named |= set(target.urpf)
                 named |= set(target.addresses)
+                named |= set(target.dhcp)
                 named |= set(target.descriptions)
                 named |= set(target.admin_down)
                 # And the interface a virtual router sits on, which was the
@@ -16016,7 +16458,7 @@ class Shell:
         # address put on it below would answer nothing.
         for ifname, tunnel in d.get("tunnel_del", {}).items():
             if ifname in d.get("tunnel_add", {}) \
-                    and not self.delete_tunnel(ifname, tunnel):
+                    and not self.delete_tunnel(ifname, tunnel, running):
                 return False
         for ifname, tunnel in d.get("tunnel_add", {}).items():
             if not self.create_tunnel(ifname, tunnel):
@@ -16106,6 +16548,12 @@ class Shell:
         # addresses were back, by the device's removal or enslave_vrf_members,
         # and zebra could lose track of the prefix route that crossed with it
         # - remove_vrf_device() has what was measured.
+        # DHCP clients removed (#631), before an interface moves between
+        # tables: the lease's address goes with the client, and the
+        # dataplane will not move an interface that holds one (-114).
+        for ifname in d.get("dhcp_del", []):
+            if not self.set_dhcp_client(ifname, False):
+                return False
         vrfdev = bool(target.vrf_devices or running.vrf_devices)
         if vrfdev and not self.make_vrf_devices(d, target, running):
             return False
@@ -16143,6 +16591,12 @@ class Shell:
                     if not self.set_wireguard_far_end(
                             ifname, a, target.vrfs.get(ifname, 0), on):
                         return False
+        # DHCP clients added (#631), once the interface is in its table:
+        # the lease comes seconds later, and the host's watcher
+        # (wan_tick) is what installs its route and follows its address.
+        for ifname in d.get("dhcp_add", {}):
+            if not self.set_dhcp_client(ifname, True):
+                return False
 
         # Read once, for set_address() to consult while it applies addresses.
         self._ra_enabled_now = target.ra_by_dataplane(read=False)
@@ -16338,7 +16792,7 @@ class Shell:
                 return False
         for ifname, tunnel in d.get("tunnel_del", {}).items():
             if ifname not in d.get("tunnel_add", {}) \
-                    and not self.delete_tunnel(ifname, tunnel):
+                    and not self.delete_tunnel(ifname, tunnel, running):
                 return False
 
         # `no mtu` puts the box's default back (#560). It used to print "the
@@ -16415,6 +16869,17 @@ class Shell:
                 d.get("tunnel_del"):
             if not self.write_ipsec(target.tunnels):
                 return False
+        # What the dataplane cannot hold of a WAN (#631): the distances and
+        # the interfaces sources follow. Then the leases' routes at the
+        # distances just committed, now rather than at the watcher's next
+        # pass: a distance changed is a preference changed.
+        if d.get("dhcp_changed") or d.get("tunnel_sources_changed") \
+                or (target.dhcp and (d["vrf_set"] or d.get("vrfdev_add")
+                                     or d.get("vrfdev_del"))):
+            if not self.write_wan_config(target):
+                return False
+        if d.get("dhcp_changed"):
+            self.wan_sync(target)
         return True
 
     def relay_pool_warnings(self, pools):
@@ -18669,6 +19134,9 @@ class Shell:
         # at its first reading in a run, not only hourly (#597,
         # eventwatch.trail_changes) - a restart, or a boot, says it at once.
         run = round(time.time(), 3)
+        # A branch's WAN (#631), every second between the ticks: a lease
+        # that changes is followed within a second, not ten.
+        wanst = {}
         while True:
             t0 = time.time()
             new, nxt = self.watch_tick(state, t0, force=once, run=run)
@@ -18684,6 +19152,7 @@ class Shell:
                 eventwatch.write_state(nxt)
             state = nxt
             self.watch_forward(fwd)
+            wanst = self.watch_wan(wanst)
             if once:
                 return new
             # The rest of the tick in slices, forwarding after each: an
@@ -18693,6 +19162,7 @@ class Shell:
                 left = eventwatch.TICK - (time.time() - t0)
                 sleep(max(0.5, min(eventfwd.FORWARD_EVERY, left)))
                 self.watch_forward(fwd)
+                wanst = self.watch_wan(wanst)
                 if left <= eventfwd.FORWARD_EVERY:
                     break
 
@@ -18740,6 +19210,22 @@ class Shell:
                 print(f"watch-events: BFD notifications failed: {e!r}",
                       file=sys.stderr)
         return after
+
+    def watch_wan(self, state):
+        """
+        One wan_tick() (#631), a failure taken as no pass and said once, as
+        watch_read_safe() takes a reading: the watcher records everything
+        else the box sees, and a malformed lease must not stop that.
+        """
+        try:
+            return self.wan_tick(state)
+        except Exception as e:     # noqa: BLE001 - see the docstring
+            said = self.__dict__.setdefault("_watch_said", set())
+            if "wan" not in said:
+                said.add("wan")
+                print(f"watch-events: the WAN pass failed: {e!r}",
+                      file=sys.stderr)
+            return state
 
     def watch_forward(self, fwd):
         """
@@ -20872,6 +21358,19 @@ class Shell:
                            "Linux pair")
             return True
 
+        # A lease (#631): config.dhcp_statement(), the reader a saved file
+        # goes through. Before the addresses, whose branch would take
+        # `dhcp` for a prefix and refuse it as one.
+        # A PPPoE client (#631): taken, so `commit check` can say why the
+        # box refuses it (config.PPPOE_CLIENT_WHY carries the measurement).
+        if iface and is_pppoe_client_statement(w):
+            pppoe_client_statement(self.candidate.pppoe_client, iface, w)
+            return True
+        if iface and is_dhcp_statement(w):
+            why = dhcp_statement(self.candidate.dhcp, iface, w)
+            if why:
+                self.err_prose("dhcp: not taken", why)
+            return True
         # Addresses are the device's: they belong to the packet path, and FRR
         # sees them only because linux_cp mirrors them onto the TAP.
         if iface and not neg and dp in ("ipv4 address", "ipv6 address"):
@@ -24160,6 +24659,9 @@ class Shell:
         if line.split()[:2] == ["show", "ipsec"]:
             self.show_ipsec(line.split()[2:])
             return
+        if line.split()[:3] == ["show", "dhcp", "client"]:
+            self.show_dhcp_client(line.split()[3:])
+            return
         if line.split()[:2] == ["show", "policy"]:
             self.show_policy(line.split()[2:])
             return
@@ -25130,13 +25632,25 @@ class Shell:
             print(f"    description {desc}")
         urpf = self.device_urpf().get(name)
         print(f"    urpf        {urpf or 'off'}")
+        # Its lease (#631), on the screen that answers "what is this port":
+        # whether the address above is typed or leased, and until when.
+        lease = self.device_dhcp().get(name)
+        if lease is not None:
+            if lease["address"]:
+                print(f"    dhcp        {lease['address']} from "
+                      f"{lease['server'] or '?'}, expires in "
+                      f"{lease['expires_in']} s")
+            else:
+                print("    dhcp        asking: no lease")
         # A tunnel's kind and ends (#626), its being unencrypted included.
         if _is_tunnel(name):
             t = self.device_tunnels().get(name)
             if t:
+                t["source_if"] = wan.read_wan()["sources"].get(name, "")
                 print(f"    tunnel      {tunnel_kind(t)}")
-                print(f"                {t['source']} to {t['destination']}"
-                      f", underlay vrf {t['underlay']}")
+                print(f"                {tunnel_source_row(t)} to "
+                      f"{t['destination'] or '-'}, underlay vrf "
+                      f"{t['underlay']}")
 
         rc, feat = self.dp.run(f"show interface features {name}")
         if rc == 0:
@@ -26653,6 +27167,10 @@ class Shell:
             tunnels = {n: t for n, t in tunnels.items() if n == name}
         if not tunnels:
             return []
+        # The interface a source follows (#631), what the commit kept.
+        for n, iface in wan.read_wan()["sources"].items():
+            if n in tunnels:
+                tunnels[n]["source_if"] = iface
         rc, out = self.dp.run("show interface")
         _, addr = self.dp.run("show interface addr")
         _, lcp = self.dp.run("show lcp")
@@ -26677,6 +27195,7 @@ class Shell:
             w = wg.get(n, {})
             rows.append({
                 "name": n, "mode": t["mode"], "source": t["source"],
+                "source_interface": t.get("source_if", ""),
                 "destination": t["destination"],
                 "underlay_vrf": int(t["underlay"] or 0),
                 "encrypted": tunnel_encrypted(t),
@@ -26799,6 +27318,50 @@ class Shell:
                                    r["tcp_mss"], r["cgnat_translates"],
                                    r["_wg"], r["_ike"]):
                 print(row)
+
+    def dhcp_data(self, name=""):
+        """
+        Each DHCP client the dataplane has (#631), as `show dhcp client` and
+        the API show it: the lease (wan.parse_clients), its default route's
+        distance, whether that route is the preferred one of the leases,
+        and the tunnels whose source follows the interface. Sorted by name;
+        `name` keeps one.
+        """
+        leases = self.device_dhcp()
+        if name:
+            leases = {n: v for n, v in leases.items() if n == name}
+        kept = wan.read_wan()
+        dist = {n: dhcp_distance(kept["dhcp"], n) for n in leases}
+        routed = [n for n, v in wan.bound(leases).items() if v["router"]]
+        best = min(routed, key=lambda n: (dist[n], n)) if routed else ""
+        rows = []
+        for n in sorted(leases):
+            v = leases[n]
+            rows.append({
+                "interface": n, "state": v["state"],
+                "address": v["address"], "router": v["router"],
+                "server": v["server"], "dns": list(v["dns"]),
+                "lease_seconds": int(v["lifetime"]),
+                "renewal_seconds": int(v["renewal"]),
+                "expires_in_seconds": int(v["expires_in"]),
+                "distance": dist[n], "preferred": n == best,
+                "followed_by": sorted(t for t, i in kept["sources"].items()
+                                      if i == n)})
+        return rows
+
+    def show_dhcp_client(self, args):
+        """`show dhcp client [<interface>]` (#631): dhcp_data(), by
+        dhcp_rows()."""
+        rows = self.dhcp_data(args[0] if args else "")
+        if not rows:
+            print("  no DHCP client" + (f" on {args[0]}" if args else "")
+                  + " on the dataplane")
+            return
+        for i, r in enumerate(rows):
+            if i:
+                print()
+            for line in dhcp_rows(r):
+                print(line)
 
     def show_ipsec(self, args):
         """
@@ -29465,6 +30028,7 @@ class Shell:
     DYNAMIC = {
         ARG_INTERFACE: "dyn_interfaces",
         ARG_INTERFACE_NEW: "dyn_interfaces",
+        ARG_TUNNEL_SOURCE: "dyn_interfaces",
         ARG_TUNNEL: "dyn_tunnels",
         ARG_HOST_NIC: "dyn_host_nics",
         ARG_POOL: "dyn_pools",
@@ -30874,6 +31438,13 @@ def main():
     # The host's watcher of what happens on the box (#588 phase 2):
     # prisma-routing-events-watch.service runs it as root, for ever; `once`
     # is one pass over every kind, which is how a lab drives it.
+    # A tunnel's source that follows a lease, made again from its new
+    # address (#631): run by the watcher above in a process of its own, and
+    # by a lab. Unattended, like a boot.
+    if args and args[0] == "--follow-wan":
+        sh.booting = True
+        return sh.follow_wan()
+
     if args and args[0] == "--watch-events":
         once = args[1:2] == ["once"]
         new = sh.watch_events(once=once)
