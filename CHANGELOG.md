@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.156.9 - What a tunnel does on this dataplane, measured
+
+### Added
+
 - **What a tunnel does on this dataplane, measured before anything is designed**
   ([#625](https://github.com/andrediashexa/hexarouting/issues/625)): five
   measurement labs, `lab/sdwan-engines.sh`, `lab/sdwan-ike.sh`,
@@ -100,8 +106,6 @@ version has a chance of seeing it.
   the overlay. RouterOS runs from MikroTik's CHR image, cached with the
   other downloads in `/var/cache/prisma/sdwan`; IOS-XE and FortiOS were not
   tested and need lent equipment. No product change. Ships in no medium.
-
-### Fixed
 
 ## 0.156.8 - Lending blocks between workers is configuration
 
