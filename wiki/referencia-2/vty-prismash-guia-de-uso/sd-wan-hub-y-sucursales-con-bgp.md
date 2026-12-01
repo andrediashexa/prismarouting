@@ -30,12 +30,12 @@ flowchart TB
 
 El ejemplo de abajo usa estas direcciones:
 
-| Sitio | AS | LAN | Direcciones de los túneles |
-|-------|----|-----|----------------------------|
-| Hub A | 4200000001 | 10.1.0.0/24 | 10.255.1.0/24, un /30 por sucursal (el hub es `.1`, `.5`, ...) |
-| Hub B | 4200000002 | 10.2.0.0/24 | 10.255.2.0/24, de la misma forma |
-| Sucursal 1 | 4200000011 | 10.11.0.0/24 | 10.255.1.2 hacia el hub A, 10.255.2.2 hacia el hub B |
-| Sucursal 2 | 4200000012 | 10.12.0.0/24 | 10.255.1.6 hacia el hub A, 10.255.2.6 hacia el hub B |
+| Sitio | AS  | LAN | Direcciones de los túneles |
+|-------|-----|-----|----------------------------|
+| Hub A | 4200000001 | 10\.1.0.0/24 | 10\.255.1.0/24, un /30 por sucursal (el hub es `.1`, `.5`, ...) |
+| Hub B | 4200000002 | 10\.2.0.0/24 | 10\.255.2.0/24, de la misma forma |
+| Sucursal 1 | 4200000011 | 10\.11.0.0/24 | 10\.255.1.2 hacia el hub A, 10.255.2.2 hacia el hub B |
+| Sucursal 2 | 4200000012 | 10\.12.0.0/24 | 10\.255.1.6 hacia el hub A, 10.255.2.6 hacia el hub B |
 
 ## 1. La política que separa el dentro y el fuera
 
@@ -195,8 +195,8 @@ Medido en laboratorio con la configuración de arriba, BFD por defecto (300 ms, 
 
 | Falla | Qué pasa | Tráfico perdido |
 |-------|----------|-----------------|
-| Un túnel, de la sucursal 1 al hub A, cortado | BFD tira la sesión en los dos extremos; la sucursal 1 pasa al hub B, y el hub A retira la LAN de la sucursal 1 de la sucursal 2, que también pasa al hub B | 0,8 a 1 s |
-| Hub A muerto | BFD tira las sesiones de las dos sucursales con él; las dos pasan al hub B | 0,9 a 1 s |
+| Un túnel, de la sucursal 1 al hub A, cortado | BFD tira la sesión en los dos extremos; la sucursal 1 pasa al hub B, y el hub A retira la LAN de la sucursal 1 de la sucursal 2, que también pasa al hub B | 0,8 a 1 s       |
+| Hub A muerto | BFD tira las sesiones de las dos sucursales con él; las dos pasan al hub B | 0,9 a 1 s       |
 
 Sin BFD la misma falla dura hasta el hold time de BGP, 9 segundos con `timers 3 9` y 3 minutos por defecto. Cuando el hub A vuelve, las sucursales vuelven a él solas.
 

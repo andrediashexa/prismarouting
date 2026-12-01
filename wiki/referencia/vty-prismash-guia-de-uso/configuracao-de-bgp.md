@@ -151,7 +151,7 @@ router bgp 4200000001
 | Comando | O que faz | Padrão |
 |---------|-----------|--------|
 | `bgp listen range <prefixo> peer-group <grupo>` | aceita sessões de qualquer endereço do prefixo, como membros do grupo; IPv4 ou IPv6; pode repetir | nenhum |
-| `bgp listen limit <1-65535>` | o máximo de sessões que todas as faixas juntas podem ter; a seguinte é recusada | 100 |
+| `bgp listen limit <1-65535>` | o máximo de sessões que todas as faixas juntas podem ter; a seguinte é recusada | 100    |
 
 `remote-as external` no grupo aceita o AS que a filial anunciar, desde que não seja o desta caixa. O hub nunca abre essas sessões: cada filial configura o hub como um vizinho comum. O TAB completa o nome do grupo depois de `peer-group`.
 

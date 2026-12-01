@@ -30,12 +30,12 @@ flowchart TB
 
 O exemplo abaixo usa estes endereços:
 
-| Site | AS | LAN | Endereços dos túneis |
-|------|----|-----|----------------------|
-| Hub A | 4200000001 | 10.1.0.0/24 | 10.255.1.0/24, um /30 por filial (o hub é `.1`, `.5`, ...) |
-| Hub B | 4200000002 | 10.2.0.0/24 | 10.255.2.0/24, do mesmo jeito |
-| Filial 1 | 4200000011 | 10.11.0.0/24 | 10.255.1.2 para o hub A, 10.255.2.2 para o hub B |
-| Filial 2 | 4200000012 | 10.12.0.0/24 | 10.255.1.6 para o hub A, 10.255.2.6 para o hub B |
+| Site | AS  | LAN | Endereços dos túneis |
+|------|-----|-----|----------------------|
+| Hub A | 4200000001 | 10\.1.0.0/24 | 10\.255.1.0/24, um /30 por filial (o hub é `.1`, `.5`, ...) |
+| Hub B | 4200000002 | 10\.2.0.0/24 | 10\.255.2.0/24, do mesmo jeito |
+| Filial 1 | 4200000011 | 10\.11.0.0/24 | 10\.255.1.2 para o hub A, 10.255.2.2 para o hub B |
+| Filial 2 | 4200000012 | 10\.12.0.0/24 | 10\.255.1.6 para o hub A, 10.255.2.6 para o hub B |
 
 ## 1. A política que separa o dentro e o fora
 
@@ -195,8 +195,8 @@ Medido em laboratório com a configuração acima, BFD no padrão (300 ms, três
 
 | Falha | O que acontece | Tráfego perdido |
 |-------|----------------|-----------------|
-| Um túnel, filial 1 ao hub A, cortado | o BFD derruba a sessão nas duas pontas; a filial 1 passa para o hub B, e o hub A retira a LAN da filial 1 da filial 2, que também passa para o hub B | 0,8 a 1 s |
-| Hub A morto | o BFD derruba as sessões das duas filiais com ele; as duas passam para o hub B | 0,9 a 1 s |
+| Um túnel, filial 1 ao hub A, cortado | o BFD derruba a sessão nas duas pontas; a filial 1 passa para o hub B, e o hub A retira a LAN da filial 1 da filial 2, que também passa para o hub B | 0,8 a 1 s       |
+| Hub A morto | o BFD derruba as sessões das duas filiais com ele; as duas passam para o hub B | 0,9 a 1 s       |
 
 Sem BFD a mesma falha dura até o hold time do BGP, 9 segundos com `timers 3 9` e 3 minutos no padrão. Quando o hub A volta, as filiais voltam para ele sozinhas.
 

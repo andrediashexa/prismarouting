@@ -30,12 +30,12 @@ flowchart TB
 
 The example below uses these addresses:
 
-| Site | AS | LAN | Tunnel addresses |
-|------|----|-----|------------------|
-| Hub A | 4200000001 | 10.1.0.0/24 | 10.255.1.0/24, a /30 per branch (the hub is `.1`, `.5`, ...) |
-| Hub B | 4200000002 | 10.2.0.0/24 | 10.255.2.0/24, the same way |
-| Branch 1 | 4200000011 | 10.11.0.0/24 | 10.255.1.2 to hub A, 10.255.2.2 to hub B |
-| Branch 2 | 4200000012 | 10.12.0.0/24 | 10.255.1.6 to hub A, 10.255.2.6 to hub B |
+| Site | AS  | LAN | Tunnel addresses |
+|------|-----|-----|------------------|
+| Hub A | 4200000001 | 10\.1.0.0/24 | 10\.255.1.0/24, a /30 per branch (the hub is `.1`, `.5`, ...) |
+| Hub B | 4200000002 | 10\.2.0.0/24 | 10\.255.2.0/24, the same way |
+| Branch 1 | 4200000011 | 10\.11.0.0/24 | 10\.255.1.2 to hub A, 10.255.2.2 to hub B |
+| Branch 2 | 4200000012 | 10\.12.0.0/24 | 10\.255.1.6 to hub A, 10.255.2.6 to hub B |
 
 ## 1. The policy that keeps the inside and the outside apart
 
@@ -195,8 +195,8 @@ Measured in a lab with the configuration above, BFD at its defaults (300 ms, thr
 
 | Failure | What happens | Traffic lost |
 |---------|--------------|--------------|
-| One tunnel, branch 1 to hub A, cut | BFD drops the session at both ends; branch 1 moves to hub B, and hub A withdraws branch 1's LAN from branch 2, which moves to hub B too | 0.8 to 1 s |
-| Hub A dead | BFD drops both branches' sessions to it; both move to hub B | 0.9 to 1 s |
+| One tunnel, branch 1 to hub A, cut | BFD drops the session at both ends; branch 1 moves to hub B, and hub A withdraws branch 1's LAN from branch 2, which moves to hub B too | 0\.8 to 1 s  |
+| Hub A dead | BFD drops both branches' sessions to it; both move to hub B | 0\.9 to 1 s  |
 
 Without BFD the same failure lasts until the BGP hold time, 9 seconds with `timers 3 9` and 3 minutes by default. When hub A comes back, the branches return to it on their own.
 
