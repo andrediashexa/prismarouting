@@ -210,6 +210,10 @@ class Values:
                                               for m in b["members"]})))
             if lag else [],
             "identity": parse_identity(vppctl("show bpa identity") or ""),
+            # #627: the WireGuard tunnels' peers, off the plugin's screen and
+            # never off VPP's `show wireguard peer`, which prints the
+            # preshared key.
+            "wg": parse_bpa_wireguard(vppctl("show bpa wireguard") or ""),
             "ip": ip_rows(prefixes, if_indexes(sorted(prefixes))),
         }
         self.data = d
@@ -484,6 +488,16 @@ def more_rows(base, extra):
                         (5, "gauge", 3)):
         for n, b in enumerate(bonds, 1):
             out.append((f"{base}.14.1.1.{col}.{n}", typ, b[i]))
+    wg = extra.get("wg", [])
+    for col, typ, key in ((2, "string", "interface"),
+                          (3, "integer", "state"),
+                          (4, "string", "endpoint"),
+                          (5, "integer", "handshake"),
+                          (6, "integer", "received"),
+                          (7, "counter64", "rx-bytes"),
+                          (8, "counter64", "tx-bytes")):
+        for n, r in enumerate(wg, 1):
+            out.append((f"{base}.23.1.1.{col}.{n}", typ, r[key]))
     ident = extra.get("identity")
     if ident is not None:
         out += [(f"{base}.15.1.0", "gauge", ident["entries"]),
@@ -492,6 +506,42 @@ def more_rows(base, extra):
                 (f"{base}.15.4.0", "counter64", ident["applied"]),
                 (f"{base}.15.5.0", "counter64", ident["refused"])]
     return out
+
+
+#: prWgPeerState's numbers, by the word the plugin prints.
+WG_STATES = {"established": 1, "handshaking": 2, "dead": 3}
+
+
+def parse_bpa_wireguard(text):
+    """
+    [{interface, state, endpoint, handshake, received, rx-bytes, tx-bytes}]
+    off the plugin's `show bpa wireguard` (#627), one per peer, sorted by
+    interface - the order prWgPeerTable's rows are numbered in. State as
+    PRISMA-ROUTING-MIB numbers it, `never` as -1, an endpoint of `-` as "".
+    A line that is not a peer's (`wireguard: unavailable: ...`) is skipped:
+    the times are then not served rather than served wrong.
+    """
+    rows = []
+    for line in (text or "").splitlines():
+        w = line.split()
+        if w[:1] != ["peer"] or len(w) < 4 or w[2] != "interface":
+            continue
+        kv = dict(zip(w[4::2], w[5::2]))
+
+        # not a unit: a closure over this line's fields, measured through
+        # the rows parse_bpa_wireguard returns in test_snmp_agent.py
+        def num(k):
+            v = kv.get(k, "never")
+            return -1 if v == "never" or not v.isdigit() else int(v)
+        rows.append({"interface": w[3],
+                     "state": WG_STATES.get(kv.get("state", ""), 2),
+                     "endpoint": "" if kv.get("endpoint", "-") == "-"
+                     else kv["endpoint"],
+                     "handshake": num("handshake"),
+                     "received": num("received"),
+                     "rx-bytes": max(num("rx-bytes"), 0),
+                     "tx-bytes": max(num("tx-bytes"), 0)})
+    return sorted(rows, key=lambda r: r["interface"])
 
 
 def parse_vrrp(text, names=None):

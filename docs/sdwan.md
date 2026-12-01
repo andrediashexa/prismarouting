@@ -7,7 +7,9 @@ A plan, built one sub-issue at a time
 2026-11-30): the tunnel as an interface - GRE and IPIP, its underlay table
 and its pair into Linux - shipped in 0.156.10
 ([#626](https://github.com/andrediashexa/hexarouting/issues/626),
-docs/routing.md *Tunnels*); **nothing encrypted is built yet**. Prisma Routing will connect a company's headquarters and branches
+docs/routing.md *Tunnels*), and **WireGuard** as its third mode in 0.156.11
+([#627](https://github.com/andrediashexa/hexarouting/issues/627)), with the
+crypto engines in the dataplane image; IPsec is not built yet. Prisma Routing will connect a company's headquarters and branches
 with **route-based IPsec IKEv2** (any vendor) and **WireGuard**, run **eBGP**
 inside the tunnels with BFD, and move traffic off a link whose measured loss,
 latency or jitter breaks a threshold. Each box is configured on its own; there
@@ -439,7 +441,7 @@ These bind each sub-issue and are not a phase of their own.
 |---|---|---|---|
 | 1 | [#625](https://github.com/andrediashexa/hexarouting/issues/625) | Measurements: engines, IKE choice, routing and VRFs over tunnels, CGNAT interaction | - |
 | 2 | [#626](https://github.com/andrediashexa/hexarouting/issues/626) | Tunnel interfaces and underlay/overlay VRFs - **delivered in 0.156.10** (GRE and IPIP; docs/routing.md, *Tunnels*) | 1 |
-| 3 | [#627](https://github.com/andrediashexa/hexarouting/issues/627) | WireGuard | 2 |
+| 3 | [#627](https://github.com/andrediashexa/hexarouting/issues/627) | WireGuard - **delivered in 0.156.11** (`tunnel mode wireguard`, one peer per tunnel, keys made on the box and masked everywhere, the handshake on `show tunnel`, SNMP and the API; `vpp-crypto-engines` in the dataplane image; docs/routing.md, *WireGuard*) | 2 |
 | 4 | [#628](https://github.com/andrediashexa/hexarouting/issues/628) | IPsec IKEv2 | 2 |
 | 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs | 3 or 4 |
 | 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality | 5 |

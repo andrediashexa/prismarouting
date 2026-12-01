@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 964 |
+| typed | 980 |
 | text | 4 |
 | none | 0 |
 | n/a | 59 |
@@ -977,9 +977,17 @@ Entered with `interface tun<n>`; `EditRequest.path` = `["interface tun<n>"]`; ch
 | `mac-address <xx:xx:xx:xx:xx:xx>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `tunnel mode gre` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel mode ipip` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel mode wireguard` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel source <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel destination <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel underlay vrf <0-4294967295>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel wireguard listen-port <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel wireguard private-key <key> \| generate` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel wireguard peer-public-key <key>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel wireguard peer-port <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel wireguard allowed-prefix <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel wireguard keepalive <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `tunnel wireguard preshared-key <key> \| generate` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
@@ -1033,9 +1041,17 @@ Entered with `interface tun<n>`; `EditRequest.path` = `["interface tun<n>"]`; ch
 | `no mac-address <xx:xx:xx:xx:xx:xx>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no tunnel mode gre` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel mode ipip` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel mode wireguard` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel source <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel destination <A.B.C.D \| X:X::X:X>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel underlay vrf <0-4294967295>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel wireguard listen-port <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel wireguard private-key <key> \| generate` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel wireguard peer-public-key <key>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel wireguard peer-port <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel wireguard allowed-prefix <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel wireguard keepalive <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no tunnel wireguard preshared-key <key> \| generate` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
