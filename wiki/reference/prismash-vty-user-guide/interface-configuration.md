@@ -172,7 +172,7 @@ Measured in a lab against a Linux 802.3ad bond: both members negotiated and stay
 
 ## GRE and IPIP tunnels
 
-`interface tun<n>` (`tun0` to `tun1023`) creates a tunnel, the way a loopback or a bundle is created: the tunnel exists once it is named and goes with `no interface tun<n>`. What it is - GRE or IPIP, its two ends and the table its outer packets travel in - comes from its `tunnel` lines; everything else (addresses, `vrf`, `mtu`, `tcp-mss`, OSPF) is the same as on any interface. **GRE and IPIP encrypt nothing**, and the box says so on every screen that shows a tunnel. The page *GRE and IPIP tunnels*, in this same section, has the full reference.
+`interface tun<n>` (`tun0` to `tun1023`) creates a tunnel, the way a loopback or a bundle is created: the tunnel exists once it is named and goes with `no interface tun<n>`. What it is - GRE or IPIP, its two ends and the table its outer packets travel in - comes from its `tunnel` lines; everything else (addresses, `vrf`, `mtu`, `tcp-mss`, OSPF) is the same as on any interface. **GRE and IPIP encrypt nothing**, and the box says so on every screen that shows a tunnel. The page [GRE and IPIP tunnels](/s/wiki-en/doc/gre-and-ipip-tunnels-HVTdzZtzsV) has the full reference.
 
 ## Sub-interfaces and VLAN
 

@@ -282,6 +282,7 @@ Nada de lo que usted escribe llega a un shell: el equipo arma la lista de argume
 |---------|----------|
 | `nat`   | entra en la jerarquía de NAT; dentro de ella, `cgnat` contiene pools, logging, timeouts y la memoria del CGNAT, y `nat64` contiene los pools NAT64 |
 | `interface <nombre>` | entra en la configuración de una interfaz, o crea una subinterfaz, un loopback o un bundle LACP |
+| `interface tun<n>` — túneles GRE e IPIP: modo, extremos, tabla de abajo | [Túneles GRE e IPIP](/s/wiki-es/doc/tuneles-gre-e-ipip-yWOBnXRzat) |
 | `router static` | entra en el bloque de rutas estáticas |
 | `router bgp <AS>` / `router ospf [vrf <nombre>]` / `router ospf6` / `router isis <nombre>` | protocolos de enrutamiento (FRR) |
 | `rpki`  | validación de origen: las cachés que consulta este equipo |
