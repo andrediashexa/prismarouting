@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.156.8 - Lending blocks between workers is configuration
+
+### Added
+
 * **Lending blocks between workers is configuration.**
   ([#633](https://github.com/andrediashexa/hexarouting/issues/633))
   `bpa rebalance` - a dynamic pool's worker whose slice ran out borrowing a
@@ -111,8 +117,6 @@ version has a chance of seeing it.
   `docs/sdwan.md` records what was measured, the VPNs to be supported (IPsec
   IKEv2 and WireGuard), eBGP inside the tunnels, path selection by link quality
   and the seven sub-issues, which `docs/roadmap.md` section 3.7 lists.
-
-### Fixed
 
 ## 0.156.7 - The spill is the log volume it was sold as
 
