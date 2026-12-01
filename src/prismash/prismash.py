@@ -3726,6 +3726,18 @@ CGNAT_CONFIG = {
     }),
     "block-holddown": ("seconds a block stays reserved once idle",
                        ARG_SECONDS),
+    # Lending a dynamic pool's blocks between workers' slices (#210), a
+    # setting since #633 - it was a dataplane command nothing saved, so a
+    # restart turned it off unsaid. OFF BY DEFAULT and measured to be: it
+    # serves a subscriber refused with blocks free next door at the cost of
+    # the lender's own next one, and docs/architecture.md has both numbers.
+    # `enable | disable` and not a bare word with a `no` form, the shape
+    # `logging` already has here: one setting, two values, both typed.
+    "rebalance": ("lend a bpa pool's blocks between workers; off by "
+                  "default", {
+        "enable": ("a worker whose slice ran out may borrow a block", None),
+        "disable": ("each worker serves only from its own slice", None),
+    }),
     # The argument hints carry `| disable` because the box takes it and this
     # table is the only place that says what the box takes. It was missing
     # from both: `?` offered `<collector> src <source> [port <n>]` and the
@@ -3762,6 +3774,11 @@ CGNAT_CONFIG = {
     "memory": ("memory given to the CGNAT's sessions, from the next reboot",
                "<GB>"),
 }
+
+
+#: The two values `cgnat rebalance` takes (#633), named so that a refusal
+#: quoting one is bounded by the wider of them.
+REBALANCE_VALUES = ("enable", "disable")
 
 
 def cgnat_statement_short(words):
@@ -15429,6 +15446,8 @@ class Shell:
                 self.err_dataplane(f"cgnat block-holddown {w[2]}: {r.reason}")
         elif w[1] == "logging" and len(w) >= 3:
             self.apply_logging(w)
+        elif w[1] == "rebalance" and len(w) >= 3:
+            self.apply_rebalance(w[2])
         elif w[1] == "identity" and len(w) >= 3:
             self.apply_identity(w)
         elif w[1] not in CGNAT_CONFIG:
@@ -15454,6 +15473,23 @@ class Shell:
                 # tables are allocated with the first pool and a new size
                 # would describe a table nobody is using.
                 self.err_dataplane(f"cgnat session-table: {r.reason}")
+
+    def apply_rebalance(self, word):
+        """
+        `rebalance enable|disable` (#633), over the binary API.
+
+        Over bpa_rebalance_set and not `vppctl bpa rebalance`, for the two
+        reasons apply_logging gives: vppctl exits 0 whatever the plugin
+        said, and the socket it needs is every capability at once (#76).
+        A word that is neither is refused here as well as at the prompt,
+        because --load and rollback reach this without passing the prompt.
+        """
+        if word not in REBALANCE_VALUES:
+            self.err(f"cgnat rebalance: say enable or disable, not {word}")
+            return
+        r = self.api_call("bpa_rebalance_set", {"enable": word == "enable"})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"cgnat rebalance {word}: {r.reason}")
 
     def apply_logging(self, w):
         """

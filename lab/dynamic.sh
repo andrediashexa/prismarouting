@@ -6,11 +6,17 @@
 # The blocks expected, in the order they are allocated: ports 1024, 17408, 33792.
 set -u
 . /src/lab/lib.sh   # startup_conf, start_frr, use_binary_api
-mkdir -p /run/vpp /vpp_plugins
+mkdir -p /run/vpp /vpp_plugins /etc/prisma-routing
 (cd /src/.build-vpp && ninja >/dev/null 2>&1) || {
   mkdir -p /src/.build-vpp && cd /src/.build-vpp && cmake -G Ninja /src >/dev/null && ninja
 }
 cd /src
+# The VTY, for the rebalance (#633): it is a setting now and not a command,
+# and the section that measures it sets it the way an operator does.
+use_binary_api
+export PRISMA_ROLLBACK=/tmp/rollback PRISMA_CONFIG=/tmp/prisma-routing.conf
+rm -rf /tmp/rollback /tmp/prisma-routing.conf
+HX="python3 /src/src/prismash/prismash.py"
 
 vpp -c "$(startup_conf test)" > /tmp/vpp.log 2>&1 &
 n=0; until vppctl show version >/dev/null 2>&1 || [ "$n" -ge 30 ]; do sleep 1; n=$((n+1)); done
@@ -372,8 +378,11 @@ else
   # serves a refused subscriber and can cost the lender's own next one, and
   # which side an operator wants is their decision - so the lab turns it on
   # where it measures it and off again after, and every other section of
-  # this file measures the box as it ships.
-  vppctl bpa rebalance enable | sed 's/^/    /'
+  # this file measures the box as it ships. Through the VTY since #633,
+  # because that is the only way an operator has to say it.
+  $HX -c "configure" -c "nat" -c "cgnat" -c "rebalance enable" \
+      -c "commit" 2>&1 | tail -1 | sed 's/^/    /'
+  vppctl bpa rebalance | sed 's/^/    /'
   echo "  filling a ${LEND_SIZE:-?}-block slice with:$LEND_FILL"
   echo "  and then asking for:$LEND_B"
 
@@ -414,7 +423,9 @@ else
   stanza lend "$(vppctl show bpa blocks)" | sed 's/^/      /'
   LEND_RETRY=$(send_one "$LEND_B")
   echo "    retry:  $(printf '%s' "$LEND_RETRY" | sed 's/^ *//')"
-  vppctl bpa rebalance disable | sed 's/^/    /'
+  $HX -c "configure" -c "nat" -c "cgnat" -c "rebalance disable" \
+      -c "commit" 2>&1 | tail -1 | sed 's/^/    /'
+  vppctl bpa rebalance | sed 's/^/    /'
   LEND_STATE=measured
 fi
 
@@ -461,10 +472,65 @@ echo "  din has ${DIN_IN_USE:-?}/3 blocks in use; asking about the one at port $
 REV_FREE=$(vppctl show bpa translation 200.150.0.16 "${FREE_PORT:-20000}")
 printf '%s\n' "$REV_FREE" | sed 's/^/  /'
 
+# Read before the restart below, which empties every counter `din` has.
+DIN_BLOCKS=$(stanza din "$(vppctl show bpa blocks)")
+DYN_NW=$(box_workers)
+
+# =========================================================================
+# THE REBALANCE IS CONFIGURATION, AND SURVIVES A DATAPLANE RESTART (#633).
+#
+# It was `vppctl bpa rebalance enable` and nothing else: no line in the
+# running configuration, none in the saved file, and a dataplane restart
+# turned it off without a word. On a box, `system dataplane restart`
+# restarts prisma-routing.service with the dataplane, and that unit is
+# `prismash --load` of the saved file - so this does the same three things
+# by hand: commit and save, start VPP again, load the file.
+#
+# THE CONTROL is the reading between the restart and the load: the fresh
+# dataplane must say disabled, or the load proves nothing - a plugin that
+# remembered the switch some other way would pass the rest of this.
+echo
+echo "=========== the rebalance survives a dataplane restart ==========="
+$HX -c "configure" -c "nat" -c "cgnat" -c "rebalance enable" \
+    -c "commit" 2>&1 | tail -1 | sed 's/^/  /'
+RB_RUNNING=$($HX -c "show running-config" 2>&1)
+RB_SHOW=$($HX -c "show cgnat blocks" 2>&1)
+printf '%s\n' "$RB_SHOW" | head -1 | sed 's/^/  show cgnat blocks: /'
+$HX -c "save" 2>&1 | tail -1 | sed 's/^/  /'
+RB_SAVED=$(cat "$PRISMA_CONFIG" 2>/dev/null)
+pkill -x vpp_main 2>/dev/null || pkill -x vpp; sleep 2
+vpp -c "$(startup_conf test)" > /tmp/vpp2.log 2>&1 &
+wait_vpp /tmp/vpp2.log
+RB_FRESH=$(vppctl bpa rebalance 2>&1 | tr -d '\r')
+echo "  the dataplane, restarted: $RB_FRESH"
+# The interfaces the saved file names, which a packet generator's are not
+# made by the load - on a box the cards come with the dataplane.
+vppctl create packet-generator interface pg0 >/dev/null
+vppctl create packet-generator interface pg1 >/dev/null
+# The file also names pg-1, the interface VPP's packet generator makes for
+# its own streams - which only a stream recreates, and which no box has. The
+# load refuses a file naming an interface the box lacks, as it should, so the
+# lab drops that stanza: what is asserted is the CGNAT's line, not the pg's.
+awk '/^interface pg-1$/ {skip=1; next} skip && /^[^ ]/ {skip=0} !skip' \
+  "$PRISMA_CONFIG" > /tmp/rb-load.conf
+$HX --load /tmp/rb-load.conf > /tmp/rb-load.log 2>&1
+sed 's/^/  load: /' /tmp/rb-load.log | tail -12
+RB_BACK=$(vppctl bpa rebalance 2>&1 | tr -d '\r')
+echo "  after the load: $RB_BACK"
+RB_RUNNING2=$($HX -c "show running-config" 2>&1)
+RB_SHOW2=$($HX -c "show cgnat blocks" 2>&1)
+printf '%s\n' "$RB_SHOW2" | head -1 | sed 's/^/  show cgnat blocks: /'
+# And off is a value too: disabled, it leaves the running configuration.
+$HX -c "configure" -c "nat" -c "cgnat" -c "rebalance disable" \
+    -c "commit" 2>&1 | tail -1 | sed 's/^/  /'
+RB_OFF=$(vppctl bpa rebalance 2>&1 | tr -d '\r')
+RB_RUNNING3=$($HX -c "show running-config" 2>&1)
+RB_SHOW3=$($HX -c "show cgnat blocks" 2>&1)
+echo "  disabled again: $RB_OFF"
+
 echo
 echo "=========== VERDICT ==========="
 . /src/lab/verdict.sh
-DYN_NW=$(box_workers)
 # Asked of the box and not of LAB_WORKERS, which is a request and not an answer
 # (#229), and the number is used rather than assumed: a dynamic pool's blocks
 # are partitioned by block_idx % n_workers, so what the pool can serve whatever
@@ -526,7 +592,7 @@ expect_not_in "and it is not reported as holding no block while it holds one" \
 expect_in "the block it still holds is named" "200.150.0.16" "$SUB6"
 # `din`'s rows only: the section above left two more dynamic pools in the box,
 # and every needle below is a statement about this pool's counters.
-B=$(stanza din "$(vppctl show bpa blocks)")
+B=$DIN_BLOCKS
 # "allocations" is a column label "show bpa blocks" prints on every dynamic
 # pool, so this passed on a pool that had allocated nothing. The count, off
 # the total line - the per-thread line above it carries the same words.
@@ -611,4 +677,21 @@ another worker lent" \
 else
   echo "  [skip] one worker: no slice to lend from"
 fi
+
+# #633: the rebalance is configuration.
+expect_in "rebalance enable is in the running configuration once committed" \
+  "  rebalance enable" "$RB_RUNNING"
+expect_in "and in the file save wrote" "  rebalance enable" "$RB_SAVED"
+expect_in "show cgnat blocks opens with it" "rebalance on" "$RB_SHOW"
+expect_in "a restarted dataplane starts with it off - the control" \
+  "rebalance disabled" "$RB_FRESH"
+expect_in "and the load of the saved file puts it back" \
+  "rebalance enabled" "$RB_BACK"
+expect_in "where the running configuration says so again" \
+  "  rebalance enable" "$RB_RUNNING2"
+expect_in "and so does show cgnat blocks" "rebalance on" "$RB_SHOW2"
+expect_in "rebalance disable turns it off" "rebalance disabled" "$RB_OFF"
+expect_not_in "and takes it out of the running configuration" \
+  "rebalance enable" "$RB_RUNNING3"
+expect_in "where show cgnat blocks says off" "rebalance off" "$RB_SHOW3"
 verdict

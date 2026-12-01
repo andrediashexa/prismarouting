@@ -114,6 +114,10 @@ o, _, _ = opts("config", "", nat=("nat", "cgnat"))
 check({"pool", "interface", "timeout", "logging", "block-holddown", "no",
        "exit", "commit", "show"} <= o and "nat" not in o and "router" not in o,
       f"standing in cgnat, its own statements and nothing from above: {o}")
+# #633: offered, and its two values are what TAB completes.
+check("rebalance" in o, f"the rebalance is a statement there: {o}")
+o, _, _ = opts("config", "rebalance ", nat=("nat", "cgnat"))
+check(o == {"enable", "disable"}, f"rebalance takes enable or disable: {o}")
 o, _, _ = opts("config", "no ", nat=("nat", "cgnat"))
 check(o == {"pool", "interface"}, f"and 'no' there removes a pool or an "
       f"attachment: {o}")

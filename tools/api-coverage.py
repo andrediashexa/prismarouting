@@ -395,6 +395,11 @@ TYPED_PHASE4 = {
               ("identity", "cgnat_globals", False),
               ("session-table", "cgnat_globals", False),
               ("memory", "cgnat_globals", False),
+              # #633: in the area, and in no field of it - a field is a
+              # contract change, which a patch release does not make.
+              ("rebalance", "cgnat_globals", False,
+               "area cgnat_globals: read verbatim in its `other`, no field "
+               "of its own; written as lines"),
               ("pool", "pools", True), ("interface", "interfaces", True)),
     # #572: NAT64's level holds its pools, area nat64.
     "nat64": (("pool", "nat64", True),),
@@ -451,8 +456,11 @@ BLOCK_ENTRIES = {"config": ("nat", "rpki", "bfd", "router", "interface",
 
 def classify_phase4(level, stmt):
     """(class, api, note) when phase 4 types `stmt` at `level`, else None."""
-    for first, area, written in TYPED_PHASE4.get(level, ()):
+    for first, area, written, *note in TYPED_PHASE4.get(level, ()):
         if first == "*" or stmt[:len(first.split())] == first.split():
+            if note:
+                return ("typed", "ConfigService.GetConfig (other) / Edit "
+                        "(lines)", note[0])
             if written:
                 return ("typed", TYPED_CONFIG_API,
                         f"area {area}: read and written as fields "

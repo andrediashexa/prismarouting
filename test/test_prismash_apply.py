@@ -1430,6 +1430,7 @@ check(_sh.failed == 1, "a wholly invented cgnat setting was accepted")
 # list here would drift from what `?` says the box takes, which is the defect
 # this repository keeps finding.
 for _line in ("cgnat block-holddown 4",
+              "cgnat rebalance enable",
               "cgnat logging enable",
               "cgnat timeout udp 300",
               "cgnat session-table buckets 64 memory 8"):
@@ -1441,6 +1442,24 @@ for _line in ("cgnat block-holddown 4",
     check(_line in _sh.candidate.globals,
           f"{_line!r} was accepted and did not reach the candidate: "
           f"{_sh.candidate.globals}")
+
+# #633: `rebalance disable` REPLACES `rebalance enable` in the candidate, and
+# a third word is not staged. Mutation shown red: global_key without its
+# rebalance branch keeps both, and the commit applies both in typed order.
+_sh = cfg_shell()
+_sh.do_config("rebalance enable")
+_sh.do_config("rebalance disable")
+check([g for g in _sh.candidate.globals if "rebalance" in g]
+      == ["cgnat rebalance disable"],
+      f"off replaces on: {_sh.candidate.globals}")
+_sh = cfg_shell()
+_sh.do_config("rebalance sometimes")
+check(_sh.failed == 1 and not any("rebalance" in g
+                                  for g in _sh.candidate.globals),
+      f"a third value is refused, not staged: {_sh.candidate.globals}")
+_sh = cfg_shell()
+_sh.do_config("rebalance")
+check(_sh.failed == 1, "and so is the word with no value")
 
 # And the refusal has to say what the box does take, or the operator is left
 # guessing at a grammar nothing prints.

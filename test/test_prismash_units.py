@@ -1367,6 +1367,27 @@ check(args["timeouts"] == dict(sh.ZERO_TIMEOUTS)
       f"every other field is zero, meaning leave it alone: {args}")
 ok("the message's contract: zero is untouched, one field is the change")
 
+print("\n=== Shell.apply_rebalance: one message, and a word it does not "
+      "take (#633) ===")
+# Mutation shown red: enable = (word == "disable"), or a send for "maybe".
+api = RecApi()
+sh = shell(api=api)
+sh.apply_rebalance("enable")
+check(api.calls[-1] == ("bpa_rebalance_set", {"enable": True}),
+      f"enable: {api.calls[-1]}")
+sh.apply_rebalance("disable")
+check(api.calls[-1] == ("bpa_rebalance_set", {"enable": False}),
+      f"disable: {api.calls[-1]}")
+n = len(api.calls)
+rv, text = driven(sh.apply_rebalance, "maybe")
+check(len(api.calls) == n and "say enable or disable, not maybe" in text,
+      f"a third word sends nothing and says so: {text!r}")
+sh.apply_global("cgnat rebalance enable")
+check(api.calls[-1] == ("bpa_rebalance_set", {"enable": True}),
+      f"and apply_global reaches it, which is --load's door: "
+      f"{api.calls[-1]}")
+ok("rebalance over bpa_rebalance_set, never vppctl")
+
 print("\n=== Shell.apply_logging: enable, disable, tcp, and the shapes it "
       "does not take ===")
 # Mutation shown red: enable = (w[2] == "disable").
