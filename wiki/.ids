@@ -82,6 +82,7 @@ reference/multi-tenant-with-vrf.md d41ec211-966d-47de-afb0-2a687e69326e
 reference/prismash-vty-user-guide/bgp-configuration.md ed3bda71-e023-47a9-836c-aff0cf4af393
 reference/prismash-vty-user-guide/cgnat-configuration.md 096abc19-e10f-4d55-adce-71523f4eaa40
 reference/prismash-vty-user-guide/commit-rollback-and-save.md 25adffdb-0470-4c2b-b912-cf7761a36d1a
+reference/prismash-vty-user-guide/gre-and-ipip-tunnels.md 5d1b2cc9-d031-4621-8cdb-24d5443baf74
 reference/prismash-vty-user-guide/index.md 9af3612c-1a4b-4c9c-9fb6-3921e89fa5a9
 reference/prismash-vty-user-guide/interface-configuration.md 20b1bea6-67df-43e8-bf06-4ffbb3336cea
 reference/prismash-vty-user-guide/pool-configuration.md fd760cf0-0110-4357-8be6-9f260699143d
@@ -106,6 +107,7 @@ referencia-2/vty-prismash-guia-de-uso/configuracion-de-pppoe.md 54695167-4078-47
 referencia-2/vty-prismash-guia-de-uso/enrutamiento-ssh-usuarios-y-snmp.md 6ddf963e-a42a-44a8-a88d-7fc6e5379a58
 referencia-2/vty-prismash-guia-de-uso/index.md c841489f-199f-4251-901b-acdaad10267d
 referencia-2/vty-prismash-guia-de-uso/politica-de-enrutamiento-policy-options.md f876eb15-1b05-475d-8ba0-d848ac26d1fc
+referencia-2/vty-prismash-guia-de-uso/tuneles-gre-e-ipip.md dd7cc1d6-d7e0-4c55-93b2-941ccc4838a9
 referencia/api-de-gerencia-grpc-para-quem-integra.md c53e3173-9ea8-47d6-97b1-74e7923ab686
 referencia/index.md 4e3d993b-52ab-453b-ad0a-ca3c23c53120
 referencia/multi-tenant-com-vrf.md 6e32b6c8-1bf2-445b-b200-63c4a8b2e87a
@@ -121,6 +123,7 @@ referencia/vty-prismash-guia-de-uso/configuracao-de-pppoe.md 71d55f70-dffb-43e4-
 referencia/vty-prismash-guia-de-uso/index.md 76bf5603-f7ce-417c-84fa-afb2fb9fac3b
 referencia/vty-prismash-guia-de-uso/politica-de-roteamento-policy-options.md 1c72d22f-ce14-4ad8-8c65-7f57a72744b1
 referencia/vty-prismash-guia-de-uso/roteamento-ssh-usuarios-e-snmp.md 33f47432-7dcc-4a28-a19c-3bbc281871cc
+referencia/vty-prismash-guia-de-uso/tuneis-gre-e-ipip.md 072d4b45-257d-468c-b7f0-05079ec1610d
 start-here/access-login-and-roles.md c9cda7dc-ee21-49ae-80af-7f8381399922
 start-here/appliance-installation.md 49d67a01-f95d-4a51-a416-e02b14d031b5
 start-here/bring-pppoe-subscribers-online-step-by-step.md 612cfb63-881e-4870-94f8-f0c39fe4d012
