@@ -11,6 +11,10 @@
 #                                     of subscribers retrying on their own
 #                                     schedule, with `bpa rebalance` off or on
 #                                     (see THE UNEVEN MODE)
+#   BENCH_EVEN=1 BENCH_GROUPS=80,80,80 sh tools/lab.sh bench3vm uneven off|on
+#                                     the same, with an even set (#632): the
+#                                     checks that the set was uneven and that
+#                                     a block moved are not made
 #   ISO=/cache/prisma-routing-X.Y.Z.iso sh tools/lab.sh bench3vm
 #                                     a given medium instead of the newest one
 #   BENCH_UPGRADE=prisma-routing-<stamp>-upgrade.tar.gz sh tools/lab.sh bench3vm
@@ -457,7 +461,14 @@ if [ "$MODE" = uneven ]; then
   echo
   expect "the schedule ran to its end (sched.done) with nothing on its stderr" \
     sh -c "[ $_n -lt $((SSECS + 600)) ] && [ ! -s '$RUN/sched.out' ] && [ -s '$RUN/sched.jsonl' ]"
-  if [ "$REB" = off ]; then
+  if [ "${BENCH_EVEN:-0}" = 1 ]; then
+    # An even set (#632) is asked what the rebalance does when no slice has
+    # more spare than another: whether it lends at all, and whether lending
+    # only moves a refusal from one slice to the next. Neither "the set was
+    # uneven" nor "a block moved" is a precondition of that, so nothing is
+    # asserted beyond the schedule having run.
+    :
+  elif [ "$REB" = off ]; then
     # The control: with nothing moving blocks, the set has to have produced
     # #210's state, or the on run has nothing to recover.
     expect "the set was uneven: a slice sat full beside one with 5 or more blocks free" \
