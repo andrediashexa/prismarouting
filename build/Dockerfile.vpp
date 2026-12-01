@@ -18,6 +18,16 @@ ENV DEBIAN_FRONTEND=noninteractive
 # the script is `sh -e`. The package exposes this variable for exactly this.
 ENV VPP_INSTALL_SKIP_SYSCTL=1
 
+# THE CRYPTO ENGINES (#627), and without them no encrypted tunnel forwards a
+# packet. Measured for #625 (docs/sdwan.md 2.1) on this image as it shipped:
+# VPP 26.06 with only vpp-plugin-core lists one engine, sw_scheduler, which
+# hands work to synchronous engines and has none to hand it to - WireGuard
+# went 0/5 with "Keypair error" in wg4-output-tun and ESP 0/5 with "crypto
+# engine error". vpp-crypto-engines adds native, ipsecmb and openssl
+# (12827 KiB installed), and WireGuard then forwarded 5.2-5.5 Gbit/s at
+# 1400 B on one core. At the pin, like the rest: an engine built for another
+# VPP is the mismatch the pin exists to prevent.
+#
 # One layer, and curl and gnupg are gone by the end of it. They are needed to
 # add the fd.io repository and are a network client in a dataplane image
 # afterwards; removing them in a LATER layer would leave them in this one,
@@ -30,6 +40,7 @@ RUN apt-get update -qq \
         vpp-plugin-core=${VPP_VERSION} \
         vpp-plugin-dpdk=${VPP_VERSION} \
         libvppinfra=${VPP_VERSION} \
+        vpp-crypto-engines=${VPP_VERSION} \
     && apt-get purge -y curl gnupg && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
