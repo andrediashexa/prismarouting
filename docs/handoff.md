@@ -81,11 +81,12 @@ shipped: #486, #487.
   inside - the same pool shared by port and the same court-order obligation.
   It takes NAT64 back out of #31's "not planned", so the scope is the
   maintainer's call; nothing is started.
-* **#210**: the block rebalancer is delivered and off (`bpa rebalance
-  enable`). Every setting that serves the refused subscriber also lends a
-  block the lender's next subscriber wants; which one an ISP wants depends on
-  real subscribers retrying, which a box with traffic measures in an
-  afternoon.
+* **#210**: the block rebalancer is delivered, configuration since 0.156.8
+  (`rebalance enable` under `nat` > `cgnat`) and off by default. Measured on
+  the three-VM bench: it turns 66-79 unserved windows into 2 on an uneven
+  set, and is never better and up to 2.7% worse on an even one (#632,
+  docs/architecture.md). Turning it on is the operator's call for a box
+  whose workers are unevenly loaded.
 
 ## Blocked
 

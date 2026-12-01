@@ -184,8 +184,8 @@ simulation of the slices rather than against the formula written twice.
 * Reporting it is **not** a fix for the refusal, and does not pretend to be.
   Of the two that are - assign a subscriber to the worker holding a free
   block, or let a worker borrow from its neighbour's slice - the **second was
-  chosen**, and it is being built. See *Lending a block* below; until it
-  lands, the floor is the number to size against.
+  chosen**, and it is `rebalance enable`, off by default. See *Lending a
+  block* below; with it off, the floor is the number to size against.
 * Re-partitioning is not a third option. Measured over 2800 combinations of
   blocks, inside addresses and worker count, **no** split of the blocks among
   the workers guarantees more than the even split already does: with a
@@ -422,9 +422,37 @@ bench's. What the bench says: on this uneven load the fixed rebalance turns
 a slice that leaves 13-15% of its subscribers' sessions unserved into one
 that leaves 0.4%, for 7-9% of the lender's sessions refused at first
 (served after a median 6-9 s) and about 1% unserved.
-What it does not say: how it behaves on an even load, where nothing should
-move and a lender's own arrivals are the only cost - that run has not been
-made.
+**On an even load it buys nothing, and costs a little**
+([#632](https://github.com/andrediashexa/hexarouting/issues/632), measured
+2026-12-01). The same bench, the 0.156.0 ISO upgraded to the published
+0.156.7, the same schedule and retries, `BENCH_EVEN=1` with the same number
+of subscribers on every slice, at two loads: 54/53/53 (each slice asked for
+about 34 of its 40 blocks at once, so it runs out only at a peak) and
+80/80/80 (about 50 of 40, so all three run out together). Off and on
+alternated, host load 2.3-4.5:
+
+| Set, seed, rebalance | windows served | never served: worker 0 / 1 / 2 | `show bpa blocks` allocations / refusals | blocks lent (went home unused) |
+|---|---|---|---|---|
+| 54/53/53, 210, off | 1049 of 1050 | 0 / 1 / 0 | 1054 / 711 | - |
+| 54/53/53, 210, on | 1046 | 0 / 1 / 3 | 1062 / 649 | 55 (0) |
+| 54/53/53, 475, off | 1025 of 1027 | 1 / 0 / 1 | 1035 / 869 | - |
+| 54/53/53, 475, on | 1021 | 3 / 2 / 1 | 1036 / 781 | 57 (16) |
+| 80/80/80, 210, off | 1329 of 1564 | 82 / 73 / 80 | 1344 / 9740 | - |
+| 80/80/80, 210, on | 1320 | 77 / 112 / 55 | 1339 / 9921 | 12 (0) |
+| 80/80/80, 475, off | 1322 of 1542 | 69 / 72 / 79 | 1333 / 9934 | - |
+| 80/80/80, 475, on | 1286 | 77 / 106 / 73 | 1310 / 9863 | 17 (1) |
+
+Near full, it lent 55-57 blocks a run to answer peaks and refused 9-10%
+fewer packets, but left 4-6 windows unserved against 1-2 off: a block lent
+at one slice's peak is missing at the lender's next one. With every slice
+short, there is nothing spare to lend - 12-17 loans in ten minutes - and
+what it lends only moves the shortage: worker 1 went unserved in 106-112
+windows on against 72-73 off, worker 2 the better for it, and the box as a
+whole 9-36 windows (0.7-2.7%) worse. So **on is never better on an even
+load and sometimes slightly worse**, against 66-79 unserved windows turned
+into 2 on the uneven one. It stays off by default: it is for a box whose
+`show cgnat blocks` shows one worker refusing beside another with blocks
+free, which is the case it was built for.
 
 ### Dynamic mode under real traffic (#475)
 
