@@ -635,5 +635,92 @@ out, sh = box.commit(cfg_text(RUN + ["ip route 10.0.0.0/8 blackhole"]))
 check("did not arrive over SSH" not in unwrapped(out),
       f"while a change that advertises nothing new earns no note:\n{out}")
 
+# A hub's listen ranges (#629), each shape measured on FRR 10.7.1 first:
+# a group with no remote-as and an overlap are refused mid-commit, a prefix
+# with host bits is kept masked, so the statement typed is not FRR's.
+HUB = ["router bgp 4200000001",
+       " neighbor SPOKES peer-group",
+       " neighbor SPOKES remote-as external",
+       " neighbor SPOKES bfd",
+       " bgp listen limit 50",
+       " bgp listen range 10.255.0.0/16 peer-group SPOKES",
+       " bgp listen range 2001:db8:ff::/48 peer-group SPOKES",
+       "exit"]
+check(prismash.listen_range_findings(HUB) == [],
+      f"a hub's ranges, both families, into a group with an AS: "
+      f"{prismash.listen_range_findings(HUB)}")
+lr = prismash.listen_range_findings(
+    ["router bgp 4200000001", " bgp listen range 10.255.0.0/16 peer-group G",
+     " neighbor G peer-group", " neighbor G remote-as external", "exit"])
+check(lr == [], f"a group declared after the range that names it: {lr}")
+lr = prismash.listen_range_findings(
+    ["router bgp 4200000001", " bgp listen range 10.255.0.0/16 peer-group NO"])
+check(len(lr) == 1 and lr[0][0] == "error" and "not declared" in lr[0][2],
+      f"a range into a group nobody declared is refused: {lr}")
+lr = prismash.listen_range_findings(
+    ["router bgp 4200000001", " neighbor G peer-group",
+     " bgp listen range 10.255.0.0/16 peer-group G"])
+check(len(lr) == 1 and "has no remote-as" in lr[0][2]
+      and lr[0][1] == "bgp listen range 10.255.0.0/16 peer-group G",
+      f"a group with no AS is refused, naming the range: {lr}")
+lr = prismash.listen_range_findings(
+    ["router bgp 4200000001", " neighbor G peer-group",
+     " neighbor G remote-as external",
+     " bgp listen range 10.9.9.1/24 peer-group G"])
+check(len(lr) == 1 and "keeps it as 10.9.9.0/24" in lr[0][2],
+      f"host bits are refused, naming the network FRR keeps: {lr}")
+lr = prismash.listen_range_findings(
+    ["router bgp 4200000001", " neighbor G peer-group",
+     " neighbor G remote-as external",
+     " bgp listen range 10.9.9.1 peer-group G",
+     " bgp listen range banana peer-group G",
+     " bgp listen range 10.9.0.0/16 G"])
+check([f[0] for f in lr] == ["error"] * 3
+      and "has no length" in lr[0][2] and "not a prefix" in lr[1][2]
+      and "write it" in lr[2][2],
+      f"an address, a word, and no 'peer-group' are each refused: {lr}")
+lr = prismash.listen_range_findings(HUB[:-1] + [
+    " neighbor G2 peer-group", " neighbor G2 remote-as external",
+    " bgp listen range 10.255.1.0/24 peer-group G2", "exit"])
+check(len(lr) == 1 and "overlaps 10.255.0.0/16" in lr[0][2],
+      f"a range overlapping another of the router is refused: {lr}")
+lr = prismash.listen_range_findings(HUB + [
+    "router bgp 4200000001 vrf red", " neighbor SPOKES peer-group",
+    " neighbor SPOKES remote-as external",
+    " bgp listen range 10.255.0.0/16 peer-group SPOKES", "exit"])
+check(lr == [], f"the same range in another router is not an overlap: {lr}")
+lr = prismash.listen_range_findings(
+    ["router ospf", " bgp listen range 10.9.9.1/24 peer-group G"])
+check(lr == [], f"only inside router bgp: {lr}")
+for f in prismash.listen_range_findings(
+        ["router bgp 4200000001", " neighbor G peer-group",
+         " bgp listen range 2001:db8:ffff:ffff:ffff:ffff:ffff:0/112 "
+         "peer-group G-WITH-A-LONG-NAME-FOR-THE-WIDEST"]):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        sh = prismash.Shell.__new__(prismash.Shell)
+        sh.failed = 0
+        prismash.Shell.say_finding(sh, *f)
+    wide = [r for r in out.getvalue().splitlines()
+            if len(r) > 79 and "bgp listen range" not in r]
+    check(not wide, f"the reason fits 79 columns: {wide}")
+
+# show bgp summary's closing row on a hub (#629): FRR's JSON marks each
+# accepted session `dynamicPeer` and does not carry the limit.
+_peers = {"10.255.1.2": {"dynamicPeer": True}, "10.0.0.2": {}}
+check(prismash.listen_footer(_peers, HUB)
+      == "  * accepted from a listen range: 1 of at most 50",
+      f"listen_footer: the sessions accepted, against the limit: "
+      f"{prismash.listen_footer(_peers, HUB)!r}")
+check(prismash.listen_footer({}, [l for l in HUB if "limit" not in l])
+      == "  * accepted from a listen range: 0 of at most 100",
+      "listen_footer: a range and nobody yet; FRR's default limit, 100")
+check(prismash.listen_footer({"10.0.0.2": {}}, NOLIMIT) is None,
+      "listen_footer: a box with no range has no row")
+check(prismash.listen_footer({}, ["router bgp 1 vrf red",
+                                  " bgp listen range 10.0.0.0/8 peer-group G",
+                                  "exit"]) is None,
+      "listen_footer: a VRF's range is not the default router's summary")
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)

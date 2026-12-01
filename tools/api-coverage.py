@@ -361,7 +361,9 @@ TYPED_NEIGHBOR_WORDS = {
 }
 TYPED_ROUTING_READS = {
     "router bgp": ("bgp router-id", "neighbor", "network", "aggregate-address",
-                   "redistribute", "address-family"),
+                   "redistribute", "address-family",
+                   # BgpConfig.listen_ranges / listen_limit (#629)
+                   "bgp listen range", "bgp listen limit"),
     "address-family": ("neighbor", "network", "aggregate-address",
                        "redistribute"),
     "router ospf": ("ospf router-id", "network", "area", "passive-interface",

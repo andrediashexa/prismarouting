@@ -3710,6 +3710,16 @@ BGP_BLOCK = {
                 "multipath-relax": ("treat equal-length paths as equal", None),
             }),
         }),
+        # A hub's branches (#629): FRR's dynamic neighbours. The group gives
+        # them their AS, BFD and policy; FRR 10.7.1 refuses a range whose
+        # group has no remote-as, and keeps 10.9.9.1/24 as 10.9.9.0/24.
+        "listen": ("accept sessions opened from a range: a hub's branches", {
+            "range": ("open a session with whoever connects from this "
+                      "prefix, as a member of the peer group",
+                      f"{ARG_PREFIX46} peer-group {ARG_PEER_GROUP}"),
+            "limit": ("at most this many sessions from every range; "
+                      "100 when unset", "<1-65535>"),
+        }),
     }),
     "neighbor": ("a BGP session with another router", ARG_NEIGHBOUR),
     "address-family": ("what this box carries with its neighbours", {
@@ -8581,6 +8591,113 @@ def bgp_errors(routing, have_interfaces=None, lcp_pairs=None,
     return out
 
 
+def listen_range_findings(routing):
+    """
+    What a `bgp listen range` says that FRR refuses or changes, as (severity,
+    stmt, why), per `router bgp` block (#629). Measured on FRR 10.7.1:
+
+    * a range whose group is not declared, or has no remote-as, is refused
+      ("% Specify remote-as or peer-group remote AS first") - in the middle
+      of a commit, and the commit rolls back. A remote-as taken off the group
+      afterwards is accepted silently, so the group is read as it ends up;
+    * a range overlapping another of the same router is refused ("% Listen
+      range overlaps with existing listen range"; the same prefix to a second
+      group: "% Same listen range is attached to peer-group ...");
+    * 10.9.9.1/24 is accepted and kept as 10.9.9.0/24, so the statement typed
+      is not the one FRR holds and the commit's read-back says it was not
+      kept. Refused here, naming the network.
+    """
+    out = []
+    ranges = []            # (router, network, group, statement)
+    groups = set()         # (router, group) declared
+    with_as = set()        # (router, name) given a remote-as
+    router = None
+    for line in routing:
+        w = line.split()
+        if not w:
+            continue
+        if w[:2] == ["router", "bgp"]:
+            router = line.strip()
+            continue
+        if w[0] in ("router", "interface", "route-map", "rpki", "vrf", "bfd") \
+                or w[0] == "exit":
+            router = None
+            continue
+        if router is None:
+            continue
+        if w[0] == "neighbor" and len(w) == 3 and w[2] == "peer-group":
+            groups.add((router, w[1]))
+        elif w[0] == "neighbor" and len(w) >= 4 and w[2] == "remote-as":
+            with_as.add((router, w[1]))
+        elif w[:3] == ["bgp", "listen", "range"]:
+            stmt = line.strip()
+            if len(w) != 6 or w[4] != "peer-group":
+                out.append(("error", stmt, "write it 'bgp listen range "
+                            "<prefix> peer-group <group>'"))
+                continue
+            try:
+                net = ipaddress.ip_network(w[3], strict=False)
+            except ValueError:
+                out.append(("error", stmt, f"{w[3]} is not a prefix"))
+                continue
+            if "/" not in w[3]:
+                out.append(("error", stmt, f"{w[3]} has no length; a range "
+                            f"is a prefix, {net} for one address"))
+                continue
+            if str(net) != w[3]:
+                out.append(("error", stmt, f"{w[3]} has host bits set; FRR "
+                            f"keeps it as {net}, so write that"))
+                continue
+            ranges.append((router, net, w[5], stmt))
+    # Statements are walked once, so a group declared after the range that
+    # names it is found as well as one declared before it.
+    for i, (rt, net, group, stmt) in enumerate(ranges):
+        if (rt, group) not in groups:
+            out.append(("error", stmt,
+                        f"peer group '{group}' is not declared; declare it "
+                        f"with 'neighbor {group} peer-group'"))
+            continue
+        if (rt, group) not in with_as:
+            out.append(("error", stmt,
+                        f"peer group '{group}' has no remote-as, and the "
+                        "sessions from the range take their AS from it"))
+            continue
+        for ort, onet, _, ostmt in ranges[:i]:
+            if ort == rt and onet.version == net.version \
+                    and onet.overlaps(net):
+                out.append(("error", stmt,
+                            f"{net} overlaps {onet}, already a range here; "
+                            "FRR takes one range for an address"))
+                break
+    return out
+
+
+def listen_footer(peers, routing):
+    """
+    The row `show bgp summary` closes with on a hub (#629), or None: how many
+    of the sessions a listen range accepted, against the limit. FRR 10.7.1's
+    JSON marks each one `"dynamicPeer": true` and does not carry the limit,
+    so the limit is read from the default router's `bgp listen limit` - 100,
+    FRR's default, when nothing states it.
+    """
+    dynamic = sum(1 for p in peers.values() if p.get("dynamicPeer"))
+    limit, ranges, in_default = 100, 0, False
+    for line in routing:
+        w = line.split()
+        if w[:2] == ["router", "bgp"]:
+            in_default = "vrf" not in w
+        elif w[:1] == ["router"] or w[:1] == ["exit"]:
+            in_default = False
+        elif in_default and w[:3] == ["bgp", "listen", "limit"] \
+                and len(w) == 4 and is_number(w[3]):
+            limit = int(w[3])
+        elif in_default and w[:3] == ["bgp", "listen", "range"]:
+            ranges += 1
+    if not dynamic and not ranges:
+        return None
+    return (f"  * accepted from a listen range: {dynamic} of at most {limit}")
+
+
 def max_prefix_findings(routing):
     """
     eBGP neighbours with no `maximum-prefix`, as (severity, stmt, why).
@@ -10771,6 +10888,19 @@ class Shell:
             self.err_prose("this peer-group still has members; nothing "
                            "removed", f"peer-group {name}",
                            "remove them first: " + ", ".join(members))
+            return True
+        # A listen range naming the group (#629): FRR 10.7.1 refuses the
+        # removal itself ("%Peer-group G2 is attached to 1 listen-range(s),
+        # delete them first"), and would refuse it mid-commit.
+        ranges = [st.split()[3] for path, st
+                  in typedcfg.routing_statements(self.candidate)
+                  if path == [header]
+                  and st.split()[:3] == ["bgp", "listen", "range"]
+                  and st.split()[4:] == ["peer-group", name]]
+        if ranges:
+            self.err_prose("a listen range names this peer-group; nothing "
+                           "removed", f"peer-group {name}",
+                           "remove the range first: " + ", ".join(ranges))
             return True
         try:
             lines = typedcfg.bgp_neighbor_delete_lines(self.candidate, asn,
@@ -14728,6 +14858,12 @@ class Shell:
                     ok = False
                 else:
                     self.say_finding("warning", stmt, why)
+            # A hub's listen ranges (#629): what FRR refuses mid-commit, or
+            # keeps in a spelling other than the one typed.
+            for sev, stmt, why in listen_range_findings(target.routing):
+                self.say_finding(sev, stmt, why)
+                if sev == "error":
+                    ok = False
 
             # An AS number that is not one, wherever it is written - at the
             # prompt or in a file this box loaded at boot (#415). The prompt
@@ -27092,7 +27228,9 @@ class Shell:
             print("  no BGP sessions are configured")
             return
 
-        print(f"  {'Neighbour':<18} {'AS':<8} {'State':<14} {'Prefixes':<9} Up")
+        # AS ten wide since #629: a site's private ASN is 4200000000 and up
+        # (RFC 6996), and at eight the row it was on lost its columns.
+        print(f"  {'Neighbour':<18} {'AS':<10} {'State':<14} {'Prefixes':<9} Up")
         established = 0
         for addr in sorted(peers):
             p = peers[addr]
@@ -27102,10 +27240,14 @@ class Shell:
                 state = "Established"
             pfx = p.get("pfxRcd", p.get("prefixReceivedCount", "-"))
             up = p.get("peerUptime", "-")
-            print(f"  {addr:<18} {str(p.get('remoteAs', '-')):<8} "
+            shown = ("*" if p.get("dynamicPeer") else "") + addr
+            print(f"  {shown:<18} {str(p.get('remoteAs', '-')):<10} "
                   f"{state:<14} {str(pfx):<9} {up}")
 
         print(f"\n  {len(peers)} session(s), {established} established")
+        foot = listen_footer(peers, self.running_config().routing)
+        if foot:
+            print(foot)
         self.report_rpki_state()
         # Which prefixes BGP holds, and which of them the dataplane has. Asked
         # once for the whole table rather than per peer: the FIB does not know

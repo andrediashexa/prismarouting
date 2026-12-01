@@ -628,7 +628,10 @@ def bgp_of(sh):
                             "state": p.get("state", ""),
                             "uptime_seconds": int(p.get("peerUptimeMsec", 0) or 0) // 1000,
                             "prefixes_received": int(p.get("pfxRcd", 0) or 0),
-                            "description": p.get("desc", "")})
+                            "description": p.get("desc", ""),
+                            # FRR 10.7.1 marks a session a listen range
+                            # accepted `"dynamicPeer": true` (#629).
+                            "dynamic": bool(p.get("dynamicPeer"))})
     return out
 
 

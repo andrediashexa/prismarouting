@@ -228,7 +228,9 @@ class FakeShell:
                 return 0, json.dumps({
                     "show bgp vrf all summary json": {"default": {"ipv4Unicast": {"peers": {
                         "10.0.0.2": {"remoteAs": 65001, "state": "Established",
-                                     "peerUptimeMsec": 61000, "pfxRcd": 3, "desc": "up"}}},
+                                     "peerUptimeMsec": 61000, "pfxRcd": 3, "desc": "up"},
+                        "10.255.1.2": {"remoteAs": 4200000012, "state": "Established",
+                                       "dynamicPeer": True}}},
                         "ipv6Unicast": {"peers": {"10.0.0.2": {}}}}},
                     "show ip ospf neighbor json": {"neighbors": {"10.0.0.2": [
                         {"ifaceAddress": "10.0.0.2", "ifaceName": "pg0", "nbrState": "Full/DR"}]}},
@@ -313,8 +315,13 @@ check(P == [{"name": "nb", "mode": "bpa", "policy": "interleaved", "block_size":
       f"a pool with the dataplane's capacity, and its level (#572): {P}")
 B = A.bgp_of(sh)
 check(B == [{"vrf": "default", "peer": "10.0.0.2", "remote_as": 65001, "state": "Established",
-             "uptime_seconds": 61, "prefixes_received": 3, "description": "up"}],
-      f"a BGP peer once, though two families list it: {B}")
+             "uptime_seconds": 61, "prefixes_received": 3, "description": "up",
+             "dynamic": False},
+            {"vrf": "default", "peer": "10.255.1.2", "remote_as": 4200000012,
+             "state": "Established", "uptime_seconds": 0, "prefixes_received": 0,
+             "description": "", "dynamic": True}],
+      f"a BGP peer once, though two families list it; one a listen range "
+      f"accepted is dynamic (#629): {B}")
 O = A.ospf_of(sh)
 check([o["protocol"] for o in O] == ["ospf", "ospf6"] and O[0]["state"] == "Full/DR",
       f"OSPF and OSPFv3 neighbours: {O}")

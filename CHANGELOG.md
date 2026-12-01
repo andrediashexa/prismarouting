@@ -77,6 +77,32 @@ version has a chance of seeing it.
 
 ### Added
 
+- **BGP over the tunnels, with two hubs: a hub accepts its branches from a
+  range** ([#629](https://github.com/andrediashexa/hexarouting/issues/629)).
+  `bgp listen range <prefix> peer-group <group>` and `bgp listen limit
+  <1-65535>` inside `router bgp`, with `?`, TAB (the group completes after
+  `peer-group`), commit, rollback, save and `--load`: a session opened from
+  any address in the range is accepted as a member of the group, taking its
+  AS, BFD and policy. `commit check` refuses what FRR 10.7.1 refuses in the
+  middle of a commit or keeps in another spelling - a range into a group not
+  declared or with no `remote-as`, a prefix with host bits (`10.9.9.1/24` is
+  kept as `10.9.9.0/24`), two ranges that overlap - and `no neighbor <group>`
+  is refused while a range names it. `show bgp summary` marks a session a
+  range accepted with `*`, counts them against the limit, and widens its AS
+  column to ten for the private 4-byte ASNs (4200000000 and up) a site uses.
+  The API reads `BgpConfig.listen_ranges` and `listen_limit` and marks
+  `BgpNeighbor.dynamic`. docs/sdwan.md section 5.1 is the design - eBGP with
+  one private ASN per site, BFD on every session, branch to branch through
+  the hub, hub B as backup by AS-path prepend, a branch exporting only what it
+  originates - and the `policy-options` that keeps overlay and underlay
+  prefixes apart in both directions. `lab/sdwan-hubs.sh` runs two hubs and two
+  branches, one a plain FRR on Linux GRE and IPIP written to leak its WAN
+  prefix and a default route: dynamic neighbours limited by the group and the
+  limit, BFD up everywhere, branch-to-branch traffic through hub A, no leak
+  either way, a cut tunnel moving the traffic in 819-866 ms and a dead hub in
+  874-946 ms by BFD, and all of it again after a save and restart; 107
+  checks.
+
 ### Fixed
 
 ## 0.156.12 - IPsec IKEv2 tunnels
