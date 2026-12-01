@@ -261,6 +261,25 @@ check(T.vrrp_typed(cfg) == [{"interface": "ens18", "vrid": 5,
 check(T.bundles_typed(cfg) == [{"name": "ae0", "members": ["ens20"],
                                 "lacp": "active", "rate": "fast", "hash": "l34"}],
       "bundles_typed: members and LACP settings")
+# #626: a tunnel's own statements, and whether its mode encrypts.
+_tc = type(cfg)()
+_tc.tunnels = {"tun0": {"mode": "gre", "source": "192.0.2.1",
+                        "destination": "192.0.2.2", "underlay": 10},
+               "tun1": {"mode": "", "source": "", "destination": "",
+                        "underlay": 0}}
+_tc.tcp_mss = {"tun0": 1300}
+check(T.tunnels_typed(_tc) == [
+        {"name": "tun0", "mode": "gre", "source": "192.0.2.1",
+         "destination": "192.0.2.2", "underlay_vrf": 10, "encrypted": False},
+        {"name": "tun1", "mode": "", "source": "", "destination": "",
+         "underlay_vrf": 0, "encrypted": False}],
+      f"tunnels_typed: mode, ends, table, NOT encrypted: {T.tunnels_typed(_tc)}")
+check(T.interface_typed(_tc, "tun0")["kind"] == "tunnel"
+      and T.interface_typed(_tc, "tun0")["tcp_mss"] == 1300
+      and T.interface_lines(T.interface_typed(_tc, "tun0"),
+                            dict(T.interface_typed(_tc, "tun0"), tcp_mss=0),
+                            ["tcp_mss"]) == ["no tcp-mss"],
+      "a tunnel's kind, its clamp as a field, and the line that takes it off")
 g = T.cgnat_globals_typed(cfg)
 check(g["timeouts"] == [{"key": "udp", "value": "120"}] and g["block_holddown"] == 90
       and g["identity_source"] == "radius" and g["identity_radius_port"] == 1813

@@ -454,7 +454,13 @@ check(not v6, f"every ipv6 statement's address/prefix is an IPv6 or either-famil
 print("=== schema: every mode the VTY has ===")
 sch = T.schema(P)
 by = {m["mode"]: m for m in sch}
-check([m["mode"] for m in sch] == [m[0] for m in T.config_modes(P)] and len(sch) == 38,
+# 39 since the tunnel's block (#626), `interface (tunnel)`.
+check([m["mode"] for m in sch] == [m[0] for m in T.config_modes(P)] and len(sch) == 39
+      and "interface (tunnel)" in by
+      and any(st["words"][:2] == ["tunnel", "mode"]
+              for st in by["interface (tunnel)"]["statements"])
+      and not any(st["words"][:1] == ["tunnel"]
+                  for st in by["interface (port)"]["statements"]),
       f"every mode of config_modes, in its order: {len(sch)}")
 check(sum(len(m["statements"]) for m in sch) > 350,
       f"{sum(len(m['statements']) for m in sch)} statements")

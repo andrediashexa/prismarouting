@@ -1505,7 +1505,7 @@ says("cgnat attachment", _text,
 
 _rv, _text = driven(cfg_shell().do_config, "no interface eth9")
 says("removing a physical port", _text,
-     "error: eth9: only a sub-interface, a loopback or a bundle can be removed",
+     "error: eth9: not an interface this configuration made",
      _rv, expect=True)
 print("  an attachment with no direction and a port a configuration cannot "
       "remove")

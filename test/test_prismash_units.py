@@ -7392,8 +7392,35 @@ check(_sh.statement_grammar() is prismash.PORT_BLOCK,
       "an interface block resolves against the block's own statements")
 # A bundle's own statements only in a bundle (#455).
 _sh.frr_ctx = ["interface ae0"]
-check(_sh.statement_grammar() is prismash.INTERFACE_BLOCK,
-      "and a bundle's block against the whole of it, member and lacp too")
+check(_sh.statement_grammar() is prismash.BUNDLE_BLOCK
+      and "member" in prismash.BUNDLE_BLOCK
+      and "tunnel" not in prismash.BUNDLE_BLOCK,
+      "and a bundle's block against its own, member and lacp too")
+# And a tunnel's only in a tunnel (#626). Mutation shown red: _is_tunnel's
+# branch taken out of interface_grammar, which gave tun0 the port's block.
+_sh.frr_ctx = ["interface tun0"]
+check(_sh.statement_grammar() is prismash.TUNNEL_BLOCK
+      and "tunnel" in prismash.TUNNEL_BLOCK
+      and "member" not in prismash.TUNNEL_BLOCK
+      and "tunnel" in prismash.TUNNEL_BLOCK["no"][1]
+      and "tunnel" not in prismash.PORT_BLOCK
+      and "tunnel" not in prismash.PORT_BLOCK["no"][1],
+      "a tunnel's block offers `tunnel`, and a port's does not")
+check(prismash.interface_grammar("tun1023") is prismash.TUNNEL_BLOCK
+      and prismash.interface_grammar("tun1024") is prismash.PORT_BLOCK
+      and prismash.interface_grammar("ae1") is prismash.BUNDLE_BLOCK
+      and prismash.interface_grammar("ens19") is prismash.PORT_BLOCK,
+      "interface_grammar: by the name, tun1023 the last tunnel")
+_bw = prismash.block_without(("tunnel",))
+check("tunnel" not in _bw and "tunnel" not in _bw["no"][1]
+      and "member" in _bw and "mtu" in _bw["no"][1],
+      "block_without: the words gone from the block and from its `no`")
+check(prismash.created_by_naming("tun0") and prismash.created_by_naming("ae0")
+      and prismash.created_by_naming("loop9")
+      and prismash.created_by_naming("ens19.100")
+      and not prismash.created_by_naming("ens19")
+      and not prismash.created_by_naming(""),
+      "created_by_naming: a tunnel, a bundle, a loopback, a VLAN; no port")
 for _block in ("router bgp 65001", "route-map RM permit 10",
                "router ospf", "vrf red"):
     _sh.frr_ctx = [_block]
@@ -9353,6 +9380,310 @@ check(_got == {"ae0": {"members": ["ens19"], "lacp": "active",
       f"device_bundles: ae0 read back, a bond of another name left alone: "
       f"{_got}")
 ok("the model, the five calls, and the readback")
+
+print("\n=== tunnels: the model, the dataplane calls, the readback (#626) ===")
+# Mutations shown red, one at a time: TUNNEL_MAX at 4097 (tun4096 a tunnel),
+# the canonical spelling dropped from tunnel_statement (2001:DB8::1 kept as
+# typed), the family check out of tunnel_error, the 20 bytes out of
+# set_tcp_mss's IPv6 clamp, and rebuilt left out of tunnel_add.
+check(_config._is_tunnel("tun0") and _config._is_tunnel("tun1023")
+      and not _config._is_tunnel("tun1024") and not _config._is_tunnel("tun")
+      and not _config._is_tunnel("tunx") and not _config._is_tunnel("tap0"),
+      "_is_tunnel: tun<n> below the ceiling, and nothing else")
+check(_config._is_lcp_tap("tun4096") and _config._is_lcp_tap("tun5000")
+      and not _config._is_lcp_tap("tun0") and not _config._is_lcp_tap("tun1023")
+      and _config._is_lcp_tap("tap4096"),
+      "_is_lcp_tap: a TUN pair's dataplane end from 4096, as a TAP's is")
+check(_config.new_tunnel() == {"mode": "", "source": "", "destination": "",
+                               "underlay": 0}, "new_tunnel: nothing said yet")
+check(_config._tunnel_address("2001:DB8::0001") == "2001:db8::1"
+      and _config._tunnel_address("192.0.2.1") == "192.0.2.1"
+      and _config._tunnel_address("224.0.0.5") is None
+      and _config._tunnel_address("0.0.0.0") is None
+      and _config._tunnel_address("1.2.3") is None,
+      "_tunnel_address: canonical, unicast, or None")
+_t = _config.new_tunnel()
+for _w, _why in ((["tunnel", "mode", "gre"], ""),
+                 (["tunnel", "mode", "wireguard"], "expected: tunnel mode"),
+                 (["tunnel", "source", "192.0.2.1"], ""),
+                 (["tunnel", "destination", "2001:DB8::1"], ""),
+                 (["tunnel", "destination", "nowhere"],
+                  "expected: tunnel destination <address>"),
+                 (["tunnel", "underlay", "vrf", "10"], ""),
+                 (["tunnel", "underlay", "vrf", "-1"],
+                  "expected: tunnel underlay vrf"),
+                 (["tunnel", "sideways"], "expected: tunnel mode"),
+                 (["tunnel"], "expected: tunnel mode")):
+    _got = _config.tunnel_statement(_t, _w)
+    check(_got.startswith(_why) if _why else _got == "",
+          f"tunnel_statement {_w}: {_got!r}")
+check(_t == {"mode": "gre", "source": "192.0.2.1",
+             "destination": "2001:db8::1", "underlay": 10},
+      f"a refused statement leaves the tunnel as it was: {_t}")
+check(_config.tunnel_error(_t)[0] == "source and destination differ in family",
+      f"tunnel_error: one header, one family: {_config.tunnel_error(_t)}")
+check(_config.tunnel_statement(_t, ["no", "tunnel", "underlay", "vrf"]) == ""
+      and _t["underlay"] == 0
+      and _config.tunnel_statement(_t, ["no", "tunnel", "underlay"]) == ""
+      and _config.tunnel_statement(_t, ["no", "tunnel", "destination"]) == ""
+      and _t["destination"] == "",
+      f"no tunnel underlay [vrf] and no tunnel destination: {_t}")
+check(_config.tunnel_error(_t)[0] == "no tunnel destination",
+      f"tunnel_error names what is missing: {_config.tunnel_error(_t)}")
+_config.tunnel_statement(_t, ["tunnel", "destination", "192.0.2.1"])
+check(_config.tunnel_error(_t)[0] == "source and destination are one address",
+      "tunnel_error: one address cannot be both ends")
+_config.tunnel_statement(_t, ["tunnel", "destination", "192.0.2.2"])
+check(_config.tunnel_error(_t) is None, "and a whole tunnel is no error")
+check(_config.tunnel_overhead(_t) == 24
+      and _config.tunnel_overhead({"mode": "ipip", "source": "2001:db8::1"})
+      == 40 and _config.tunnel_overhead(_config.new_tunnel()) == 0,
+      "tunnel_overhead: GRE over IPv4 24, IPIP over IPv6 40, none unmade")
+check(_config.tunnel_lines(dict(_t, underlay=10)) ==
+      [" tunnel mode gre", " tunnel source 192.0.2.1",
+       " tunnel destination 192.0.2.2", " tunnel underlay vrf 10"]
+      and _config.tunnel_lines(_config.new_tunnel()) == [],
+      "tunnel_lines: the kind, the ends, a table only when not 0")
+_g = {"mode": "gre", "source": "192.0.2.1", "destination": "192.0.2.2",
+      "underlay": 10}
+check(_config.tunnel_twins({"tun10": dict(_g), "tun2": dict(_g),
+                            "tun3": dict(_g, mode="ipip"),
+                            "tun4": dict(_g, underlay=0),
+                            "tun5": _config.new_tunnel()})
+      == [("tun10", "tun2")],
+      "tunnel_twins: one GRE twice, by number; IPIP or another table is "
+      "another tunnel, an unmade one none")
+check(_config.tcp_mss_error("1360") is None
+      and _config.tcp_mss_error("535").startswith("expected: tcp-mss <536-9000>")
+      and _config.tcp_mss_error("x") and _config.tcp_mss_error("9001"),
+      "tcp_mss_error: 536-9000")
+
+_TUNTEXT = """interface host-a-u
+ vrf 10
+ ipv4 address 192.0.2.1/30
+ exit
+interface tun0
+ tunnel mode gre
+ tunnel source 192.0.2.1
+ tunnel destination 192.0.2.2
+ tunnel underlay vrf 10
+ ipv4 address 10.255.0.1/30
+ mtu 1400
+ tcp-mss 1300
+ exit
+interface ens19
+ tunnel mode ipip
+ tcp-mss 100
+ exit
+"""
+_c = _config.Config.parse(_TUNTEXT)
+check([u[1] for u in _c.unknown] == ["tunnel mode ipip", "tcp-mss 100"],
+      f"a tunnel statement on a port, and a clamp out of range, refused: "
+      f"{_c.unknown}")
+check(_c.tunnels == {"tun0": {"mode": "gre", "source": "192.0.2.1",
+                              "destination": "192.0.2.2", "underlay": 10}}
+      and _c.tcp_mss == {"tun0": 1300},
+      f"the file read into the model: {_c.tunnels} {_c.tcp_mss}")
+check(" tunnel underlay vrf 10\n ipv4 address 10.255.0.1/30\n mtu 1400\n"
+      " tcp-mss 1300\n exit" in _c.text(),
+      "and written back in the block's order")
+check(_config.tunnel_source_held(_c, _c.tunnels["tun0"])
+      and not _config.tunnel_source_held(
+          _c, dict(_c.tunnels["tun0"], underlay=0)),
+      "tunnel_source_held: the source on an interface of the underlay table")
+_c2 = _config.Config.parse(_TUNTEXT.replace("vrf 10\n ipv4 address 10",
+                                            "vrf 11\n ipv4 address 10"))
+check(_c.tunnels_rebuilt(_c2) == ["tun0"] and _c.tunnels_rebuilt(_c) == [],
+      "tunnels_rebuilt: a tunnel whose table moved, and none when nothing did")
+_d = _c.delta_to(_c2)
+check(_d["tunnel_del"] == {"tun0": _c.tunnels["tun0"]}
+      and _d["tunnel_add"] == {"tun0": _c2.tunnels["tun0"]}
+      and _d["addr_add"].get("tun0") == ["10.255.0.1/30"]
+      and _d["mtu_set"].get("tun0") == 1400 and _d["mss_set"] == {"tun0": 1300},
+      f"a rebuild carries everything the tunnel holds back on: "
+      f"{ {k: v for k, v in _d.items() if v and k[:3] in ('tun', 'add', 'mtu', 'mss')} }")
+check(_c.tunnels["tun0"]["underlay"] == 10 and _c.addresses.get("tun0"),
+      "and the configuration it was asked of is left as it was")
+_c3 = _config.Config.parse(_TUNTEXT.replace(" tcp-mss 1300\n", ""))
+_d = _c.delta_to(_c3)
+check(_d["mss_del"] == ["tun0"] and not _d["tunnel_add"]
+      and not _d["tunnel_del"],
+      "a clamp taken off is mss_del, and the tunnel is left alone")
+_c4 = _config.Config.parse(_TUNTEXT + "no interface tun0\n")
+check("tun0" not in _c4.tunnels and "tun0" not in _c4.tcp_mss
+      and "tun0" not in _c4.addresses and "tun0" not in _c4.mtus,
+      "no interface tun0 takes the tunnel and what was on it")
+_f = _config.Config.parse(_TUNTEXT)
+_f.forget_interface("tun0")
+check("tun0" in _f.tunnels and "tun0" not in _f.addresses
+      and "tun0" not in _f.mtus and "tun0" not in _f.tcp_mss,
+      "forget_interface: what is on it goes, what it is stays")
+
+
+class _TunApi(RecApi):
+    """RecApi with the interfaces a tunnel test needs, by name."""
+
+    def __init__(self, have, **k):
+        super().__init__(**k)
+        self.have = have
+
+    def interface_index(self, name):
+        return self.have.get(name)
+
+
+_gre = {"mode": "gre", "source": "192.0.2.1", "destination": "192.0.2.2",
+        "underlay": 10}
+_ipip = dict(_gre, mode="ipip", underlay=0)
+_m, _a = prismash.Shell.tunnel_message("tun3", _ipip)
+check(_m == "ipip_add_tunnel" and _a["tunnel"]["instance"] == 3
+      and _a["tunnel"]["table_id"] == 0 and _a["tunnel"]["dst"] == "192.0.2.2"
+      and _a["tunnel"]["mode"] == "TUNNEL_API_MODE_P2P",
+      f"tunnel_message: IPIP at the name's instance: {_a}")
+_m, _a = prismash.Shell.tunnel_message("tun7", _gre, False)
+check(_m == "gre_tunnel_add_del" and _a["is_add"] is False
+      and _a["tunnel"]["instance"] == 7 and _a["tunnel"]["outer_table_id"] == 10
+      and _a["tunnel"]["type"] == "GRE_API_TUNNEL_TYPE_L3",
+      f"and GRE, deleted by its ends and table: {_a}")
+_api = _TunApi({"tun0": 21}, fields={"gre_tunnel_add_del": {"sw_if_index": 21}})
+_sh = shell(api=_api)
+rv, text = driven(lambda: _sh.create_tunnel("tun0", _gre))
+_msgs = [m for m, _ in _api.calls]
+check(rv is True and _msgs == ["ip_table_add_del", "ip_table_add_del",
+                               "gre_tunnel_add_del",
+                               "sw_interface_set_interface_name"],
+      f"create_tunnel: the underlay table both ways, the tunnel, its name: "
+      f"{_msgs}")
+check(_api.calls[-1][1] == {"sw_if_index": 21, "name": "tun0"}
+      and _api.calls[0][1]["table"]["table_id"] == 10,
+      "renamed to tun0, in table 10")
+_api = _TunApi({}, fields={"ipip_add_tunnel": {"sw_if_index": 22}})
+rv, text = driven(lambda: shell(api=_api).create_tunnel("tun1", _ipip))
+check(rv is True and [m for m, _ in _api.calls] ==
+      ["ipip_add_tunnel", "sw_interface_set_interface_name"],
+      "table 0 is not created: it is always there")
+_api = _TunApi({}, refuse={"ipip_add_tunnel"})
+rv, text = driven(lambda: shell(api=_api).create_tunnel("tun1", _ipip))
+check(rv is False and "could not create tun1" in text,
+      f"a tunnel the dataplane refuses is said: {text!r}")
+_api = _TunApi({}, fields={"ipip_add_tunnel": {"sw_if_index": 22}},
+               refuse={"sw_interface_set_interface_name"})
+rv, text = driven(lambda: shell(api=_api).create_tunnel("tun1", _ipip))
+check(rv is False and "could not name tun1" in text,
+      f"a tunnel the dataplane will not rename is said: {text!r}")
+_api = _TunApi({"tun1": 22}, refuse={"ipip_del_tunnel"})
+rv, text = driven(lambda: shell(api=_api).delete_tunnel("tun1", _ipip))
+check(rv is False and "could not delete tun1" in text,
+      f"a tunnel the dataplane will not delete is said: {text!r}")
+_api = _TunApi({"tun0": 21}, refuse={"mss_clamp_enable_disable"})
+rv, text = driven(lambda: shell(api=_api).set_tcp_mss("tun0", 1300))
+check(rv is False and "interface tun0: tcp-mss:" in text,
+      f"a clamp the dataplane refuses is said: {text!r}")
+_api = _TunApi({"tun1": 22, "tun0": 21})
+_sh = shell(api=_api)
+rv, text = driven(lambda: _sh.delete_tunnel("tun1", _ipip))
+check(rv is True and _api.calls[-1] == ("ipip_del_tunnel", {"sw_if_index": 22}),
+      "delete_tunnel: IPIP by its index")
+rv, text = driven(lambda: _sh.delete_tunnel("tun0", _gre))
+check(rv is True and _api.calls[-1][0] == "gre_tunnel_add_del"
+      and _api.calls[-1][1]["is_add"] is False,
+      "and GRE by its ends")
+check(_sh.delete_tunnel("tun9", _gre) is True,
+      "a tunnel not there is gone already")
+_api = _TunApi({}, rows={
+    "ipip_tunnel_dump": [
+        {"tunnel": {"sw_if_index": 22, "src": "192.0.2.1", "dst": "192.0.2.2",
+                    "table_id": 0}},
+        {"tunnel": {"sw_if_index": 23, "src": "192.0.2.1", "dst": "192.0.2.9",
+                    "table_id": 0}}],
+    "gre_tunnel_dump": [
+        {"tunnel": {"sw_if_index": 21, "src": "2001:DB8::1",
+                    "dst": "2001:db8::2", "outer_table_id": 10,
+                    "type": "GRE_API_TUNNEL_TYPE_L3"}},
+        {"tunnel": {"sw_if_index": 24, "src": "192.0.2.1", "dst": "192.0.2.3",
+                    "outer_table_id": 0, "type": "GRE_API_TUNNEL_TYPE_TEB"}}]})
+_sh = shell(api=_api)
+_sh.interface_names_by_index = lambda: {21: "tun0", 22: "tun1", 23: "ipip4",
+                                        24: "tun5"}
+_got = _sh.device_tunnels()
+check(_got == {"tun1": {"mode": "ipip", "source": "192.0.2.1",
+                        "destination": "192.0.2.2", "underlay": 0},
+               "tun0": {"mode": "gre", "source": "2001:db8::1",
+                        "destination": "2001:db8::2", "underlay": 10}},
+      f"device_tunnels: tun<n> read back canonical; ipip4 and a TEB GRE are "
+      f"not this configuration's: {_got}")
+_api = _TunApi({"tun0": 21})
+_sh = shell(api=_api)
+rv, text = driven(lambda: _sh.set_tcp_mss("tun0", 1300))
+check(rv is True and _api.calls[-1] == ("mss_clamp_enable_disable", {
+    "sw_if_index": 21, "ipv4_mss": 1300, "ipv6_mss": 1280,
+    "ipv4_direction": ["MSS_CLAMP_DIR_RX", "MSS_CLAMP_DIR_TX"],
+    "ipv6_direction": ["MSS_CLAMP_DIR_RX", "MSS_CLAMP_DIR_TX"]}),
+      f"set_tcp_mss: both ways, IPv6 20 less: {_api.calls[-1]}")
+rv, text = driven(lambda: _sh.set_tcp_mss("tun0", 0))
+check(rv is True and _api.calls[-1][1]["ipv4_direction"] == "MSS_CLAMP_DIR_NONE",
+      "and 0 takes it off")
+check(_sh.set_tcp_mss("tun9", 0) is True, "an interface gone has no clamp")
+rv, text = driven(lambda: _sh.set_tcp_mss("tun9", 1300))
+check(rv is False and "tun9: the dataplane does not have it" in text,
+      f"and one asked of an interface not there is said: {text!r}")
+rv, text = driven(lambda: _sh._missing("tunX"))
+check(rv is False and "tunX" in text, "_missing says which, and answers False")
+_sh = shell(dp=Dp({"show interface tcp-mss-clamp":
+                   "tun0: ip4: 1300 ip6: 1280\nens19: ip4: 0 ip6: 1200\n"}))
+check(_sh.device_tcp_mss() == {"tun0": 1300},
+      f"device_tcp_mss: the IPv4 clamp, none for 0: {_sh.device_tcp_mss()}")
+check(prismash.Shell.lcp_host_type("tun0") == "LCP_API_ITF_HOST_TUN"
+      and prismash.Shell.lcp_host_type("ens19") == "LCP_API_ITF_HOST_TAP",
+      "lcp_host_type: a TUN for a tunnel, a TAP for the rest")
+
+# The screens.
+check(prismash.tunnel_kind(_gre) == "gre, NOT ENCRYPTED"
+      and prismash.tunnel_kind(_config.new_tunnel()) == "no mode",
+      "tunnel_kind: an unencrypted mode says so")
+check(prismash.tunnel_notes(["ens19", "tun0"], {"tun0": _gre}) ==
+      ["  tun0: tunnel, gre, NOT ENCRYPTED; 'show tunnel' says more"],
+      f"tunnel_notes: {prismash.tunnel_notes(['tun0'], {'tun0': _gre})}")
+_rows = prismash.tunnel_rows("tun0", _gre, {"state": "up", "mtu": "1400",
+                                            "addresses": ["10.255.0.1/30"],
+                                            "host": "tun0"}, 1300, True)
+check(_rows[0] == "  tun0  gre, NOT ENCRYPTED"
+      and "    underlay vrf  10" in _rows
+      and "    mtu           1400, 1424 on the underlay (24 bytes of gre)" in _rows
+      and "    tcp-mss       1300" in _rows
+      and any("crosses the underlay in clear" in r for r in _rows)
+      and any("'bypass destination <far side>'" in r for r in _rows)
+      and max(len(r) for r in _rows) <= 79,
+      f"tunnel_rows: kind, table, cost, clamp, clear, CGNAT, 79 wide: {_rows}")
+_rows = prismash.tunnel_rows("tun1", _ipip, None)
+check("    state         not on the dataplane" in _rows
+      and "    tcp-mss       not clamped" in _rows
+      and not any("cgnat" in r for r in _rows),
+      f"and one the dataplane has not got, on a box with no CGNAT: {_rows}")
+_api = _TunApi({}, rows={"gre_tunnel_dump": [
+    {"tunnel": {"sw_if_index": 21, "src": "192.0.2.1", "dst": "192.0.2.2",
+                "outer_table_id": 10, "type": "GRE_API_TUNNEL_TYPE_L3"}}]})
+_sh = shell(api=_api, dp=Dp({
+    "show interface": "              Name               Idx    State  MTU\n"
+                      "tun0                              21     up          "
+                      "1400/0/0/0\n",
+    "show interface tcp-mss-clamp": "tun0: ip4: 1300 ip6: 1280\n"}))
+_sh.interface_names_by_index = lambda: {21: "tun0"}
+rv, text = driven(lambda: _sh.show_tunnels([]))
+check("tun0  gre, NOT ENCRYPTED" in text and "tcp-mss       1300" in text
+      and "cgnat" not in text,
+      f"show_tunnels: the box's tunnels, read back: {text!r}")
+_d = _sh.tunnels_data()
+check(len(_d) == 1 and _d[0]["name"] == "tun0" and _d[0]["mode"] == "gre"
+      and _d[0]["underlay_vrf"] == 10 and _d[0]["encrypted"] is False
+      and _d[0]["overhead_bytes"] == 24 and _d[0]["tcp_mss"] == 1300
+      and _d[0]["state"] == "up" and _d[0]["mtu"] == 1400
+      and _d[0]["cgnat_translates"] is False
+      and _sh.tunnels_data("tun9") == [],
+      f"tunnels_data: the reading show tunnel and ListTunnels share: {_d}")
+rv, text = driven(lambda: _sh.show_tunnels(["tun9"]))
+check("no tunnel named tun9 on the dataplane" in text,
+      f"and one it has not got: {text!r}")
+ok("the model, the calls, the readback and the screens")
 
 # ------------------------------------------------ agentx follows snmp (#502)
 print("\n=== agentx: the box's, carried, and following snmp enabled (#502) ===")

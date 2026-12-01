@@ -619,7 +619,8 @@ FORCE_VAT2 = os.environ.get("PRISMA_API", "") == "vat2"
 #: 0.48 s for 144 files, 0.24 s for 59). A message outside them is still sent
 #: - over vat2, one process, by _defined() - and lab/api.sh reads prismash.py
 #: for every message it sends and fails if one would take that way.
-API_PLUGINS = ("bpa", "lcp", "urpf", "vrrp")
+# gre and mss_clamp for the tunnels (#626); ipip is VPP's core, already read.
+API_PLUGINS = ("bpa", "gre", "lcp", "mss_clamp", "urpf", "vrrp")
 
 
 class _PapiTeardown(logging.Filter):
@@ -963,7 +964,10 @@ VTY_MESSAGES = frozenset({
     "bpa_logging_syslog_set", "bpa_nat64_forward_add_del",
     "bpa_nat64_pool_add", "bpa_pool_add_del", "bpa_pool_lists_set",
     "bpa_pool_settings_set", "bpa_rebalance_set", "cli_inband", "create_loopback_instance", "create_subif",
-    "create_vlan_subif", "delete_loopback", "delete_subif", "ip_table_add_del",
+    "create_vlan_subif", "delete_loopback", "delete_subif",
+    "gre_tunnel_add_del", "gre_tunnel_dump", "ip_table_add_del",
+    "ipip_add_tunnel", "ipip_del_tunnel", "ipip_tunnel_dump",
+    "mss_clamp_enable_disable",
     "ip_table_dump", "ipfix_exporter_dump", "lcp_itf_pair_add_del",
     "lcp_osi_proto_enable", "lcp_osi_proto_get", "set_ipfix_exporter",
     "sw_bond_interface_dump", "sw_interface_add_del_address",

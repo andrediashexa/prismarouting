@@ -206,6 +206,7 @@ OPERATIONAL_RULES = [
     (["show", "isis", "adjacency"], "typed",
      "OperationalService.ListIsisAdjacencies", ""),
     (["show", "lacp"], "typed", "OperationalService.ListBundles", ""),
+    (["show", "tunnel"], "typed", "OperationalService.ListTunnels", "#626"),
     (["show", "policy"], "typed",
      "OperationalService.ListPolicies / GetPolicyCounters / TestPolicy", ""),
     (["show", "ip"], "typed", "RouteService.ListRoutes / GetRouteSummary", ""),
@@ -256,6 +257,9 @@ CONFIG_RULES = [
 TYPED_READS = {
     "interface (bundle)": "the shared statements are typed through "
                           "GetConfig/SetConfig; member and lacp are lines",
+    "interface (tunnel)": "the shared statements are typed through "
+                          "GetConfig/SetConfig; tunnel is lines, read in "
+                          "area tunnels",
     "cgnat": "logging is typed through GetConfig/SetConfig; GetLogging is "
              "its runtime state",
 }
@@ -266,11 +270,17 @@ TYPED_READS = {
 TYPED_CONFIG = {
     "interface (port)": ("description", "vlan", "vrf", "linux-name",
                          "mac-address", "cgnat", "ipv4", "ipv6 address",
-                         "ipv6 nd", "shutdown", "mtu", "urpf"),
+                         "ipv6 nd", "shutdown", "mtu", "urpf",
+                         # #626: InterfaceConfig.tcp_mss.
+                         "tcp-mss"),
     "interface (bundle)": ("description", "vlan", "vrf", "linux-name",
                            "mac-address",
                            "cgnat", "ipv4", "ipv6 address", "ipv6 nd",
-                           "shutdown", "mtu", "urpf"),
+                           "shutdown", "mtu", "urpf", "tcp-mss"),
+    "interface (tunnel)": ("description", "vlan", "vrf", "linux-name",
+                           "mac-address",
+                           "cgnat", "ipv4", "ipv6 address", "ipv6 nd",
+                           "shutdown", "mtu", "urpf", "tcp-mss"),
     "pool": ("prefix-inside", "prefix-outside", "block-size", "ports",
              "policy", "timeout", "max-blocks", "initial-allocation",
              "block-stride", "reserve", "bypass", "utilisation-alarm",
@@ -356,6 +366,9 @@ TYPED_ROUTING_READS = {
     # A bundle's FRR `interface` block is read the same way (phase 4).
     "interface (bundle)": ("ip ospf", "ipv6 ospf6", "ip router isis",
                            "ipv6 router isis", "isis"),
+    # And a tunnel's (#626).
+    "interface (tunnel)": ("ip ospf", "ipv6 ospf6", "ip router isis",
+                           "ipv6 router isis", "isis"),
 }
 TYPED_ROUTING_API = "ConfigService.GetConfig (fields) / Edit (lines)"
 #: Which typedcfg.SETTING_KEYS a routing level's knobs are read by (#558
@@ -422,7 +435,12 @@ TYPED_PHASE4 = {
     "interface (bundle)": (("vrrp", "vrrp", False), ("member", "bundles", False),
                            ("lacp", "bundles", False),
                            ("load-balance", "bundles", False)),
+    # #626: a tunnel's own statements, area tunnels (TunnelConfig).
+    "interface (tunnel)": (("vrrp", "vrrp", False),
+                           ("tunnel", "tunnels", False)),
 }
+#: An area added after phase 4, and the release it was first read in.
+PHASE4_SINCE = {"tunnels": "0.156.10"}
 #: Why a phase-4 area is written as lines, by area.
 PHASE4_LINES_WHY = {
     "system": "a community or trap host carries a secret; system > memory, "
@@ -437,6 +455,7 @@ PHASE4_LINES_WHY = {
     "cgnat_globals": "a RADIUS identity source carries a secret",
     "vrrp": "written as lines, read as fields",
     "bundles": "written as lines, read as fields",
+    "tunnels": "written as lines, read as fields",
 }
 
 
@@ -467,8 +486,8 @@ def classify_phase4(level, stmt):
                         f"(0.149.24)")
             return ("typed", "ConfigService.GetConfig (fields) / Edit "
                     "(lines)", f"area {area}: read as fields since "
-                    f"0.149.24; written as lines - "
-                    f"{PHASE4_LINES_WHY[area]}")
+                    f"{PHASE4_SINCE.get(area, '0.149.24')}; written as lines "
+                    f"- {PHASE4_LINES_WHY[area]}")
     return None
 
 
