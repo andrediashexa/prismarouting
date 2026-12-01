@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.156.10 - A tunnel is an interface of the product
+
+### Added
+
 - **A tunnel is an interface of the product: GRE and IPIP**
   ([#626](https://github.com/andrediashexa/hexarouting/issues/626)).
   `interface tun<n>` (tun0-tun1023) is created by being named, like a
