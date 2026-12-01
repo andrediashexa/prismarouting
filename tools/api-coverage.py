@@ -95,6 +95,10 @@ OPERATIONAL_RULES = [
      "OperationalService.ListPppoeHistory", "the same filters (#597)"),
     (["clear"], "typed", "OperationalService.Clear",
      "a ClearRequest target per clear; delivered in 0.149.25"),
+    (["ipsec", "pki", "import"], "typed", "OperationalService.ImportIpsecPki",
+     "the PEM in the request (#628)"),
+    (["ipsec", "pki", "delete"], "typed", "OperationalService.DeleteIpsecPki",
+     "#628"),
     (["rollback"], "typed", "ConfigService.Rollback, then Commit", ""),
     (["save"], "typed", "ConfigService.Save", ""),
     (["system", "upgrade"], "typed", "SystemService.Upgrade",
@@ -207,6 +211,12 @@ OPERATIONAL_RULES = [
      "OperationalService.ListIsisAdjacencies", ""),
     (["show", "lacp"], "typed", "OperationalService.ListBundles", ""),
     (["show", "tunnel"], "typed", "OperationalService.ListTunnels", "#626"),
+    # #628: the IPsec tunnels' IKE and CHILD SAs are ListTunnels' fields;
+    # the certificate store has its own three.
+    (["show", "ipsec", "pki"], "typed", "OperationalService.ListIpsecPki",
+     "never a key (#628)"),
+    (["show", "ipsec"], "typed", "OperationalService.ListTunnels",
+     "the ike_* fields and child_sas (#628)"),
     (["show", "policy"], "typed",
      "OperationalService.ListPolicies / GetPolicyCounters / TestPolicy", ""),
     (["show", "ip"], "typed", "RouteService.ListRoutes / GetRouteSummary", ""),
@@ -582,7 +592,7 @@ def rows():
     for words, hint in paths:
         cls, api, note = classify_operational(words)
         role = ("administrator" if words[:1] in (["system"], ["clear"],
-                                                 ["start"])
+                                                 ["start"], ["ipsec"])
                 else "every account")
         out.append(("operational", words, hint, cls, api, note, role))
     for level, _enter, _path, grammar, role in CONFIG_LEVELS:

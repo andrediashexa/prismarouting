@@ -17,6 +17,7 @@ fail before being kept.
 """
 import contextlib
 import io
+import json
 import os
 import re
 import sys
@@ -150,6 +151,18 @@ WG = ("peer 1 interface tun3 state handshaking endpoint 198.51.100.2:51820 "
       "handshake 12 received 2 sent 7 keepalive 25 rx-bytes 384 tx-bytes "
       "624 rx-packets 6 tx-packets 4\n")
 w(f"{BOX}/wireguard", WG)
+# #628: the IKE daemon's account, fresh, with every column of
+# prIpsecTunnelTable to serve: an established tunnel and a failed one.
+import time as _time  # noqa: E402
+w(f"{BOX}/ike-sas.json", json.dumps({
+    "at": _time.time(), "configured": ["tun0", "tun1"], "tunnels": {
+        "tun0": {"ike": [{"state": "ESTABLISHED", "established": 30,
+                          "remote_host": "192.0.2.2", "remote_port": 4500}],
+                 "sas": [{"bytes_in": 1, "bytes_out": 2, "packets_in": 1,
+                          "packets_out": 1}]},
+        "tun1": {"failure": {"t": _time.time() - 5,
+                             "text": "the preshared keys differ"}}}}))
+os.environ["PRISMA_IKE_STATE"] = f"{BOX}/ike-sas.json"
 os.environ["PRISMA_VERSION_FILE"] = f"{BOX}/VERSION"
 ONE_SUB = STATS.replace("[0 @ 1]: 2 packets /bpa/pool/subscribers",
                         "[0 @ 1]: 0 packets /bpa/pool/subscribers")
@@ -617,6 +630,36 @@ check(_mw.get(f"{P}.23.1.1.2.1") == ("string", "tun2")
       and _mw.get(f"{P}.23.1.1.7.1") == ("counter64", 384)
       and _mw.get(f"{P}.23.1.1.5.2") == ("integer", -1),
       "prWgPeerTable's rows: tun2's handshake 12 s ago, tun3's never")
+# #628: the IKE daemon's sas.json, as prisma-ike-sync writes it - tun0 up
+# behind a NAT with one CHILD SA, tun2 configured and failing.
+_IKE = {"at": 1000, "configured": ["tun0", "tun2"], "tunnels": {
+    "tun0": {"ike": [{"state": "ESTABLISHED", "established": 300,
+                      "remote_host": "203.0.113.9", "remote_port": 31234}],
+             "sas": [{"bytes_in": 100, "bytes_out": 200, "packets_in": 1,
+                      "packets_out": 2}]},
+    "tun2": {"ike": [], "sas": [],
+             "failure": {"t": 900, "text": "the peer said NO_PROPOSAL_CHOSEN"}}}}
+_ir = agent.ipsec_rows(_IKE, 1010)
+check([r["interface"] for r in _ir] == ["tun0", "tun2"]
+      and _ir[0]["state"] == 1 and _ir[0]["peer"] == "203.0.113.9:31234"
+      and _ir[0]["in_octets"] == 100 and _ir[0]["child_sas"] == 1
+      and _ir[1]["state"] == 3 and _ir[1]["failure_age"] == 110
+      and _ir[1]["age"] == -1 and _ir[0]["failure_age"] == -1,
+      f"the IPsec tunnels (#628): {_ir}")
+check(agent.ipsec_rows(_IKE, 2000) == [] and agent.ipsec_rows({}, 1) == [],
+      "a stale or missing IKE state serves no row")
+_ikef = f"{BOX}/sas.json"
+w(_ikef, json.dumps(_IKE))
+check(agent.read_ike_state(_ikef)["configured"] == ["tun0", "tun2"]
+      and agent.read_ike_state(f"{BOX}/none") == {},
+      "read_ike_state: the file, or nothing")
+_mi = {o: (t, v) for o, t, v in agent.more_rows(P, {"ipsec": _ir})}
+check(_mi.get(f"{P}.23.2.1.2.1") == ("string", "tun0")
+      and _mi.get(f"{P}.23.2.1.3.2") == ("integer", 3)
+      and _mi.get(f"{P}.23.2.1.7.1") == ("counter64", 100)
+      and _mi.get(f"{P}.23.2.1.11.2") == ("string",
+                                         "the peer said NO_PROPOSAL_CHOSEN"),
+      "prIpsecTunnelTable's rows")
 print("  [ ok ] the parsers read the screens a lab printed")
 
 print("\n=== the box's own state: tuning, self-test, commits, trail (#524) ===")

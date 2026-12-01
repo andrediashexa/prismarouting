@@ -32,13 +32,18 @@ IMPORTS
         FROM ENTITY-MIB;
 
 prismaRouting MODULE-IDENTITY
-    LAST-UPDATED "202612010000Z"
+    LAST-UPDATED "202612011200Z"
     ORGANIZATION "NetConfig"
     CONTACT-INFO "https://prismarouting.com.br"
     DESCRIPTION
         "Prisma Routing's CGNAT, the transports of its connection records,
         and the build the box runs. Read-only: every object is
         read-only, and the agent refuses every SET."
+    REVISION "202612011200Z"
+    DESCRIPTION
+        "IPsec tunnels under prTunnel: the IKE SA's state, the peer, its
+        age, the CHILD SAs and their bytes and packets, and the last
+        negotiation that failed (#628)."
     REVISION "202612010000Z"
     DESCRIPTION
         "WireGuard tunnels' peers under prTunnel: state, the last
@@ -2014,6 +2019,147 @@ prWgPeerOutOctets OBJECT-TYPE
     ::= { prWgPeerEntry 8 }
 
 --
+-- Tunnels: an IPsec tunnel's IKE and CHILD SAs (#628).
+--
+
+prIpsecTunnelTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF PrIpsecTunnelEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION
+        "One row per IPsec-protected tunnel (tunnel mode ipsec, or GRE with
+        tunnel protection ipsec), from the IKE daemon's own account. No row
+        at all when that daemon has not written for 30 s: an IKE daemon
+        that stopped does not read as tunnels that are fine. prIpsecIkeState
+        not established(1) is the alarm; prIpsecLastFailure says why."
+    ::= { prTunnel 2 }
+
+prIpsecTunnelEntry OBJECT-TYPE
+    SYNTAX      PrIpsecTunnelEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One IPsec tunnel."
+    INDEX       { prIpsecIndex }
+    ::= { prIpsecTunnelTable 1 }
+
+PrIpsecTunnelEntry ::= SEQUENCE {
+    prIpsecIndex            Unsigned32,
+    prIpsecInterface        DisplayString,
+    prIpsecIkeState         INTEGER,
+    prIpsecPeer             DisplayString,
+    prIpsecIkeAge           Integer32,
+    prIpsecChildSas         Gauge32,
+    prIpsecInOctets         Counter64,
+    prIpsecOutOctets        Counter64,
+    prIpsecInPackets        Counter64,
+    prIpsecOutPackets       Counter64,
+    prIpsecLastFailure      DisplayString,
+    prIpsecLastFailureAge   Integer32
+}
+
+prIpsecIndex OBJECT-TYPE
+    SYNTAX      Unsigned32 (1..4294967295)
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "The row's position, by the tunnel's name."
+    ::= { prIpsecTunnelEntry 1 }
+
+prIpsecInterface OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The tunnel, tun<n>, as IF-MIB's ifDescr names it."
+    ::= { prIpsecTunnelEntry 2 }
+
+prIpsecIkeState OBJECT-TYPE
+    SYNTAX      INTEGER { established(1), connecting(2), none(3),
+                          other(4) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The IKE SA: established; connecting (being negotiated, or
+        retried); none (a tunnel with no destination waiting for its
+        peer, or one whose negotiation failed); other (a state charon
+        names otherwise, such as REKEYING or DELETING)."
+    ::= { prIpsecTunnelEntry 3 }
+
+prIpsecPeer OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The peer's address and port as IKE sees it now - a NAT's, when one
+        is in between. Empty with no IKE SA."
+    ::= { prIpsecTunnelEntry 4 }
+
+prIpsecIkeAge OBJECT-TYPE
+    SYNTAX      Integer32 (-1..2147483647)
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Seconds since the IKE SA was established; -1 with none."
+    ::= { prIpsecTunnelEntry 5 }
+
+prIpsecChildSas OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "CHILD SAs the tunnel holds: 1 normally, 2 for a moment during a
+        rekey, 0 with no IKE SA."
+    ::= { prIpsecTunnelEntry 6 }
+
+prIpsecInOctets OBJECT-TYPE
+    SYNTAX      Counter64
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Bytes the dataplane decrypted on the tunnel's current CHILD SAs. A
+        rekey starts new SAs at zero, so this goes back: read it as a gauge
+        of the SA's life, and IF-MIB's counters for the tunnel's total."
+    ::= { prIpsecTunnelEntry 7 }
+
+prIpsecOutOctets OBJECT-TYPE
+    SYNTAX      Counter64
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Bytes the dataplane encrypted, as prIpsecInOctets."
+    ::= { prIpsecTunnelEntry 8 }
+
+prIpsecInPackets OBJECT-TYPE
+    SYNTAX      Counter64
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Packets decrypted, as prIpsecInOctets."
+    ::= { prIpsecTunnelEntry 9 }
+
+prIpsecOutPackets OBJECT-TYPE
+    SYNTAX      Counter64
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Packets encrypted, as prIpsecInOctets."
+    ::= { prIpsecTunnelEntry 10 }
+
+prIpsecLastFailure OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The last negotiation that failed for this tunnel, in the box's
+        words (the peer said NO_PROPOSAL_CHOSEN; the preshared keys
+        differ; the peer did not answer); empty for none since the IKE
+        daemon started."
+    ::= { prIpsecTunnelEntry 11 }
+
+prIpsecLastFailureAge OBJECT-TYPE
+    SYNTAX      Integer32 (-1..2147483647)
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Seconds since prIpsecLastFailure; -1 for none."
+    ::= { prIpsecTunnelEntry 12 }
+
+--
 -- Conformance.
 --
 
@@ -2169,6 +2315,15 @@ prTunnelGroup OBJECT-GROUP
     DESCRIPTION "The WireGuard tunnels' peers."
     ::= { prGroups 16 }
 
+prIpsecGroup OBJECT-GROUP
+    OBJECTS { prIpsecInterface, prIpsecIkeState, prIpsecPeer,
+              prIpsecIkeAge, prIpsecChildSas, prIpsecInOctets,
+              prIpsecOutOctets, prIpsecInPackets, prIpsecOutPackets,
+              prIpsecLastFailure, prIpsecLastFailureAge }
+    STATUS      current
+    DESCRIPTION "The IPsec tunnels' IKE and CHILD SAs."
+    ::= { prGroups 17 }
+
 prCompliance MODULE-COMPLIANCE
     STATUS      current
     DESCRIPTION "What every Prisma Routing box serves."
@@ -2178,7 +2333,7 @@ prCompliance MODULE-COMPLIANCE
                            prIdentityGroup, prTuningGroup, prSelfTestGroup,
                            prConfigGroup, prAuditGroup,
                            prTransceiverGroup, prSensorGroup, prBngGroup,
-                           prBngShaperGroup, prTunnelGroup }
+                           prBngShaperGroup, prTunnelGroup, prIpsecGroup }
     ::= { prCompliances 1 }
 
 END

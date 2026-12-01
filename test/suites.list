@@ -95,6 +95,8 @@ python3 test/test_prismash_transceiver.py
 python3 test/test_tuneadvice.py
 python3 test/test_cpuview.py
 python3 test/test_wgkeys.py
+python3 test/test_ipsec.py
+python3 test/test_ikesync.py
 python3 test/test_prismash_bgp.py
 python3 test/test_prismash_policy.py
 sh test/test_prismash_login.sh
