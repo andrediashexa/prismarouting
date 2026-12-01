@@ -103,6 +103,14 @@ if [ "$LAB" = bench3vm ]; then
   mkdir -p "$BENCH_CACHE"
   LAB_CACHE="-v $BENCH_CACHE:/cache"
 fi
+# The SD-WAN measurement labs (#625) install packages the image does not ship
+# (vpp-crypto-engines, strongSwan) and RouterOS CHR; their downloads are kept
+# in /var/cache/prisma/sdwan so a rerun does not fetch them again.
+case "$LAB" in
+  sdwan-*)
+    mkdir -p /var/cache/prisma/sdwan
+    LAB_CACHE="-v /var/cache/prisma/sdwan:/cache" ;;
+esac
 
 # APT OVER IPv4, AND WITH A DEADLINE. Measured on 2026-09-13, mid release
 # suite: `getent hosts deb.debian.org` inside the container returns only

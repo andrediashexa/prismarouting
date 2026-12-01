@@ -77,6 +77,30 @@ version has a chance of seeing it.
 
 ### Added
 
+- **What a tunnel does on this dataplane, measured before anything is designed**
+  ([#625](https://github.com/andrediashexa/hexarouting/issues/625)): five
+  measurement labs, `lab/sdwan-engines.sh`, `lab/sdwan-ike.sh`,
+  `lab/sdwan-chr.sh`, `lab/sdwan-routing.sh` and `lab/sdwan-cgnat.sh`, two
+  VPP 26.06 dataplanes in one container each, and the tables in
+  `docs/sdwan.md` section 2.1. Measured on 2026-12-01: with only the
+  shipped `sw_scheduler` neither WireGuard nor ESP forwards a packet, sync or
+  async; with `vpp-crypto-engines` (installed in the lab container only)
+  one core carried 8.2-9.6 Gbit/s of 1400-byte packets through ESP
+  AES-256-GCM, 5.2-5.5 through WireGuard and 4.1-4.2 through AES-CBC with
+  HMAC-SHA-256 (ipsecmb; openssl costs 3.9 times as many clocks), and the
+  three engines tie for AES-GCM on this CPU. VPP's `ikev2` plugin interoperates with strongSwan
+  5.9.8 and RouterOS 7.25.2 for PSK, NAT-T and DPD, and never answers a
+  rekey the peer starts while VPP is the initiator - both peers then drop
+  the tunnel - so strongSwan is recommended for IKE; ECP groups 19 and 20
+  fail against strongSwan. eBGP and BFD come up over WireGuard, IPIP, GRE
+  and IPsec-protected IPIP through `linux_cp`; OSPF over all but WireGuard,
+  which needs unicast hellos. An underlay VRF works for IPIP, GRE and
+  IPsec and not for WireGuard. The CGNAT leaves a tunnel's own packets
+  alone and translates the traffic inside it unless `bpa bypass` exempts
+  the overlay. RouterOS runs from MikroTik's CHR image, cached with the
+  other downloads in `/var/cache/prisma/sdwan`; IOS-XE and FortiOS were not
+  tested and need lent equipment. No product change. Ships in no medium.
+
 ### Fixed
 
 ## 0.156.8 - Lending blocks between workers is configuration
