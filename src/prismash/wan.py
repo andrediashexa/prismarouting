@@ -16,10 +16,11 @@ were two equal paths (`pref=0` each) with no way to prefer one. So the
 default route an operator ranks is a static route this box hands FRR, at the
 interface's distance and tagged DHCP_ROUTE_TAG so that it is told from the
 operator's own; zebra installs the best one into Linux and linux_nl into
-the FIB as source lcp-rt, which outranks DHCP (0x10 against 0xb0 in
-fib_source.h) - measured: the lcp-rt path forwarded and the DHCP paths stood
-behind it. A lease lost takes its address away, FRR's route through it goes
-inactive with the connected prefix, and the next one forwards.
+the FIB as source lcp-rt-dynamic, which outranks DHCP (0x11 against 0xb0 in
+fib_source.h and lcp_router.c) - measured: that path forwarded and the DHCP
+paths stood behind it. A lease lost takes its address away, FRR's route
+through it goes inactive with the connected prefix, and the next one
+forwards.
 
 THIS FILE IS THE PURE HALF. Shell.wan_sync() and Shell.wan_tick()
 (prismash.py) read the dataplane, FRR and the files and hand them here;

@@ -143,11 +143,11 @@ prisma> show dhcp client
 **There is no PPPoE client.** The dataplane carries only the server side of PPPoE, and it takes PPPoE from every port of the box. Measured: no request from a PPPoE client in Linux left the box while the server was loaded, and even without it the session stayed in Linux alone, off the path traffic takes. `ipv4 address pppoe` is refused at `commit check`, with that reason:
 
 ```
-error: interface enp3s0: ipv4 address pppoe is refused
-    the dataplane has no PPPoE client: its pppoe plugin is the server's and
-    takes PPPoE on every interface, and a client in Linux would carry none of
-    the dataplane's traffic; put a modem or a router in front, and take the
-    address by DHCP
+error: ipv4 address pppoe is refused
+    interface enp3s0: the dataplane has no PPPoE client: its pppoe plugin is
+    the server's and takes PPPoE on every interface, and a client in Linux
+    would carry none of the dataplane's traffic; put a modem or a router in
+    front, and take the address by DHCP
 ```
 
 On a PPPoE link, put a modem or a router in front of the box and take the address from it by DHCP.

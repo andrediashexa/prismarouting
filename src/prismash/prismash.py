@@ -11543,11 +11543,10 @@ class Shell:
         for name in sorted(target.dhcp):
             table = int(target.vrfs.get(name, 0) or 0)
             if table and table not in tables:
-                print(f"warning: interface {name}: the lease's default "
-                      "route is not given")
-                print_prose(f"{name} is in table {table}, which has no VRF "
-                            "device for FRR to route in; 'vrf <name> table "
-                            f"{table}' makes one")
+                print("warning: a lease's default route is not given")
+                print_prose(f"interface {name} is in table {table}, which "
+                            "has no VRF device for FRR to route in; 'vrf "
+                            f"<name> table {table}' makes one")
 
     def wan_sync(self, cfg=None, leases=None) -> bool:
         """

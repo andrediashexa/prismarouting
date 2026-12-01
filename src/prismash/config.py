@@ -4369,7 +4369,7 @@ def tunnel_lines(tunnel: dict) -> list:
 # source DHCP, and two leases there are two equal paths with no preference -
 # so the route an operator can rank is the one this box hands FRR instead,
 # at the interface's distance (Shell.wan_routes), which linux_nl brings back
-# into the FIB as lcp-rt and which outranks source DHCP.
+# into the FIB as lcp-rt-dynamic and which outranks source DHCP.
 
 #: The distance a lease's default route gets when nothing says otherwise.
 #: Cisco's: a route anybody configured - a static, BGP over a tunnel - wins
@@ -4463,11 +4463,13 @@ def dhcp_errors(cfg) -> list:
             continue
         typed = [a for a in cfg.addresses.get(name, []) if ":" not in a]
         if typed:
-            out.append((f"interface {name}: ipv4 address dhcp and "
-                        f"ipv4 address {typed[0]}",
-                        "an interface's IPv4 address is leased or typed, "
-                        "not both: the lease's would stand beside the "
-                        "typed one and go at its expiry"))
+            # The names in the prose, which folds: an interface's name and
+            # an address on one verdict row reach past 79 columns.
+            out.append(("an IPv4 address both leased and typed",
+                        f"{name}: ipv4 address dhcp and ipv4 address "
+                        f"{typed[0]}; an interface's IPv4 address is leased "
+                        "or typed, not both: the lease's would stand beside "
+                        "the typed one and go at its expiry"))
     return out
 
 
@@ -4504,8 +4506,9 @@ PPPOE_CLIENT_WHY = ("the dataplane has no PPPoE client: its pppoe plugin is "
 def pppoe_client_errors(cfg) -> list:
     """[(verdict, prose)] for each `ipv4 address pppoe` in `cfg` (#631),
     for `commit check`: refused, with PPPOE_CLIENT_WHY."""
-    return [(f"interface {name}: ipv4 address pppoe is refused",
-             PPPOE_CLIENT_WHY) for name in sorted(cfg.pppoe_client)]
+    return [("ipv4 address pppoe is refused",
+             f"interface {name}: {PPPOE_CLIENT_WHY}")
+            for name in sorted(cfg.pppoe_client)]
 
 
 def unresolved_source(name: str, v6=False) -> str:
@@ -4615,14 +4618,15 @@ def tunnel_source_errors(cfg) -> list:
         if not src:
             continue
         if src not in names:
-            out.append((f"interface {tname}: its source {src} is not "
-                        "configured",
-                        "a tunnel's source follows an interface this "
-                        "configuration gives an address, typed or by DHCP"))
+            out.append((f"interface {tname}: its source is not configured",
+                        f"{src}: a tunnel's source follows an interface "
+                        "this configuration gives an address, typed or by "
+                        "DHCP"))
         elif src not in cfg.dhcp and not cfg.addresses.get(src):
-            out.append((f"interface {tname}: {src} has no address to follow",
-                        f"give {src} an address, typed or 'ipv4 address "
-                        "dhcp', or name an address as the source"))
+            out.append((f"interface {tname}: its source has no address",
+                        f"{src} has none to follow: give it one, typed or "
+                        "'ipv4 address dhcp', or name an address as the "
+                        "source"))
     return out
 
 

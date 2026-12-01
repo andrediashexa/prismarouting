@@ -326,12 +326,15 @@ check("w1" in cfg.interface_names(), "a DHCP-only interface is one")
 errs = C.dhcp_errors(cfg)
 check([e[0] for e in errs] == [
     "interface loop0: ipv4 address dhcp on a loopback",
-    "interface w2: ipv4 address dhcp and ipv4 address 10.0.0.1/24"],
+    "an IPv4 address both leased and typed"]
+    and errs[1][1].startswith("w2: ipv4 address dhcp and ipv4 address "
+                              "10.0.0.1/24;"),
     "dhcp_errors: no link to ask on; leased and typed")
 serr = C.tunnel_source_errors(cfg)
 check([e[0] for e in serr] == [
-    "interface tun1: its source w9 is not configured",
-    "interface tun2: w3 has no address to follow"],
+    "interface tun1: its source is not configured",
+    "interface tun2: its source has no address"]
+    and serr[0][1].startswith("w9: ") and serr[1][1].startswith("w3 has none"),
     "tunnel_source_errors: an interface not here, one with no address")
 text = cfg.text()
 check(" ipv4 address dhcp\n dhcp default-route distance 10" in text
@@ -419,8 +422,8 @@ C.pppoe_client_statement(pc, "w2", ["no", "ipv4", "address", "pppoe"])
 check(pc == {"w1"}, "pppoe_client_statement: in, and out with no")
 cp = C.Config.parse("interface w1\n ipv4 address pppoe\n exit\n")
 errs = C.pppoe_client_errors(cp)
-check(not cp.unknown and errs == [("interface w1: ipv4 address pppoe is "
-                                   "refused", C.PPPOE_CLIENT_WHY)]
+check(not cp.unknown and errs == [("ipv4 address pppoe is refused",
+                                   "interface w1: " + C.PPPOE_CLIENT_WHY)]
       and " ipv4 address pppoe" in cp.text(),
       "pppoe_client_errors: a file reads it, the check refuses it, saying why")
 
