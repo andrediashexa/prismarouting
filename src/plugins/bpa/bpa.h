@@ -167,8 +167,11 @@ typedef struct
    *
    * Which side of that an operator wants is a decision about their traffic,
    * not one this file can take. So the mechanism ships complete and idle:
-   * `bpa rebalance enable` turns it on, the lab turns it on to measure it,
-   * and a box nobody has told stays exactly as it was.
+   * `rebalance enable` under the VTY's `nat` > `cgnat` turns it on (the
+   * bpa_rebalance_set message, #633), the lab turns it on to measure it,
+   * and a box nobody has told stays exactly as it was. Nothing in the
+   * plugin remembers it: a restarted dataplane starts off, and the VTY's
+   * load at start puts it back from the saved configuration.
    */
   u8 rebalance_on;
 

@@ -57,6 +57,7 @@ Uma caixa cujo arquivo salvo ainda tem essa forma recusa o arquivo inteiro no bo
 | `pool <nome>` | `<word>`  | cria ou edita um pool (entra no pool) |
 | `interface <if> inside\|outside` |           | habilita CGNAT numa interface, do lado interno ou externo |
 | `block-holddown <s>` | `<1-4294967295>` | segundos que um bloco fica reservado depois de ocioso |
+| `rebalance enable\|disable` |           | se um worker cuja fatia de um pool dinâmico acabou pode pegar emprestado um bloco da fatia de outro worker; desligado por padrão, seção abaixo |
 | `session-table buckets <n> memory <MB>` |           | quantos buckets a tabela de sessões tem; o número de `memory` não dimensiona nada. Vale só antes do primeiro pool: com a tabela já criada, o dataplane recusa |
 | `memory` | `<GB>`    | a memória dada às sessões do CGNAT, em GB inteiros; vale a partir do próximo reboot, e `show cgnat memory` diz se já está em vigor |
 | `timeout <tipo> <segundos>` |           | timeouts globais, na tabela abaixo |
@@ -122,6 +123,25 @@ A caixa **não** é um servidor RADIUS: ela só ouve o accounting, confere cada 
 O caminho é configuração; o conteúdo do arquivo não é, e **nenhuma tela mostra uma identidade**. `show cgnat identity` diz quantas a caixa tem e quando as leu, e o segredo do RADIUS sai como `<set, not shown>` no `show running-config`.
 
 Um pool BPA, ou determinístico com `reserve`, numa caixa que não exporta nada **não** recebe aviso no `commit`: quem diz se a caixa exporta é o `show cgnat logging` (e o `prisma-routing-selftest`). Confira ali, porque sem o registro não há como dizer quem usava uma porta.
+
+## Empréstimo de blocos entre workers: `rebalance`
+
+Num pool BPA cada worker do dataplane entrega blocos da sua própria fatia do pool, e um assinante cai sempre no mesmo worker. Por isso um assinante pode ser recusado enquanto a fatia de outro worker ainda tem blocos livres. `rebalance enable` deixa a caixa emprestar um bloco livre de uma fatia para outra, no ciclo de um segundo em que ela já expira blocos ociosos: o assinante recusado é atendido na tentativa seguinte, cerca de um segundo depois.
+
+```
+prisma# [edit nat / cgnat] rebalance enable
+prisma# [edit nat / cgnat] commit
+```
+
+Ele **vem desligado**, e isso é medição, não cautela. Medido numa bancada com carga desigual entre três workers, ligado ele levou a fatia lotada de 13-15% das sessões sem atendimento para 0,4%; em troca, 7-9% das sessões das fatias que emprestam foram recusadas de início (atendidas depois de 6-9 segundos, na mediana) e cerca de 1% ficou sem atendimento. Numa carga equilibrada ainda não foi medido. Ligue quando o seu pool dinâmico recusa assinantes enquanto `show cgnat blocks` mostra blocos livres na fatia de outro worker; quando todas as fatias estão cheias, a resposta é capacidade, em [Ampliar capacidade sem derrubar assinantes](/s/wiki/doc/ampliar-capacidade-sem-derrubar-assinantes-rWQkaj9r1u).
+
+É uma configuração como qualquer outra: aparece no `show running-config` enquanto está ligado, o `save` grava, o `rollback` desfaz, e a caixa aplica de novo depois de um reboot e depois de `system dataplane restart`. `rebalance disable` desliga; os blocos já emprestados ficam onde estão. `show cgnat blocks` começa pelo estado:
+
+```
+rebalance off: a worker serves its subscribers from its own slice only
+```
+
+Numa caixa com um worker só a linha diz `rebalance on, and idle`: não há outra fatia de onde pegar emprestado.
 
 ## Como a caixa grava
 

@@ -450,6 +450,35 @@ main (void)
 	   "a slot past the table");
   }
 
+  printf ("\n=== the line show bpa blocks opens with (#633) ===\n");
+  {
+    /*
+     * Three states, three sentences, and each fits the console with two
+     * columns to spare. Mutation shown red: dropping
+     * the n_workers test reports a one-worker box as lending.
+     */
+    const char *off = bpa_rebalance_state (0, 4);
+    const char *on = bpa_rebalance_state (1, 4);
+    const char *idle = bpa_rebalance_state (1, 1);
+    const char *s[3];
+    u32 i;
+
+    CHECK (strncmp (off, "rebalance off:", 14) == 0, "off reads '%s'", off);
+    CHECK (strncmp (on, "rebalance on:", 13) == 0, "on reads '%s'", on);
+    CHECK (strncmp (idle, "rebalance on, and idle:", 23) == 0,
+	   "on with one worker reads '%s'", idle);
+    CHECK (strcmp (bpa_rebalance_state (0, 1), off) == 0,
+	   "off is off whatever the workers");
+    CHECK (strcmp (bpa_rebalance_state (1, 0), idle) == 0,
+	   "no workers at all is the idle answer, not the lending one");
+    CHECK (strcmp (bpa_rebalance_state (1, 2), on) == 0,
+	   "two workers lend");
+    s[0] = off, s[1] = on, s[2] = idle;
+    for (i = 0; i < 3; i++)
+      CHECK (strlen (s[i]) + 2 <= 79, "'%s' is %u columns with two spare",
+	     s[i], (u32) strlen (s[i]) + 2);
+  }
+
   printf (fail ? "\n%d FAILURES\n" : "\nALL TESTS PASSED\n", fail);
   return fail ? 1 : 0;
 }

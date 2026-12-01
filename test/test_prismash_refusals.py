@@ -941,6 +941,13 @@ _globals = [
     ("a session table the dataplane refused",
      Api(refuse={"bpa_global_set"}), "cgnat session-table buckets 64 memory 8",
      f"error: cgnat session-table: {REASON}"),
+    # #633. The widest value is `disable`, and the reason is REASON's width.
+    ("a rebalance the dataplane refused", Api(refuse={"bpa_rebalance_set"}),
+     "cgnat rebalance disable",
+     f"error: cgnat rebalance disable: {REASON}"),
+    ("a rebalance word that is neither", Api(),
+     "cgnat rebalance maybe",
+     "error: cgnat rebalance: say enable or disable, not maybe"),
 ]
 for _label, _api, _line, _want in _globals:
     _rv, _text = driven(shell(_api).apply_global, _line)

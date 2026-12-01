@@ -276,9 +276,41 @@ TCP SYN is retransmitted at 1 s and 3 s. Measured - the box lent a block at
 So the block is kept for five ticks once lent (`BPA_LOAN_GRACE_TICKS`), a
 refused subscriber stays demand for five ticks after its last refused packet
 (`BPA_DEMAND_WINDOW`, below), and the whole thing waits behind
-`bpa rebalance enable`. Which side of that trade an
-operator wants is a decision about their traffic, and the numbers above are
-what it should be taken on.
+`rebalance enable` under the VTY's `nat` > `cgnat`. Which side of that trade
+an operator wants is a decision about their traffic, and the numbers above
+are what it should be taken on.
+
+**Turning it on is configuration** (#633). Until 0.156.8 it was the dataplane
+command `bpa rebalance enable` and nothing else: no line in the running
+configuration, none in the saved file, so a dataplane restart or a reboot
+turned it off and nothing said so. It is a statement now:
+
+```
+prisma# [edit nat / cgnat] rebalance enable
+prisma# [edit nat / cgnat] commit
+```
+
+It reaches the plugin as `bpa_rebalance_set` and comes back from
+`show bpa config` as `cgnat rebalance enable`, which is what puts it in
+`show running-config`, in the file `save` writes and in every rollback
+revision. `system dataplane restart` restarts `prisma-routing.service` with
+the dataplane, and that unit is `prismash --load` of the saved file - the
+same path the boot takes - so the setting comes back with every other one;
+`lab/dynamic.sh` restarts VPP, reads it off first (the control) and on again
+after the load. `rebalance disable`, or a rollback to a revision without the
+line, turns it off: off is the default, and a default is left unsaid, so
+`config.globals_defaulted()` sends the `disable` a missing line means. Blocks
+already lent stay where they are once it is off - the tick that would return
+them is the one the switch stops. `show cgnat blocks` opens with the state,
+over the pools:
+
+```
+rebalance off: a worker serves its subscribers from its own slice only
+```
+
+and `rebalance on, and idle: ...` on a box with one worker, where the tick
+returns before it reads a counter. **The default stays off** until #632's
+even-load measurement says otherwise.
 
 **Under subscribers that retry on their own schedule** (#475's bench,
 `sh tools/lab.sh bench3vm uneven off|on`, measured 2026-10-20). The 0.155.0
