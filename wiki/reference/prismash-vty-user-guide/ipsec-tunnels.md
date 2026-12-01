@@ -40,7 +40,7 @@ At the other end the tunnel is the mirror: `tunnel destination 192.0.2.1` and th
 | Command | What it does | Default |
 |---------|--------------|---------|
 | `tunnel mode ipsec` | an IPsec tunnel | none; required |
-| `tunnel source <address>` | this end's address, where IKE listens | none; required |
+| `tunnel source <address\|interface>` | this end's address, where IKE listens. With an interface's name, the source is whatever address it holds. | none; required |
 | `tunnel destination <address>` | the other end's address; with it, this end initiates and keeps the tunnel up | none: **it accepts the peer that authenticates**, from wherever it comes |
 | `tunnel ipsec preshared-key <key>` or `generate` | the key both ends hold, 16 to 128 characters | none; this or a certificate |
 | `tunnel ipsec certificate <name>` | this end's certificate (and its private key), by name in the box's store | none    |
@@ -156,6 +156,10 @@ configure
 Measured in the lab, with the branch behind a NAT that changed first its port and then its address: the headquarters followed the branch both times with nobody touching it: 12 seconds after the port changed and 45 seconds after the address did - the time until the branch's next IKE messages.
 
 :::
+
+## A branch whose address comes by DHCP
+
+On the branch, `tunnel source <interface>` makes the source whatever address that interface holds. When the lease changes the address, the box rewrites the IKE configuration with the new address, ends the IKE SA and negotiates again from it; the hub, with no `tunnel destination`, accepts the branch from wherever it comes. Measured in a lab: traffic came back 9.5 to 11 seconds after the address changed. Without `tunnel ipsec local-id`, the branch's identity is its address and changes with it: at the hub, leave `remote-id` out or give the branch a fixed `local-id`.
 
 ## Rekey, dead peer and restart
 
