@@ -334,7 +334,7 @@ OFF_MODES="audit:off backplane:off policy:off policy-a:off policy-b:off policy-c
            monitor-cgnat-logging:off cgnat-prefix-list:off replace-rename:off
            show-log:off show-log-watch:off transceiver:off default-mtu:off
            system-logging:off mgmt-vrf:off vty-ssh:off tuning-advice:off
-           pppoe:off tunnel:off wireguard:off"
+           pppoe:off tunnel:off wireguard:off ipsec:off"
 
 # What a lab is given for its off run, or nothing when it has none.
 #
@@ -371,6 +371,8 @@ bfd-measure:a measurement and not a pass or fail: it sweeps BFD intervals for do
 soak:hours of churn is the point of it (#30), and four minutes is its SHORTEST run. The longest lab here is about two minutes, and a suite that waited on this one would stop being run - which is how a suite loses the assertion instead of the lab losing it. Run it deliberately: sh tools/lab.sh soak, or sh tools/lab.sh soak 28800 for the eight hours it is for
 sdwan-engines:a measurement and not a pass or fail: Gbit/s and clocks per packet for WireGuard and ESP per crypto engine, for docs/sdwan.md (#625), about seven minutes. Run it deliberately: sh tools/lab.sh sdwan-engines
 sdwan-ike:a measurement and not a pass or fail: VPP's ikev2 plugin against strongSwan, row by row, for docs/sdwan.md (#625), about fifteen minutes. Run it deliberately: sh tools/lab.sh sdwan-ike
+sdwan-sswan:a measurement and not a pass or fail: strongSwan driving a route-based tunnel in VPP, through VPP's own adapter and through this product's glue, row by row, for docs/sdwan.md (#628), about forty minutes. Run it deliberately: sh tools/lab.sh sdwan-sswan
+ipsec-chr:a measurement and not a pass or fail: the product's IPsec against MikroTik RouterOS 7 (CHR, downloaded from mikrotik.com into /var/cache/prisma/sdwan), for docs/sdwan.md 2.2 (#628), about twenty minutes. Run it deliberately: sh tools/lab.sh ipsec-chr
 sdwan-chr:a measurement and not a pass or fail: VPP against MikroTik RouterOS 7 (CHR, downloaded from mikrotik.com into /var/cache/prisma/sdwan), for docs/sdwan.md (#625), about twenty-five minutes. Run it deliberately: sh tools/lab.sh sdwan-chr
 sdwan-routing:a measurement and not a pass or fail: BGP, BFD and OSPF over each tunnel type through linux_cp, underlay in table 0 and in a VRF, for docs/sdwan.md (#625). Run it deliberately: sh tools/lab.sh sdwan-routing
 sdwan-cgnat:a measurement and not a pass or fail: what the CGNAT on the WAN does to a tunnel and to the traffic inside it, for docs/sdwan.md (#625). Run it deliberately: sh tools/lab.sh sdwan-cgnat

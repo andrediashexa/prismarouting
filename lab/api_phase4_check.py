@@ -360,9 +360,98 @@ def check_wireguard():
         close(cid)
 
 
+def check_ipsec():
+    """#628: an IPsec tunnel staged as lines is read back as fields with its
+    preshared key WRITE-ONLY in the typed reads (ike_preshared_key_set),
+    Compare masking it and ShowCandidate carrying it, as WireGuard's keys;
+    and the certificate store: ImportIpsecPki takes a certificate and its
+    key and answers with the certificate's facts and never the key,
+    ListIpsecPki lists it, a key that is not the certificate's is
+    INVALID_ARGUMENT, an account that is not an administrator is
+    PERMISSION_DENIED, and DeleteIpsecPki removes it. The certificate is
+    made here with openssl, nobody's."""
+    import os
+    import subprocess
+    import tempfile
+    psk = "phase4-ipsec-preshared-key-628"
+    cid, t, text, _ = staged([
+        (["interface tun9"], ["tunnel mode ipsec",
+                              "tunnel source 192.0.2.1",
+                              f"tunnel ipsec preshared-key {psk}",
+                              "tunnel ipsec remote-id branch9.example",
+                              "tunnel ipsec ike-proposal aes256gcm16-prfsha384-ecp384",
+                              "tunnel ipsec dpd 5",
+                              "ipv4 address 10.79.0.1/30"])])
+    try:
+        tu = [x for x in t.tunnels if x.name == "tun9"]
+        diff = cfg.Compare(pb.CandidateRef(candidate_id=cid), timeout=60).diff
+        d = tempfile.mkdtemp()
+        for n in ("a", "b"):
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048",
+                            "-nodes", "-keyout", f"{d}/{n}.key", "-out",
+                            f"{d}/{n}.pem", "-days", "2", "-subj",
+                            f"/CN=phase4-{n}.example"],
+                           capture_output=True, check=True)
+        rd = lambda f: open(os.path.join(d, f)).read()  # noqa: E731
+        ops = rpc.OperationalServiceStub(root)
+        got = ops.ImportIpsecPki(pb.ImportIpsecPkiRequest(
+            kind="certificate", name="phase4", pem=rd("a.pem") + rd("a.key")),
+            timeout=30).item
+        listed = ops.ListIpsecPki(pb.ListIpsecPkiRequest(), timeout=30).items
+        codes = []
+        for who, req in (("root", pb.ImportIpsecPkiRequest(
+                kind="certificate", name="wrong",
+                pem=rd("a.pem") + rd("b.key"))),
+                ("netview", pb.ImportIpsecPkiRequest(
+                    kind="ca", name="viewer", pem=rd("b.pem")))):
+            try:
+                rpc.OperationalServiceStub(channel(who)).ImportIpsecPki(
+                    req, timeout=30)
+                codes.append("OK")
+            except grpc.RpcError as e:
+                codes.append(e.code().name)
+        gone = ops.DeleteIpsecPki(pb.DeleteIpsecPkiRequest(name="phase4"),
+                                  timeout=30).item
+        after = ops.ListIpsecPki(pb.ListIpsecPkiRequest(), timeout=30).items
+        key_line = rd("a.key").splitlines()[1]
+        checks = {
+            "TunnelConfig tun9: ipsec, encrypted, its remote id, proposal, dpd":
+                bool(tu) and tu[0].mode == "ipsec" and tu[0].encrypted
+                and tu[0].ike_remote_id == "branch9.example"
+                and list(tu[0].ike_proposals) ==
+                ["aes256gcm16-prfsha384-ecp384"] and tu[0].dpd == 5,
+            "the preshared key is said to be set, and no typed field has it":
+                bool(tu) and tu[0].ike_preshared_key_set and psk not in str(t),
+            "Compare masks it":
+                psk not in diff
+                and "tunnel ipsec preshared-key <set, not shown>" in diff,
+            "ShowCandidate is the text the box holds":
+                f"tunnel ipsec preshared-key {psk}" in text,
+            "ImportIpsecPki: the certificate's facts, the key held, not given":
+                got.name == "phase4" and got.kind == "certificate"
+                and got.key_held and "phase4-a.example" in got.subject
+                and key_line not in str(got),
+            "ListIpsecPki lists it, never a key":
+                any(x.name == "phase4" for x in listed)
+                and key_line not in str(listed),
+            "a key of another certificate: INVALID_ARGUMENT; netview: "
+            "PERMISSION_DENIED": codes == ["INVALID_ARGUMENT",
+                                           "PERMISSION_DENIED"],
+            "DeleteIpsecPki removes it":
+                gone.name == "phase4"
+                and not any(x.name == "phase4" for x in after),
+        }
+        bad = [k for k, v in checks.items() if not v]
+        result("phase4-ipsec", not bad, f"failed: {bad} {codes}" if bad else
+               "TunnelConfig's IPsec fields, the key write-only, the PKI rpcs")
+    finally:
+        close(cid)
+
+
 run("phase4-schema-covers-running", check_schema_covers_running)
 run("phase4-tunnel", check_tunnel)
 run("phase4-wireguard", check_wireguard)
+run("phase4-ipsec", check_ipsec)
 run("phase4-running-read", check_running_read)
 run("phase4-candidate-read", check_staged_read)
 run("phase4-typed-edits", check_typed_edits)
