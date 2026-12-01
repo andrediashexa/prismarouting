@@ -195,8 +195,8 @@ Medido em laboratório com a configuração acima, BFD no padrão (300 ms, três
 
 | Falha | O que acontece | Tráfego perdido |
 |-------|----------------|-----------------|
-| Um túnel, filial 1 ao hub A, cortado | o BFD derruba a sessão nas duas pontas; a filial 1 passa para o hub B, e o hub A retira a LAN da filial 1 da filial 2, que também passa para o hub B | 0,8 a 0,9 s |
-| Hub A morto | o BFD derruba as sessões das duas filiais com ele; as duas passam para o hub B | 0,9 s |
+| Um túnel, filial 1 ao hub A, cortado | o BFD derruba a sessão nas duas pontas; a filial 1 passa para o hub B, e o hub A retira a LAN da filial 1 da filial 2, que também passa para o hub B | 0,8 a 1 s |
+| Hub A morto | o BFD derruba as sessões das duas filiais com ele; as duas passam para o hub B | 0,9 a 1 s |
 
 Sem BFD a mesma falha dura até o hold time do BGP, 9 segundos com `timers 3 9` e 3 minutos no padrão. Quando o hub A volta, as filiais voltam para ele sozinhas.
 

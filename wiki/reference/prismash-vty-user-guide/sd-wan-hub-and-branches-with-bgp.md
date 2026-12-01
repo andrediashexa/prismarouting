@@ -195,8 +195,8 @@ Measured in a lab with the configuration above, BFD at its defaults (300 ms, thr
 
 | Failure | What happens | Traffic lost |
 |---------|--------------|--------------|
-| One tunnel, branch 1 to hub A, cut | BFD drops the session at both ends; branch 1 moves to hub B, and hub A withdraws branch 1's LAN from branch 2, which moves to hub B too | 0.8 to 0.9 s |
-| Hub A dead | BFD drops both branches' sessions to it; both move to hub B | 0.9 s |
+| One tunnel, branch 1 to hub A, cut | BFD drops the session at both ends; branch 1 moves to hub B, and hub A withdraws branch 1's LAN from branch 2, which moves to hub B too | 0.8 to 1 s |
+| Hub A dead | BFD drops both branches' sessions to it; both move to hub B | 0.9 to 1 s |
 
 Without BFD the same failure lasts until the BGP hold time, 9 seconds with `timers 3 9` and 3 minutes by default. When hub A comes back, the branches return to it on their own.
 
