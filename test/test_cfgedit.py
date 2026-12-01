@@ -80,6 +80,8 @@ router bgp 65000
  neighbor 1.1.1.1 remote-as 1
  neighbor 1.1.1.1 peer-group PG
  neighbor 1.1.1.1 description to IN and RM
+ neighbor PG remote-as external
+ bgp listen range 10.255.0.0/16 peer-group PG
  address-family ipv4 unicast
   neighbor PG route-map RM out
   neighbor PG prefix-list IN in
@@ -270,6 +272,10 @@ check(name_positions("frr", [], "route-map RM permit 10".split()) ==
 pos = name_positions("frr", ["router bgp 65000", "address-family ipv6"],
                      "neighbor PG prefix-list IN in".split())
 check(pos.get(3) == "prefix-list ipv6", f"a list by its family: {pos!r}")
+check(name_positions("frr", ["router bgp 65000"],
+                    "bgp listen range 10.0.0.0/8 peer-group PG".split()) ==
+      {3: "other", 5: "neighbor router bgp 65000"},
+      "a listen range names its peer-group (#629)")
 check(name_positions("frr", [], "bgp as-path access-list IN permit _1_"
                      .split()).get(3) == "other", "an AS-path list's name")
 check(1 not in name_positions("frr", ["router rip"],
@@ -471,8 +477,10 @@ check(set(sh.candidate.pools) == {"cgnat-a", "other"}, "the pool's name")
 said(sh, "top", "router bgp 65000", "address-family ipv4 unicast")
 out = said(sh, "rename peer-group PG to UPSTREAM")
 check("neighbor 1.1.1.1 peer-group UPSTREAM" in sh.candidate.text()
-      and "neighbor UPSTREAM route-map RM out" in sh.candidate.text(),
-      f"from inside the address-family: {out!r}")
+      and "neighbor UPSTREAM route-map RM out" in sh.candidate.text()
+      and "bgp listen range 10.255.0.0/16 peer-group UPSTREAM"
+      in sh.candidate.text(),
+      f"from inside the address-family, and the listen range's: {out!r}")
 said(sh, "top")
 said(sh, "rename interface enp1s0.801 to enp1s0.802")
 text = sh.candidate.text()

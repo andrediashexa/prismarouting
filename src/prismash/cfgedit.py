@@ -324,6 +324,14 @@ def _frr_positions(path, words):
         return out
     if w0 == "passive-interface" and n > 1 and words[1] != "default":
         out[1] = "interface"
+    if words[:3] == ["bgp", "listen", "range"] and n > 3:
+        # A hub's range (#629) names the peer-group its sessions join: a
+        # rename that left it would leave FRR a range into no group.
+        out[3] = "other"
+        if words[4:5] == ["peer-group"] and n > 5 and path \
+                and path[0].startswith("router bgp"):
+            out[5] = f"neighbor {path[0]}"
+        return out
     if w0 == "bgp" and words[1:2] in (["as-path"], ["community-list"],
                                       ["large-community-list"],
                                       ["extcommunity-list"]):

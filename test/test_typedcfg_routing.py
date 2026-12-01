@@ -249,6 +249,17 @@ check(fn["activate"] and fn["route_map_in"] == "PO-UP-IN" and fn["route_map_out"
 flat = Config.parse(FLAT)
 check(not flat.unknown and T.bgp_typed(flat) == [b[0]],
       "bgp_typed: the same block typed flat at the prompt reads the same")
+_hub = T.bgp_typed(Config.parse(
+    "! routing\nrouter bgp 4200000001\n neighbor SPOKES peer-group\n"
+    " neighbor SPOKES remote-as external\n bgp listen limit 20\n"
+    " bgp listen range 10.255.1.0/24 peer-group SPOKES\n"
+    " bgp listen range 2001:db8:ff::/48 peer-group SPOKES\nexit\n"))[0]
+check(_hub["listen_ranges"] == [
+          {"prefix": "10.255.1.0/24", "peer_group": "SPOKES"},
+          {"prefix": "2001:db8:ff::/48", "peer_group": "SPOKES"}]
+      and _hub["listen_limit"] == 20 and _hub["other"] == []
+      and r["listen_ranges"] == [] and r["listen_limit"] == 0,
+      f"bgp_typed: a hub's listen ranges and limit as fields (#629): {_hub}")
 check(T.find_bgp(cfg, "65010", "red")["neighbors"][0]["remote_as"] == "65020"
       and T.find_bgp(cfg, "65010") is None,
       "find_bgp: a router by asn and VRF")

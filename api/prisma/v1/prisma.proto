@@ -1281,6 +1281,21 @@ message BgpConfig {
   // keywords) and value ("" for a flag; a password is "<set>"), #558
   // phase 4. What no key takes is still in `other`.
   repeated KeyValue settings = 8;
+  // `bgp listen range <prefix> peer-group <group>` (#629): a hub accepts a
+  // session from any address in `prefix`, as a member of `peer_group`.
+  // Written as lines through Edit at path `router bgp <asn>`.
+  repeated BgpListenRange listen_ranges = 9;
+  // `bgp listen limit <n>`: the most sessions every range together may
+  // open. 0: not stated, and FRR's default, 100, applies.
+  uint32 listen_limit = 10;
+}
+
+// One `bgp listen range` of a `router bgp` block (#629).
+message BgpListenRange {
+  // "10.255.0.0/16" or "2001:db8:ff::/48": a network, host bits clear.
+  string prefix = 1;
+  // The peer-group whose AS, BFD and policy every session from it takes.
+  string peer_group = 2;
 }
 
 // A neighbour (or peer-group) at the router level.
@@ -3618,6 +3633,10 @@ message BgpNeighbor {
   uint64 uptime_seconds = 5;
   uint64 prefixes_received = 6;
   string description = 7;
+  // A session a `bgp listen range` accepted (#629), not one configured by
+  // its address: it goes when the session goes, and its peer-group says
+  // what it is. FRR's `dynamicPeer`.
+  bool dynamic = 8;
 }
 
 message ListBgpNeighborsResponse {

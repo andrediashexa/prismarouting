@@ -127,7 +127,41 @@ Ao completar `neighbor` com TAB, o equipamento mostra os vizinhos que existem co
 
 ## Tirar um vizinho
 
-`no neighbor <vizinho>` tira o vizinho inteiro: as sentenças dele em cada família de endereço primeiro, e o `remote-as` e a participação num peer group por último, num commit só. Um peer group que algum membro ainda cita é recusado, com os membros: o roteamento levaria os membros junto com o grupo. O `no` vale no bloco em que é digitado - o mesmo endereço no `router bgp 65000` e no `router bgp 65000 vrf red` são dois vizinhos.
+`no neighbor <vizinho>` tira o vizinho inteiro: as sentenças dele em cada família de endereço primeiro, e o `remote-as` e a participação num peer group por último, num commit só. Um peer group que algum membro ainda cita é recusado, com os membros: o roteamento levaria os membros junto com o grupo. Também é recusado um grupo que uma faixa de escuta ainda cita (abaixo), com a faixa. O `no` vale no bloco em que é digitado - o mesmo endereço no `router bgp 65000` e no `router bgp 65000 vrf red` são dois vizinhos.
+
+## Aceitar vizinhos de uma faixa
+
+Um hub com uma sessão por filial precisaria de um `neighbor` por filial, digitado no hub a cada filial nova. Uma **faixa de escuta** (*listen range*) inverte isso: o hub aceita a sessão aberta **a partir de** qualquer endereço de um prefixo, e essa sessão vira membro de um peer group - leva o AS, o BFD, os timers e a política do grupo.
+
+```
+router bgp 4200000001
+ neighbor SPOKES peer-group
+ neighbor SPOKES remote-as external
+ neighbor SPOKES bfd
+ bgp listen range 10.255.1.0/24 peer-group SPOKES
+ bgp listen limit 10
+ address-family ipv4 unicast
+  neighbor SPOKES import OVERLAY-IN
+  neighbor SPOKES export OVERLAY-OUT
+  neighbor SPOKES maximum-prefix 100
+  exit-address-family
+ exit
+```
+
+| Comando | O que faz | Padrão |
+|---------|-----------|--------|
+| `bgp listen range <prefixo> peer-group <grupo>` | aceita sessões de qualquer endereço do prefixo, como membros do grupo; IPv4 ou IPv6; pode repetir | nenhum |
+| `bgp listen limit <1-65535>` | o máximo de sessões que todas as faixas juntas podem ter; a seguinte é recusada | 100    |
+
+`remote-as external` no grupo aceita o AS que a filial anunciar, desde que não seja o desta caixa. O hub nunca abre essas sessões: cada filial configura o hub como um vizinho comum. O TAB completa o nome do grupo depois de `peer-group`.
+
+O `commit check` recusa, antes de tocar no roteamento:
+
+* uma faixa cujo grupo não foi declarado, ou não tem `remote-as` - as sessões tiram o AS dele;
+* um prefixo com bits de host, como `10.9.9.1/24` - o roteamento guardaria `10.9.9.0/24`, e a caixa diz para escrever assim;
+* duas faixas do mesmo router que se sobrepõem - um endereço pertence a uma faixa só.
+
+No `show bgp summary`, uma sessão aceita de uma faixa vem marcada com `*`, e uma última linha conta essas sessões contra o limite (veja *Operar a sessão*).
 
 # BGP numa VRF
 
@@ -479,9 +513,9 @@ Em `show rpki cache-connection`, a linha de cabeçalho `**Connected to group 1**
 
 ```
 prisma> show bgp summary
-  Neighbour          AS       State          Prefixes  Up
-  200.150.0.2        65001    Established    412       03:11:55
-  200.150.1.2        65002    Established    398       01:02:37
+  Neighbour          AS         State          Prefixes  Up
+  200.150.0.2        65001      Established    412       03:11:55
+  200.150.1.2        65002      Established    398       01:02:37
 
   2 session(s), 2 established
   all 810 BGP prefix(es) are in the forwarding table
@@ -497,6 +531,15 @@ A última linha é a que existe só aqui. Uma sessão Established carregando 412
 ```
 
 A contagem é do total, não por sessão. A tabela de encaminhamento não guarda por qual sessão a rota chegou, e pôr um número por vizinho ali seria pôr um número que não se sustenta.
+
+Num hub, as sessões aceitas de uma faixa de escuta vêm marcadas com `*`, e uma linha a mais as conta contra o limite:
+
+```
+  *10.255.1.2        4200000011 Established    2         00:05:20
+  *10.255.1.6        4200000012 Established    2         00:05:18
+  ...
+  * accepted from a listen range: 2 of at most 10
+```
 
 ## Rotas que o equipamento não está guardando
 
@@ -591,3 +634,4 @@ Confira pelo efeito, não pelo texto: `show bgp <prefixo>` no vizinho deve mostr
 * [Roteamento, SSH, usuários e SNMP](/s/wiki/doc/roteamento-ssh-usuarios-e-snmp-LoibxwFM5m) — prefix-lists, políticas e o prefixo público de um pool
 * [Política de roteamento](/s/wiki/doc/politica-de-roteamento-policy-options-DULDDxEALE) — tudo o que `policy-options` aceita, e onde uma política se aplica
 * [commit, rollback e save](/s/wiki/doc/commit-rollback-e-save-jqCB7kxPuA) — como uma mudança é aplicada e desfeita
+* [SD-WAN: hub e filiais com BGP](/s/wiki/doc/sd-wan-hub-e-filiais-com-bgp-h51eoJcmc2) — um desenho completo com faixas de escuta, BFD, dois hubs e a política que separa o overlay

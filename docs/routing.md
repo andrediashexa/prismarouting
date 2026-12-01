@@ -5023,6 +5023,79 @@ address neither box was told, that the kernel took no route from the
 advertisements, and that none of it reached the VPP FIB - with nothing typed
 that an operator would not type.
 
+### Dynamic neighbours: a hub's listen range (#629)
+
+```
+router bgp 4200000001
+  neighbor SPOKES peer-group
+  neighbor SPOKES remote-as external
+  neighbor SPOKES bfd
+  bgp listen range 10.255.1.0/24 peer-group SPOKES
+  bgp listen limit 10
+  address-family ipv4 unicast
+    neighbor SPOKES import OVERLAY-IN
+    neighbor SPOKES export OVERLAY-OUT
+    neighbor SPOKES maximum-prefix 100
+  exit-address-family
+  exit
+```
+
+A hub with a session per branch would need a `neighbor` per branch, typed
+on the hub every time a branch is added. FRR's dynamic neighbours take the
+other shape: `bgp listen range <prefix> peer-group <group>` accepts a session
+opened **from** any address in the prefix, and the session is a member of
+the group - its AS (`remote-as external` takes whatever AS the branch
+says), its BFD, its timers and its policy are the group's. `bgp listen limit
+<1-65535>` caps how many such sessions every range together may hold; FRR's
+default is 100. The hub never initiates: each branch configures the hub as an
+ordinary neighbour. Both statements are FRR's own words, typed inside `router
+bgp`, completed by `?` and TAB (the group's name completes after
+`peer-group`), and carried by `commit`, `rollback`, `save` and `--load` like
+any BGP statement. Nothing in the VTY had them before; the peer groups,
+`bfd`, `maximum-prefix` and the `policy-options` import and export they lean
+on were already there and are used as they are.
+
+**What `commit check` refuses**, each measured on FRR 10.7.1 before it was
+written (`listen_range_findings()`):
+
+| Typed | FRR 10.7.1 | Here |
+|---|---|---|
+| a range into a group nobody declared, or one with no `remote-as` | `% Specify remote-as or peer-group remote AS first`, in the middle of the commit; a `remote-as` taken off the group afterwards is accepted silently | refused, naming the group |
+| `10.9.9.1/24` | accepted and kept as `10.9.9.0/24`, so the commit's read-back finds the typed line missing | refused: "FRR keeps it as 10.9.9.0/24, so write that" |
+| a range overlapping another of the same router | `% Listen range overlaps with existing listen range` (the same prefix into a second group: `% Same listen range is attached to peer-group ...`) | refused, naming the other range |
+| `bgp listen limit 0` or `65536` | `% Unknown command` | refused at the prompt by FRR's own grammar |
+
+`no neighbor SPOKES` on a group a range names is refused at the prompt,
+naming the range (FRR: `%Peer-group G2 is attached to 1 listen-range(s),
+delete them first`); `rename` of the group renames it inside the range too.
+
+**What the screens say.** A session the range accepted is marked in `show bgp
+summary` the way FRR marks it, and counted against the limit:
+
+```
+  Neighbour          AS         State          Prefixes  Up
+  *10.255.1.2        4200000011 Established    2         00:05:20
+  *10.255.1.6        4200000012 Established    2         00:05:18
+  192.0.2.254        64500      Established    2         00:05:25
+
+  3 session(s), 3 established
+  * accepted from a listen range: 2 of at most 10
+```
+
+The AS column is ten wide since this release: a private 4-byte ASN
+(4200000000-4294967294, RFC 6996) is ten digits and pushed the row out of
+its columns at eight. FRR's JSON marks such a session `"dynamicPeer": true`
+and does not carry the limit, so the limit is read from the configuration.
+
+**The API.** `GetConfig` area `bgp` reads them as `BgpConfig.listen_ranges`
+(`prefix`, `peer_group`) and `listen_limit` (0: not stated); they are written
+as lines through `Edit` at path `router bgp <asn>`. `ListBgpNeighbors` marks
+an accepted session `dynamic`.
+
+`lab/sdwan-hubs.sh` is the proof, on two hubs and two branches, one of them a
+plain FRR; docs/sdwan.md section 5.1 is the design it runs, and the times it
+measured.
+
 ### The password
 
 `neighbor X password <secret>` is worse than an account's entry, which is a
@@ -5146,9 +5219,9 @@ that the operator does not have to.
 ### `show bgp summary`, against the table that forwards
 
 ```
-  Neighbour          AS       State          Prefixes  Up
-  10.0.0.2           65001    Established    2         00:01:55
-  10.1.0.2           65001    Established    2         00:03:37
+  Neighbour          AS         State          Prefixes  Up
+  10.0.0.2           65001      Established    2         00:01:55
+  10.1.0.2           65001      Established    2         00:03:37
 
   2 session(s), 2 established
   all 3 BGP prefix(es) are in the forwarding table

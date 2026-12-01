@@ -3104,6 +3104,17 @@ rv, text = driven(lambda: sh.do_config("no neighbor PG2"))
 check("this peer-group still has members" in text and "10.0.0.8" in text
       and sh.candidate.routing == _before,
       f"remove_bgp_neighbor: a group with a member is refused, named: {text!r}")
+# A group a listen range names (#629): FRR refuses its removal ("attached
+# to 1 listen-range(s)"), so it is refused here, naming the range.
+sh.candidate.routing += ["router bgp 65000", "neighbor HUBS peer-group",
+                         "neighbor HUBS remote-as external",
+                         "bgp listen range 10.255.0.0/16 peer-group HUBS",
+                         "exit"]
+_before = list(sh.candidate.routing)
+rv, text = driven(lambda: sh.remove_bgp_neighbor("no neighbor HUBS"))
+check(rv is True and "a listen range names this peer-group" in text
+      and "10.255.0.0/16" in text and sh.candidate.routing == _before,
+      f"remove_bgp_neighbor: a group a listen range names is refused: {text!r}")
 rv, text = driven(lambda: sh.remove_bgp_neighbor("no neighbor 10.0.0.77"))
 check(rv is True and "no such neighbor in this router" in text
       and "10.0.0.77" in text and sh.candidate.routing == _before,

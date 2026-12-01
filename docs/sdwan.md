@@ -13,7 +13,11 @@ crypto engines in the dataplane image, and **IPsec IKEv2** as its fourth in
 0.156.12 ([#628](https://github.com/andrediashexa/hexarouting/issues/628)):
 strongSwan negotiates in a container of its own and a daemon of this
 product mirrors its SAs into the dataplane, chosen over VPP's own adapter by
-the table in section 2.1. Prisma Routing will connect a company's headquarters and branches
+the table in section 2.1. **eBGP over the tunnels with two hubs** followed in
+0.156.13 ([#629](https://github.com/andrediashexa/hexarouting/issues/629)):
+a hub accepts its branches from a `bgp listen range`, and section 5.1 is the
+worked design - BFD moved traffic off a cut tunnel or a dead hub in under a
+second - with the policy that keeps overlay and underlay apart. Prisma Routing will connect a company's headquarters and branches
 with **route-based IPsec IKEv2** (any vendor) and **WireGuard**, run **eBGP**
 inside the tunnels with BFD, and move traffic off a link whose measured loss,
 latency or jitter breaks a threshold. Each box is configured on its own; there
@@ -468,7 +472,8 @@ the 4200000000 range), with BFD on every session.
   second forwarding mechanism.
 * One ASN per site gives loop prevention for free through the hubs.
 * FRR already runs it here, with peer groups. The hub additionally needs to
-  accept neighbours from a configured range, which the VTY lacks.
+  accept neighbours from a configured range, which the VTY has since
+  0.156.13 (section 5.1).
 * The documented policy MUST keep overlay prefixes out of the underlay and
   underlay prefixes out of the overlay.
 
@@ -479,6 +484,210 @@ the 4200000000 range), with BFD on every session.
 | IS-IS | Rejected: it runs directly on layer 2, which of the tunnels here only GRE could carry |
 | RIP, EIGRP, Babel | Rejected: absent from the VTY, and weak or vendor-bound on third-party gear |
 | Static routes with BFD | Stays available for a peer with no dynamic routing |
+
+### 5.1 Two hubs and their branches, worked ([#629](https://github.com/andrediashexa/hexarouting/issues/629))
+
+Delivered in 0.156.13 and run end to end by `lab/sdwan-hubs.sh`: two hubs,
+two branches - one a Prisma, one a plain FRR on Linux GRE and IPIP standing
+in for a third party - and an ISP on hub A's WAN.
+
+| Site | ASN | Overlay LAN | Tunnels |
+|---|---|---|---|
+| Hub A | 4200000001 | 10.1.0.0/24 | 10.255.1.0/24, a /30 per branch; WAN in table 0, eBGP to the ISP |
+| Hub B | 4200000002 | 10.2.0.0/24 | 10.255.2.0/24; WAN in `vrf 10` (`tunnel underlay vrf 10`) |
+| Branch 1 (Prisma) | 4200000011 | 10.11.0.0/24 | GRE to each hub; WAN in `vrf 10` |
+| Branch 2 (third party) | 4200000012 | 10.12.0.0/24 | GRE to hub A, IPIP to hub B |
+
+**One private ASN per site, eBGP, BFD on every session.** Each hub accepts its
+branches from a range and names none of them (docs/routing.md, *Dynamic
+neighbours*); each branch names both hubs:
+
+```
+router bgp 4200000001
+  bgp router-id 10.1.0.1
+  neighbor SPOKES peer-group
+  neighbor SPOKES remote-as external
+  neighbor SPOKES bfd
+  neighbor SPOKES timers 3 9
+  bgp listen range 10.255.1.0/24 peer-group SPOKES
+  bgp listen limit 10
+  neighbor 192.0.2.254 remote-as 64500
+  address-family ipv4 unicast
+    network 10.1.0.0/24
+    neighbor SPOKES maximum-prefix 100
+    neighbor SPOKES import OVERLAY-IN
+    neighbor SPOKES export OVERLAY-OUT
+    neighbor 192.0.2.254 maximum-prefix 1000
+    neighbor 192.0.2.254 import UNDERLAY-IN
+    neighbor 192.0.2.254 export UNDERLAY-OUT
+  exit-address-family
+  exit
+```
+
+```
+router bgp 4200000011
+  bgp router-id 10.11.0.1
+  neighbor HUBS peer-group
+  neighbor HUBS remote-as external
+  neighbor HUBS bfd
+  neighbor HUBS timers 3 9
+  neighbor HUBS timers connect 5
+  neighbor 10.255.1.1 peer-group HUBS
+  neighbor 10.255.2.1 peer-group HUBS
+  address-family ipv4 unicast
+    network 10.11.0.0/24
+    neighbor HUBS maximum-prefix 100
+    neighbor HUBS import OVERLAY-IN
+    neighbor HUBS export OVERLAY-OUT
+  exit-address-family
+  exit
+```
+
+`timers connect 5` is on the branch because only the branch opens the
+session: FRR's default retry is 120 s, and a hub that came back would wait
+that long for its branches.
+
+**Branch to branch passes through the hub, and needs nothing for it.** A hub
+learns branch 1's LAN from branch 1 and, being eBGP to branch 2, re-advertises
+it with itself as the next hop - eBGP sets the next hop to its own address on
+the session unless the two peers share the subnet, and each tunnel is a /30 of
+its own. So `next-hop-self` is **not** needed on a hub of distinct-ASN eBGP
+spokes; it is an iBGP knob. The AS path the third-party branch received for
+branch 1's LAN was `4200000001 4200000011`, its route `via 10.255.1.5 dev
+gre-a` (hub A's end), and 100 pings from branch 2's LAN to branch 1's moved
+hub A's tunnel counters by at least 100 in and 100 out. Two things change that and are
+written down here because they are the usual mistakes:
+
+* **Branches that share one ASN** would each drop the others' routes as an AS
+  loop. Then the hub needs `neighbor SPOKES as-override` in the family (it
+  replaces the branch AS with its own on the way out), or every branch
+  `allowas-in 1`. One ASN per site makes both unnecessary, which is why the
+  plan chose it.
+* **A branch must export only what it originates.** Without that, the first
+  run of the lab had hub A holding hub B's LAN through branch 1 (path
+  `4200000011 4200000002`): a branch as transit between the hubs, and the path
+  a cut tunnel would send traffic down. `from as-path LOCAL` (`^$`, an empty
+  path: routes this box originated) in the branch's export is the guard.
+
+**Hub A is the primary.** Hub B exports with its own AS prepended once, so
+both branches prefer hub A in both directions and hub B carries traffic only
+when hub A cannot; without it the choice between two equal paths falls to
+FRR's tie-breakers, and the two directions can take different hubs.
+
+#### The policy that keeps the overlay and the underlay apart
+
+The requirement: **overlay prefixes MUST NOT reach the underlay, and underlay
+prefixes MUST NOT reach the overlay.** A route to a tunnel's own far end
+learned through the tunnel is the classic failure (the tunnel then routes into
+itself), and a default route learned from a branch would pull the hub's
+internet traffic into a tunnel. On every Prisma box, under `policy-options`:
+
+```
+policy-options
+  as-path LOCAL ^$
+  prefix-list UNDERLAY
+    0.0.0.0/0
+    192.0.2.0/24
+    exit
+  policy-statement OVERLAY-IN
+    term underlay
+      from prefix-list UNDERLAY
+      then reject
+      exit
+    term tunnels
+      from route-filter 10.255.0.0/16 orlonger
+      then reject
+      exit
+    term lans
+      from route-filter 10.0.0.0/8 upto /24
+      then accept
+      exit
+    default-action reject
+    exit
+  policy-statement OVERLAY-OUT
+    term tunnels
+      from route-filter 10.255.0.0/16 orlonger
+      then reject
+      exit
+    term lans
+      from route-filter 10.0.0.0/8 upto /24
+      then accept
+      exit
+    default-action reject
+    exit
+  policy-statement UNDERLAY-IN
+    term overlay
+      from route-filter 10.0.0.0/8 orlonger
+      then reject
+      exit
+    default-action accept
+    exit
+  policy-statement UNDERLAY-OUT
+    term overlay
+      from route-filter 10.0.0.0/8 orlonger
+      then reject
+      exit
+    default-action reject
+    exit
+  exit
+```
+
+`OVERLAY-IN`/`OVERLAY-OUT` go on the tunnel sessions (the hub's `SPOKES`
+group, the branch's `HUBS`), `UNDERLAY-IN`/`UNDERLAY-OUT` on the session to
+the provider. On a branch the `lans` term of `OVERLAY-OUT` also carries
+`from as-path LOCAL`; on hub B it carries `set as-path-prepend 4200000002`.
+Read in words: from a tunnel, accept the overlay's LANs and nothing else - not
+a default, not a WAN prefix, not a tunnel subnet; to a tunnel, send the same
+set; from the provider, take anything but the overlay's space; to the
+provider, send no overlay prefix (a hub with a public prefix of its own adds
+a term accepting exactly it). `default-action reject` is what makes it a
+guarantee and not a list of known leaks: a prefix nobody thought of is
+dropped. FRR's own `bgp ebgp-requires-policy`, on by default and left on, is
+the second line: an eBGP session with no policy exchanges nothing.
+
+Where the underlay is in a VRF of its own (hub B, branch 1), the tables are
+apart by construction and the policy is the second guard; where it cannot be
+- **VPP's WireGuard has no underlay table** (section 2.1), and a hub with an
+eBGP session to its provider in the main table, like hub A - the policy is the
+only one.
+
+The lab's third-party branch is written to leak, as one may: `redistribute
+connected` (its WAN 192.0.2.0/24 and its tunnel subnets) and a default route to
+both hubs. With the policy, asserted before and after a save and restart:
+neither hub took its WAN prefix, its default or a tunnel subnet (hub A's
+default stayed the ISP's), branch 1 received no default, no WAN prefix and
+not the ISP's 203.0.113.0/24, the ISP received no 10.x prefix, and the
+underlay table (`vrf 10`) of hub B and of branch 1 holds no overlay LAN. The
+off run (`sh tools/lab.sh sdwan-hubs off`) types no policy and turns
+`ebgp-requires-policy` off, and those checks go red - 16 of them, both
+rounds; the same tunnel cut then cost 3496 ms instead of under one second,
+with the branches passing each hub's routes to the other.
+
+#### Failover, measured
+
+A ping from branch 2's LAN to branch 1's at 100 a second, for 25 s, the
+failure 5 s in; the outage is the packets lost times the interval achieved.
+BFD at FRR's defaults (300 ms, multiplier 3: 900 ms to declare a peer dead),
+BGP hold time 9 s. On the shared build host, VPP 26.06 and FRR 10.7.1:
+
+| Failure | What did it | Traffic lost |
+|---|---|---|
+| Branch 1's tunnel to hub A cut (its GRE packets dropped on the WAN both ways) | BFD down on both ends; branch 1 moved to hub B's tunnel, hub A withdrew branch 1's LAN from branch 2, which moved to hub B | 819, 866 and 956 ms, three runs |
+| Hub A dead (its dataplane and FRR stopped) | BFD down on both branches; both moved to hub B | 946, 874 and 960 ms, three runs |
+
+Both are BFD's detection time plus the route change, an order of magnitude
+under the 9 s hold time that would otherwise decide it. When hub A came back
+(loaded from its saved file) both branches returned to it without anything
+being typed.
+
+#### OSPF over a tunnel
+
+Supported only where section 2.1 measured it working: over GRE, IPIP and
+IPsec-protected IPIP, point-to-point. **Over WireGuard it is not supported**
+as an ordinary broadcast or point-to-point network: VPP's WireGuard does not
+carry OSPF's multicast hellos, and the adjacency formed only as
+`point-to-multipoint non-broadcast` with a configured unicast `neighbor`.
+eBGP, above, is the design.
 
 ## 6. Path selection by quality
 
@@ -538,7 +747,7 @@ These bind each sub-issue and are not a phase of their own.
 | 2 | [#626](https://github.com/andrediashexa/hexarouting/issues/626) | Tunnel interfaces and underlay/overlay VRFs - **delivered in 0.156.10** (GRE and IPIP; docs/routing.md, *Tunnels*) | 1 |
 | 3 | [#627](https://github.com/andrediashexa/hexarouting/issues/627) | WireGuard - **delivered in 0.156.11** (`tunnel mode wireguard`, one peer per tunnel, keys made on the box and masked everywhere, the handshake on `show tunnel`, SNMP and the API; `vpp-crypto-engines` in the dataplane image; docs/routing.md, *WireGuard*) | 2 |
 | 4 | [#628](https://github.com/andrediashexa/hexarouting/issues/628) | IPsec IKEv2 - **delivered in 0.156.12** (`tunnel mode ipsec`, and `tunnel protection ipsec` on GRE; strongSwan in the `prisma-ike` container, its SAs mirrored into the dataplane by `src/ike/ikesync.py`, section 2.2; PSK made on the box or certificates imported into a store outside the configuration; weak suites refused; `show tunnel`, `show ipsec`, `show log`, `prIpsecTunnelTable` and `ListTunnels`; docs/routing.md, *IPsec*) | 2 |
-| 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs | 3 or 4 |
+| 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs - **delivered in 0.156.13** (`bgp listen range` and `bgp listen limit` on the hub; the design, the anti-leak policy and the failover times in section 5.1; `lab/sdwan-hubs.sh`) | 3 or 4 |
 | 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality | 5 |
 | 7 | [#631](https://github.com/andrediashexa/hexarouting/issues/631) | DHCP client; PPPoE client study | 1 |
 
