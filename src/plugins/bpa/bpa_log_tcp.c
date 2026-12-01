@@ -19,7 +19,10 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 /*
@@ -372,37 +375,22 @@ bpa_log_stream_record (bpa_log_stream_t *s, f64 wall, u8 event, u32 ip_priv,
 }
 
 /*
- * The boot marker, over TCP. Written straight into the out buffer like any
- * other record, so it spills and replays with them and cannot overtake them.
+ * The marker's bytes at the end of the out buffer, whether or not one went
+ * already: bpa_log_stream_marker() decides that once per boot, and
+ * bpa_tcp_backlog_done() again for one the spill's ceiling refused (#616).
  */
-void
-bpa_log_stream_marker (bpa_log_stream_t *s, f64 wall, f64 init)
+static void
+bpa_tcp_marker_put (bpa_log_stream_t *s, f64 wall, f64 init)
 {
   u8 **b = &s->outbuf;
   u32 at, set_at;
   u64 ms;
 
-  if (!s->enabled)
-    return;
-  /* A ceiling on the heap whatever happens between two service ticks: a
-   * flood of 1.4 million exhaustion events into a stalled collector grew this
-   * buffer until VPP aborted, "Out-of-memory, calling os_panic()" (#547). */
-  if (vec_len (s->outbuf) >= BPA_TCP_BUSY_BYTES)
-    {
-      if (s->fd >= 0 && s->connected)
-	bpa_tcp_offload (s);
-      else
-	bpa_tcp_spill_now (s, 0);
-    }
-
+  s->marker_init = init;
   /* The syslog wire has its own line for this, in the same grammar as a block
    * line: without this branch a syslog stream received IPFIX bytes here, and
    * a collector reading them would have taken the next line's length from
    * the middle of a binary record (#20). */
-  if (s->marker_written)
-    return;
-  s->marker_written = 1;
-
   if (s->wire == BPA_WIRE_SYSLOG)
     {
       char line[512];
@@ -442,6 +430,31 @@ bpa_log_stream_marker (bpa_log_stream_t *s, f64 wall, f64 init)
   bpa_tcp_msg_end (b, at);
   s->seq++;
   s->n_records++;
+}
+
+/*
+ * The boot marker, over TCP. Written straight into the out buffer like any
+ * other record, so it spills and replays with them and cannot overtake them.
+ */
+void
+bpa_log_stream_marker (bpa_log_stream_t *s, f64 wall, f64 init)
+{
+  if (!s->enabled)
+    return;
+  /* A ceiling on the heap whatever happens between two service ticks: a
+   * flood of 1.4 million exhaustion events into a stalled collector grew this
+   * buffer until VPP aborted, "Out-of-memory, calling os_panic()" (#547). */
+  if (vec_len (s->outbuf) >= BPA_TCP_BUSY_BYTES)
+    {
+      if (s->fd >= 0 && s->connected)
+	bpa_tcp_offload (s);
+      else
+	bpa_tcp_spill_now (s, 0);
+    }
+  if (s->marker_written)
+    return;
+  s->marker_written = 1;
+  bpa_tcp_marker_put (s, wall, init);
 }
 
 static void
@@ -584,6 +597,203 @@ bpa_tcp_backlog_done (bpa_log_stream_t *s)
   s->backlog = 0;
   s->spill_off = 0;
   s->replay_len = 0;
+  /* The ceiling refused records, and perhaps this boot's marker with them:
+   * the collector has had everything the file kept, and the marker goes now,
+   * in front of whatever follows (#616). */
+  if (s->marker_owed && s->marker_written)
+    bpa_tcp_marker_put (s, unix_time_now (), s->marker_init);
+  s->marker_owed = 0;
+}
+
+/*
+ * THE SPILL'S CEILING, from the volume it is on (#616).
+ *
+ * 256 MB a stream was about 3 days at 200k subscribers and under a day at
+ * 1M, on a box whose installer had just asked how many gigabytes the operator
+ * wanted to buy for "how long the box can spill while a collector is
+ * unreachable" - 30 by default, of which the spill could use 0.25. So on a
+ * volume of its own the ceiling is that volume, less what it keeps back for
+ * everything else on it (BPA_TCP_SPILL_RESERVE_*), shared by the streams
+ * enabled, in whole megabytes - `show cgnat logging` prints megabytes and the
+ * API reads them back as bytes - and never below the 256 MB it was. Anywhere
+ * else it is 256 MB, as it was: a spill on the root filesystem that grew to
+ * the filesystem would stop the box writing its configuration (#83).
+ *
+ * Shared, not each the whole volume: two streams each allowed the volume
+ * fill it together at half the outage either was promised, and the second
+ * one's records are then lost to ENOSPC rather than refused and counted.
+ */
+u64
+bpa_log_spill_cap (u64 fs_bytes, int own, u32 shares)
+{
+  u64 reserve = fs_bytes / BPA_TCP_SPILL_RESERVE_DIV, cap;
+
+  if (!own || !fs_bytes)
+    return BPA_TCP_SPILL_MAX;
+  if (reserve < BPA_TCP_SPILL_RESERVE_MIN)
+    reserve = BPA_TCP_SPILL_RESERVE_MIN;
+  if (fs_bytes <= reserve)
+    return BPA_TCP_SPILL_MAX;
+  cap = (fs_bytes - reserve) / (shares ? shares : 1);
+  cap &= ~((1ULL << 20) - 1);
+  return cap < BPA_TCP_SPILL_MAX ? BPA_TCP_SPILL_MAX : cap;
+}
+
+/* A mountinfo field as the kernel escapes it - space, tab, newline and
+ * backslash as \ooo - back into the path. */
+static void
+bpa_tcp_mi_unescape (char *p)
+{
+  char *o = p;
+
+  while (*p)
+    {
+      if (p[0] == '\\' && p[1] >= '0' && p[1] <= '7' && p[2] >= '0'
+	  && p[2] <= '7' && p[3] >= '0' && p[3] <= '7')
+	{
+	  *o++ = (char) (((p[1] - '0') << 6) | ((p[2] - '0') << 3)
+			 | (p[3] - '0'));
+	  p += 4;
+	}
+      else
+	*o++ = *p++;
+    }
+  *o = 0;
+}
+
+/*
+ * 1 when `dir` is on a filesystem of its own - the log volume - and 0 when it
+ * is on the root filesystem, on part of another one, or cannot be told.
+ *
+ * NOT st_dev against "/", which is the obvious test and is wrong where this
+ * runs: VPP and prisma-logd are containers (appliance/compose.yaml), "/" is
+ * the container's overlay, and the bind mount of /var/log/prisma-routing has
+ * a device of its own whether the host gave it a volume or a directory of
+ * its root filesystem. mountinfo says which: the mount that holds `dir` has
+ * a ROOT field, the path inside its filesystem that was mounted, and it is
+ * "/" only when the whole filesystem was - the installer's volume, on the
+ * host or bound into a container - and "/var/log/prisma-routing" when a
+ * directory of the host's root was bound. The mount whose point is "/" is
+ * never the log volume, whatever its root.
+ */
+int
+bpa_log_spill_own_volume (const char *mountinfo, const char *dir)
+{
+  char line[4096], root[1024], mnt[1024], best_root[1024];
+  size_t best = 0, dl = strlen (dir);
+  int found = 0;
+  FILE *f = fopen (mountinfo, "r");
+
+  if (!f)
+    return 0;
+  while (fgets (line, sizeof (line), f))
+    {
+      size_t ml;
+
+      if (sscanf (line, "%*s %*s %*s %1023s %1023s", root, mnt) != 2)
+	continue;
+      bpa_tcp_mi_unescape (root);
+      bpa_tcp_mi_unescape (mnt);
+      ml = strlen (mnt);
+      if (strcmp (mnt, "/") != 0
+	  && !(ml <= dl && !strncmp (dir, mnt, ml)
+	       && (dir[ml] == 0 || dir[ml] == '/')))
+	continue;
+      /* The longest point that holds dir, and of equal ones the last: a
+       * later mount on the same point hides the earlier. */
+      if (ml >= best)
+	{
+	  best = ml;
+	  snprintf (best_root, sizeof (best_root), "%s", root);
+	  found = strcmp (mnt, "/") != 0;
+	}
+    }
+  fclose (f);
+  return found && !strcmp (best_root, "/");
+}
+
+/*
+ * One stream's ceiling, measured: its spill directory's filesystem and
+ * whether it is a volume of its own, for the shares bpa_log_spill_caps()
+ * last counted. A realpath(), a statvfs() and one read of mountinfo:
+ * measured at 53 microseconds a call on the development host (25 mounts,
+ * 20000 calls), against 0.9 for the stat() bpa_tcp_append() already makes
+ * per write - sixty times that per record on the main thread is why it runs
+ * when the set of streams changes and when a backlog starts, and never per
+ * record.
+ */
+void
+bpa_log_spill_measure (bpa_log_stream_t *s, const char *mountinfo)
+{
+  char dir[PATH_MAX], real[PATH_MAX], *slash;
+  struct statvfs v;
+
+  s->spill_fs_bytes = 0;
+  s->spill_own = 0;
+  if (!s->spill_path)
+    {
+      s->spill_cap = BPA_TCP_SPILL_MAX;
+      return;
+    }
+  snprintf (dir, sizeof (dir), "%s", (char *) s->spill_path);
+  slash = strrchr (dir, '/');
+  if (slash && slash != dir)
+    *slash = 0;
+  else if (slash)
+    dir[1] = 0;
+  if (realpath (dir, real))
+    snprintf (dir, sizeof (dir), "%s", real);
+  if (statvfs (dir, &v) == 0)
+    s->spill_fs_bytes = (u64) v.f_blocks * (u64) v.f_frsize;
+  s->spill_own = bpa_log_spill_own_volume (mountinfo, dir) ? 1 : 0;
+  s->spill_cap =
+    bpa_log_spill_cap (s->spill_fs_bytes, s->spill_own, s->spill_shares);
+}
+
+/* Both streams, when one is enabled or disabled: each enabled one gets its
+ * share of the volume (both spill directories are the same one on a box). */
+void
+bpa_log_spill_caps (bpa_log_stream_t *a, bpa_log_stream_t *b)
+{
+  u8 n = (a->enabled ? 1 : 0) + (b->enabled ? 1 : 0);
+
+  a->spill_shares = b->spill_shares = n ? n : 1;
+  bpa_log_spill_measure (a, BPA_LOG_MOUNTINFO);
+  bpa_log_spill_measure (b, BPA_LOG_MOUNTINFO);
+}
+
+/* The ceiling in force: 256 MB until one was measured. */
+u64
+bpa_log_spill_ceiling (const bpa_log_stream_t *s)
+{
+  return s->spill_cap ? s->spill_cap : BPA_TCP_SPILL_MAX;
+}
+
+/*
+ * What one block record costs on this stream's wire, for turning the
+ * ceiling into days: formatted, not assumed. docs/logging.md#volume's ~40
+ * bytes a record is the IPFIX payload; the IPFIX stream sends each record as
+ * a message of its own, and a syslog line is several times that.
+ */
+u32
+bpa_log_stream_record_bytes (const bpa_log_stream_t *s)
+{
+  bpa_log_stream_t t;
+  u32 n;
+
+  memset (&t, 0, sizeof (t));
+  t.enabled = 1;
+  t.fd = -1;
+  t.wire = s->wire;
+  t.pen = s->pen;
+  t.pri = s->pri;
+  t.hostname = s->hostname;
+  /* 100.64.12.34 -> 203.0.113.200:10240-10751, pool 1, no identity. */
+  bpa_log_stream_record (&t, 1767225600.0, BPA_NAT_EVENT_BLOCK_ALLOC,
+			 0x64400c22, 0xcb0071c8, 10240, 10751, 1, 0, 0);
+  n = vec_len (t.outbuf);
+  vec_free (t.outbuf);
+  return n;
 }
 
 /* Appends `n` bytes to the spill file: counted as spilled, or as dropped. */
@@ -607,18 +817,24 @@ bpa_tcp_append (bpa_log_stream_t *s, const u8 *data, u32 n)
 	  bpa_tcp_off_path (s, p, sizeof (p));
 	  unlink (p);
 	  s->spill_off = 0;
+	  /* An outage starts: the ceiling measured again, once, so a log
+	   * volume mounted after the stream was enabled counts (#616). */
+	  if (s->spill_shares)
+	    bpa_log_spill_measure (s, BPA_LOG_MOUNTINFO);
 	}
     }
   {
     struct stat st;
 
     if (stat ((char *) s->spill_path, &st) == 0
-	&& (u64) st.st_size + n > BPA_TCP_SPILL_MAX)
+	&& (u64) st.st_size + n > bpa_log_spill_ceiling (s))
       {
 	/* The file at its ceiling: the newest records go, counted - the
-	 * disk is the box's, not the log's (#547). */
+	 * disk is the box's, not the log's (#547). And the boot marker is
+	 * owed, for the case it went with them (#616). */
 	s->n_capped += n;
 	s->n_dropped += n;
+	s->marker_owed = 1;
 	return;
       }
   }
@@ -1209,6 +1425,7 @@ bpa_log_stream_enable (bpa_log_stream_t *s, ip4_address_t *collector, u16 port, 
       bpa_tcp_disconnect (s);
       s->enabled = 0;
       bpa_log_seg_publish (s);
+      bpa_log_spill_caps (&bpa_log_tcp, &bpa_log_syslog);
       return 0;
     }
 
@@ -1217,7 +1434,10 @@ bpa_log_stream_enable (bpa_log_stream_t *s, ip4_address_t *collector, u16 port, 
     int was = s->enabled || bpa_log_main.enabled;
 
     if (!s->enabled)
-      s->marker_written = 0; /* a stream switched on announces the boot once */
+      {
+	s->marker_written = 0; /* a stream switched on announces the boot once */
+	s->marker_owed = 0;
+      }
     s->collector = *collector;
     s->port = port ? port : (s->wire == BPA_WIRE_SYSLOG ? 601 : 4739);
     s->fd = -1;
@@ -1249,6 +1469,8 @@ bpa_log_stream_enable (bpa_log_stream_t *s, ip4_address_t *collector, u16 port, 
      * (#550), published on every change - and BEFORE the pins below, which
      * reach it through the export ring and would find the stream still off. */
     bpa_log_seg_publish (s);
+    /* One more stream sharing the log volume: both ceilings again (#616). */
+    bpa_log_spill_caps (&bpa_log_tcp, &bpa_log_syslog);
     if (!was)
       {
 	/* The marker before anything else, for the reason bpa_log_enable()

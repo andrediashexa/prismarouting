@@ -154,6 +154,7 @@ logd_apply_cfg (logd_t *l, u32 i)
       s->fd = -1;
       s->next_attempt = 0;
       s->marker_written = 0;
+      s->marker_owed = 0;
     }
   s->enabled = c.enabled;
   l->cfg[i] = c;
@@ -298,8 +299,16 @@ logd_pass (logd_t *l, u64 now_ns)
 
   __atomic_store_n (&h->logger_beat_ns, now_ns, __ATOMIC_RELEASE);
   h->logger_pid = (u32) getpid ();
-  for (i = 0; i < 2; i++)
-    logd_apply_cfg (l, i);
+  {
+    int changed = 0;
+
+    for (i = 0; i < 2; i++)
+      changed |= logd_apply_cfg (l, i) == 1;
+    /* A stream on or off: both ceilings again from the log volume, as VPP
+     * measures its own when it carries them (#616). */
+    if (changed)
+      bpa_log_spill_caps (&bpa_log_tcp, &bpa_log_syslog);
+  }
   owner = __atomic_load_n (&h->tcp_owner, __ATOMIC_ACQUIRE)
 	  == BPA_LOG_OWNER_LOGGER;
   if (!owner)

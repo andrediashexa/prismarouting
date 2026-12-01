@@ -69,7 +69,7 @@ Guardar as linhas não basta. Para que um registro responda a um ofício daqui a
 | O que | Por que |
 |-------|---------|
 | **O template IPFIX** de cada exportador | sem ele os registros são bytes. A caixa manda o template no começo de cada conexão TCP e o repete a cada minuto; o registro de bloco sobre TCP usa o template **258**. Um coletor com o 256 de uma versão antiga em cache simplesmente espera o novo |
-| **O marcador de reinício**, `systemInitTimeMilliseconds` (IE 160) | o último valor por exportador e domínio de observação. Enquanto não muda, uma alocação sem liberação ainda está valendo; quando muda, toda alocação aberta de antes terminou naquele reinício. É o que distingue uma caixa que caiu de uma que segue segurando o bloco. No syslog ele chega como a linha `BOOT-MARKER`. No UDP a caixa o reenvia a cada 30 segundos; no TCP e no syslog ele vai uma vez por boot, no começo do fluxo |
+| **O marcador de reinício**, `systemInitTimeMilliseconds` (IE 160) | o último valor por exportador e domínio de observação. Enquanto não muda, uma alocação sem liberação ainda está valendo; quando muda, toda alocação aberta de antes terminou naquele reinício. É o que distingue uma caixa que caiu de uma que segue segurando o bloco. No syslog ele chega como a linha `BOOT-MARKER`. No UDP a caixa o reenvia a cada 30 segundos; no TCP e no syslog ele vai uma vez por boot, no começo do fluxo, e mais uma vez logo depois de entregue um transbordo cujo teto descartou registros |
 | **O número de empresa** de cada exportador syslog | cada linha leva o dado estruturado como `cgnat@<número>`, e é por ele que o coletor reconhece de quem é o formato. O número é seu, não tem padrão, e a caixa recusa `logging syslog` sem ele |
 | **A identidade do assinante** | `subscriberId` no syslog, elemento 371 `userName` no IPFIX sobre TCP. Vem sempre, com o nome da tabela de identidade ou `unknown`. É dado pessoal, e é o motivo de o log precisar de proteção. O UDP não a carrega |
 | **O instante de cada registro, em UTC** | é o instante do evento com precisão de milissegundo, igual nos dois formatos, o que permite pôr IPFIX e syslog lado a lado |
@@ -97,9 +97,9 @@ sequenceDiagram
 ```
 
 * **Fila.** O dataplane põe cada evento numa fila por núcleo de trabalho, com teto de 8192 eventos, e o contêiner de log os lê de uma fila própria, com teto de 65536. Se o exportador fica para trás além disso, o excedente é descartado e contado, nunca acumulado sem limite.
-* **Transbordo.** Com o coletor fora do ar, o que o socket não aceitou fica em memória até passar de 1 MB; daí em diante vai para um arquivo no volume de log, um por transporte: `/var/log/prisma-routing/ipfix-spill.bin` e `/var/log/prisma-routing/syslog-spill.bin`. Um coletor conectado e lento não perde a conexão: o que espera vai para o arquivo quando ele passa 10 segundos sem aceitar nada, ou quando passa de 8 MB. **Cada arquivo para em 256 MB.**
+* **Transbordo.** Com o coletor fora do ar, o que o socket não aceitou fica em memória até passar de 1 MB; daí em diante vai para um arquivo no volume de log, um por transporte: `/var/log/prisma-routing/ipfix-spill.bin` e `/var/log/prisma-routing/syslog-spill.bin`. Um coletor conectado e lento não perde a conexão: o que espera vai para o arquivo quando ele passa 10 segundos sem aceitar nada, ou quando passa de 8 MB. **Cada arquivo para num teto: no volume de log, a parte dele no volume; fora dele, 256 MB.**
 * **Reenvio.** Na reconexão o arquivo volta **antes** de qualquer registro novo, um pedaço de cada vez, porque uma alocação tem de chegar ao coletor antes da sua liberação. Cada registro mantém o carimbo do instante em que o evento aconteceu, não o da entrega.
-* **Descarte.** Só acontece quando não há onde escrever (o arquivo no teto de 256 MB, o volume cheio, ou o arquivo impossível de abrir), e é contado. Na parada da caixa, quando o contador morre junto com o processo, a perda é escrita no registro do sistema.
+* **Descarte.** Só acontece quando não há onde escrever (o arquivo no teto, o volume cheio, ou o arquivo impossível de abrir), e é contado. Na parada da caixa, quando o contador morre junto com o processo, a perda é escrita no registro do sistema.
 
 O limite honesto do TCP: bytes que o socket aceitou contam como enviados, e os poucos registros escritos no instante em que a conexão cai podem se perder. O IPFIX sobre TCP não tem confirmação de recebimento. É muito melhor que o UDP, mas não é absoluto, e por isso os contadores ficam à vista.
 
@@ -107,17 +107,21 @@ O limite honesto do TCP: bytes que o socket aceitou contam como enviados, e os p
 
 O instalador pergunta quantos gigabytes dar ao volume da trilha e do transbordo; o padrão é 30 GB. Numa instalação sem perguntas, a resposta vai em `prisma-routing.log-gb=<n>` ou `log-gb` no arquivo de respostas.
 
-**O tamanho do volume não muda quanto tempo a caixa aguenta um coletor inalcançável.** O transbordo de cada transporte para em 256 MB, seja qual for o volume, e o que passa disso é descartado e contado. O volume guarda esses arquivos, a trilha de configuração e, numa caixa que é o BNG, o histórico de sessões PPPoE; nada ali é o histórico de conexões.
+**O tamanho do volume é quanto tempo a caixa aguenta um coletor inalcançável.** O transbordo de cada transporte para num teto tirado do volume: o tamanho que o sistema de arquivos informa, menos o maior entre 1 GB e um décimo, que fica reservado para a trilha de configuração e, numa caixa que é o BNG, o histórico de sessões PPPoE; dividido entre os transportes TCP ligados (IPFIX sobre TCP e syslog: metade para cada com os dois ligados); e nunca menos de 256 MB. O que passa do teto é descartado e contado. Nada no volume é o histórico de conexões.
 
-A conta do que o teto aguenta, a partir da estimativa de cerca de 80 MB por dia para 200 mil assinantes em modo BPA:
+Nos 30 GB padrão o sistema de arquivos informa 30.065 MB, e um transporte fica com 27.059 MB. **Se o transbordo não está num volume próprio** — o volume não montou no boot, por exemplo — o teto fica em 256 MB, porque ali um transbordo encheria o disco do próprio sistema e impediria a caixa de gravar a configuração. O `show cgnat logging` diz qual dos dois é, embaixo da linha `file` de cada transporte, e quantos dias o teto aguenta.
 
-| Assinantes em modo BPA | Transbordo por dia, aproximado | O que 256 MB aguentam |
-|------------------------|-------------------------------:|-----------------------|
-| 50 mil                 | 20 MB                          | cerca de 12 dias      |
-| 200 mil                | 80 MB                          | cerca de 3 dias       |
-| 1 milhão               | 400 MB                         | menos de um dia       |
+O que o teto aguenta nos 30 GB padrão com um transporte ligado, a partir de cerca de 2 milhões de registros por dia para 200 mil assinantes em modo BPA. O transbordo guarda o que vai no fio: o IPFIX sobre TCP manda cada registro numa mensagem própria, cerca de 53 bytes, e uma linha syslog ocupa cerca de 267:
 
-É uma estimativa de ordem de grandeza, com um bloco renegociado umas cinco vezes por dia por assinante ativo; a sua rotatividade de blocos muda o número. Uma linha syslog é texto e ocupa várias vezes o que ocupa um registro IPFIX: no syslog, o mesmo teto aguenta bem menos tempo. Em modo determinístico sem `reserve` quase nada é exportado, e o volume serve praticamente só à trilha.
+| Assinantes em modo BPA | IPFIX sobre TCP por dia | O que 27.059 MB aguentam | syslog por dia | O que 27.059 MB aguentam |
+|------------------------|------------------------:|--------------------------|---------------:|--------------------------|
+| 50 mil                 | 27 MB                   | cerca de 3 anos          | 134 MB         | cerca de 7 meses         |
+| 200 mil                | 106 MB                  | cerca de 267 dias        | 534 MB         | cerca de 53 dias         |
+| 1 milhão               | 530 MB                  | cerca de 53 dias         | 2,7 GB         | cerca de 10 dias         |
+
+Com os dois transportes ligados, cada um aguenta a metade disso. No teto fixo de 256 MB, 200 mil assinantes aguentam cerca de 2 dias no IPFIX e meio dia no syslog.
+
+É uma estimativa de ordem de grandeza, com um bloco renegociado umas cinco vezes por dia por assinante ativo; a sua rotatividade de blocos, e o tamanho das identidades dos assinantes no syslog, mudam o número. Em modo determinístico sem `reserve` quase nada é exportado, e o volume serve praticamente só à trilha.
 
 
 :::warning
@@ -147,13 +151,14 @@ A tela tem uma parte para o UDP e uma para cada transporte TCP. O que ler em cad
 | `TCP transport` e `syslog transport` | cada uma com o coletor e o estado da conexão: `connected`, `connecting` ou `disconnected`; um transporte desligado aparece como `disabled` |
 | `enterprise` | no syslog: o número de empresa, a facility e a severity em uso |
 | `spill` | por transporte: bytes que foram para o disco, quantos já voltaram ao coletor e quantos foram descartados, desde o início |
-| `file` | por transporte: os bytes no arquivo de transbordo agora, o teto de 256 MB e quanto o teto já recusou |
+| `file` | por transporte: os bytes no arquivo de transbordo agora, o teto dele e quanto o teto já recusou |
+| `ceiling` | por transporte: de onde veio o teto — o volume de log, o que fica reservado e quantos transportes o dividem, ou os 256 MB fixos quando o transbordo não está num volume próprio — e, na linha de baixo, quantos dias de coletor fora do ar ele aguenta a 200 mil assinantes |
 
 O que procurar:
 
 * `**disconnected**` **por mais que alguns segundos**: o coletor está fora do ar ou inalcançável pelas rotas do Linux. Os bytes em disco na linha `spill` sobem enquanto isso durar.
 * **Descartados na linha** `**spill**` **acima de zero**: houve registro perdido. Confira o espaço do volume de log e o coletor.
-* **A linha** `**file**` **chegando a 256 MB**: o coletor está fora há tempo demais, e o que vier depois do teto vai ser perdido.
+* **A linha** `**file**` **chegando ao teto**: o coletor está fora há tempo demais, e o que vier depois do teto vai ser perdido.
 * **Bytes em disco e reenviados iguais, com a conexão** `**connected**`: o coletor voltou e recebeu tudo o que ficou para trás.
 
 Para a exportação por UDP, o autoteste de boot compara o que a configuração pede com o que o dataplane tem e falha quando os dois não batem. E `commit check` avisa, nomeando o pool, quando um pool BPA (ou determinístico com `reserve`) fica numa caixa em que nada exporta.

@@ -232,7 +232,7 @@ O padrão é conta, não chute:
 Gigabytes for the trail and the export spill [30]:
 ```
 
-30 GB dão mais de um ano de *spill* a \~80 MB/dia, que é a taxa de 200 mil assinantes em modo dinâmico — muito mais do que qualquer indisponibilidade que alguém planeje. **Modo determinístico exporta quase nada** e precisa de quase nada disso — por isso é uma pergunta e não uma constante. A raiz nunca fica com menos de 8 GB, e um tamanho que a deixaria é recusado com a conta, em vez de aceito e descoberto depois.
+O teto do *spill* é este volume, menos o maior entre 1 GB e um décimo, reservado para a trilha: 30 GB dão cerca de 267 dias de coletor fora do ar no IPFIX sobre TCP a 200 mil assinantes em modo dinâmico (cerca de 106 MB/dia nesse fio), ou cerca de 53 dias no syslog; com os dois ligados, metade para cada. **Modo determinístico exporta quase nada** e precisa de quase nada disso — por isso é uma pergunta e não uma constante. A raiz nunca fica com menos de 8 GB, e um tamanho que a deixaria é recusado com a conta, em vez de aceito e descoberto depois.
 
 
 :::info
