@@ -187,6 +187,10 @@ chroot "$ROOT" /bin/sh -c "
 # when /dev/virtio-ports/org.qemu.guest_agent.0 exists, so on bare metal it
 # stays down. Measured on a customer VM by hand: three packages, and
 # `qm agent <id> ping` answered.
+# vpp-crypto-engines (0.157.0): the host's vpp.service, which a box with no
+# container images runs, had sw_scheduler only and forwarded nothing over
+# WireGuard or ESP (#625); the dataplane image has carried the engines since
+# 0.156.11, and this puts them on the host from the medium too.
 say "VPP $VPP_VERSION and FRR $FRR_VERSION"
 chroot "$ROOT" /bin/sh -c "
   export DEBIAN_FRONTEND=noninteractive VPP_INSTALL_SKIP_SYSCTL=1
@@ -197,6 +201,7 @@ chroot "$ROOT" /bin/sh -c "
     qemu-guest-agent \
     vpp=$VPP_VERSION vpp-plugin-core=$VPP_VERSION vpp-plugin-dpdk=$VPP_VERSION \
     libvppinfra=$VPP_VERSION python3-vpp-api=$VPP_VERSION \
+    vpp-crypto-engines=$VPP_VERSION \
     frr=$FRR_VERSION frr-pythontools=$FRR_VERSION \
     frr-rpki-rtrlib=$FRR_VERSION frr-snmp=$FRR_VERSION \
     docker.io docker-compose apparmor
