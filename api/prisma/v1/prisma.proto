@@ -442,6 +442,16 @@ message InterfaceConfig {
   // lowered to, both ways, 536-9000; IPv6 handshakes get 20 less. 0: no
   // statement, nothing clamped.
   uint32 tcp_mss = 17;
+  // `ipv4 address dhcp` (#631): the IPv4 address, the default route and the
+  // resolvers come from a DHCP lease, by the dataplane's own client. The
+  // leased address is NOT in ipv4: it is the lease's, not configuration
+  // (ListInterfaces' addresses and Interface.dhcp have it). An interface's
+  // IPv4 address is leased or typed, not both.
+  bool ipv4_dhcp = 18;
+  // `dhcp default-route distance <1-255>`: the distance of the default
+  // route the lease gives, against every other route to 0.0.0.0/0. 0 is no
+  // statement, which is 254: any route configured wins.
+  uint32 dhcp_distance = 19;
 }
 
 message PortForwardConfig {
@@ -1218,6 +1228,12 @@ message TunnelConfig {
   // policy-based peer that refuses everything (TS_UNACCEPTABLE).
   repeated string ike_local_selectors = 26;
   repeated string ike_remote_selectors = 27;
+  // `tunnel source <interface>` (#631): the interface whose address the
+  // source is, "" for an address. The tunnel follows it: a lease that
+  // changes the address makes it again from the new one. source above is
+  // then what it resolved to at the last commit, read only; to set it,
+  // send source_interface and leave source "".
+  string source_interface = 28;
 }
 
 // A static route. Top level is `router static` on the VTY's screens, with
@@ -3547,6 +3563,29 @@ message Interface {
   // The link's speed as the dataplane reports it (#533), for utilisation in
   // percent; 0 when it reports none (a link that is down, a virtual one).
   uint64 speed_bps = 10;
+  // Its DHCP client (#631), unset when it has none: the lease as
+  // `show dhcp client` shows it.
+  DhcpLease dhcp = 11;
+}
+
+// A DHCP lease on a dataplane interface (#631).
+message DhcpLease {
+  // "bound", "discover" (asking, no lease) or "request".
+  string state = 1;
+  // "a.b.c.d/m", "" with no lease.
+  string address = 2;
+  string router = 3;
+  string server = 4;
+  repeated string dns = 5;
+  uint32 lease_seconds = 6;
+  uint32 renewal_seconds = 7;
+  uint32 expires_in_seconds = 8;
+  // The distance of the default route it gives, and whether that route is
+  // the preferred one of the leases.
+  uint32 distance = 9;
+  bool preferred = 10;
+  // The tunnels whose source follows this interface.
+  repeated string followed_by = 11;
 }
 
 message ListInterfacesResponse {
@@ -3780,6 +3819,10 @@ message Tunnel {
   // Why the IKE daemon could not be read ("" when it was): then the IKE
   // fields above are empty, not "down".
   string ike_unreadable = 35;
+  // The interface whose address source is (#631), "" when source is an
+  // address of its own; source is a placeholder in 0.0.0.0/8 (or 100::/64)
+  // while that interface has none and the tunnel waits for it.
+  string source_interface = 36;
 }
 
 // One CHILD SA of an IPsec tunnel (#628): its SPIs (hex), state, age, the

@@ -364,9 +364,9 @@ def ipsec_twins(tunnels: dict) -> list:
     for name in sorted(tunnels, key=lambda n: int(n[3:]) if is_number(n[3:])
                        else 0):
         t = tunnels[name]
-        if not protected(t) or not t.get("source"):
+        if not protected(t) or not (t.get("source") or t.get("source_if")):
             continue
-        key = (t["source"], t.get("destination") or "",
+        key = (t.get("source_if") or t["source"], t.get("destination") or "",
                t.get("ike_remote_id") or "%any")
         if key in seen:
             out.append((name, seen[key]))
@@ -446,12 +446,12 @@ def connection_conf(name: str, t: dict) -> list:
     esp = ", ".join(t.get("esp_proposals") or DEFAULT_ESP)
     dpd = DEFAULT_DPD if t.get("dpd", -1) in (None, -1) else int(t["dpd"])
     auth = "pubkey" if t.get("ike_cert") else "psk"
-    local_id = t.get("ike_local_id") or t["source"]
+    local_id = t.get("ike_local_id") or local_addrs(t)
     remote_id = t.get("ike_remote_id") or "%any"
     n = if_id(name)
     lines = [f"  {name} {{",
              "    version = 2",
-             f"    local_addrs = {t['source']}",
+             f"    local_addrs = {local_addrs(t)}",
              f"    remote_addrs = {t.get('destination') or '%any'}",
              f"    proposals = {ike}",
              f"    rekey_time = {int(t.get('ike_life') or DEFAULT_IKE_LIFE)}s",
@@ -490,6 +490,19 @@ def connection_conf(name: str, t: dict) -> list:
     return lines
 
 
+def local_addrs(t: dict) -> str:
+    """
+    The address IKE listens on and sends from for tunnel `t`: its source,
+    or %any while the interface its source follows has no address yet
+    (#631) - the commit makes such a tunnel from a placeholder
+    (config.unresolved_source), which is no address to send IKE from; %any
+    is swanctl's own "whatever the route to the peer says".
+    """
+    from config import is_unresolved_source
+    src = t.get("source") or ""
+    return "%any" if is_unresolved_source(src) else src
+
+
 def swanctl_conf(tunnels: dict) -> str:
     """The whole swanctl.conf for the IPsec-protected tunnels of
     `tunnels`, with each one's preshared key in `secrets`. An empty
@@ -513,7 +526,7 @@ def swanctl_conf(tunnels: dict) -> str:
         # destination (its address is most vendors' default identity),
         # else %any - one such tunnel per source (ipsec_twins).
         out += [f"  ike-{n} {{",
-                f"    id-1 = {t.get('ike_local_id') or t['source']}",
+                f"    id-1 = {t.get('ike_local_id') or local_addrs(t)}",
                 f"    id-2 = {t.get('ike_remote_id') or t.get('destination') or '%any'}",
                 f"    secret = {_quote(t['ike_psk'])}", "  }"]
     out += ["}", ""]

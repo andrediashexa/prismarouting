@@ -89,6 +89,9 @@ def interface_typed(cfg, name):
         "pref64": list(cfg.pref64.get(name, [])),
         # #626: `tcp-mss <n>`, 0 for no statement.
         "tcp_mss": int(getattr(cfg, "tcp_mss", {}).get(name, 0)),
+        # #631: `ipv4 address dhcp`, and its distance (0: no statement).
+        "ipv4_dhcp": name in getattr(cfg, "dhcp", {}),
+        "dhcp_distance": int(getattr(cfg, "dhcp", {}).get(name) or 0),
     }
 
 
@@ -1694,6 +1697,8 @@ def tunnels_typed(cfg):
     # client learns whether each is set, never the key - and the public key
     # is derived here, as `show tunnel` derives it.
     return [{"name": n, "mode": t["mode"], "source": t["source"],
+             # #631: the interface the source follows, "" for an address.
+             "source_interface": t.get("source_if", ""),
              "destination": t["destination"],
              "underlay_vrf": int(t["underlay"] or 0),
              "encrypted": tunnel_encrypted(t),
@@ -2271,7 +2276,8 @@ def box_owned_lines(cfg):
 #: Interface fields a typed edit may set, in the order their lines go.
 INTERFACE_FIELDS = ("linux_name", "mac_address", "router_advertisements",
                     "pref64",
-                    "vrf", "vlan", "description", "ipv4", "ipv6", "shutdown",
+                    "vrf", "vlan", "description", "ipv4", "ipv4_dhcp",
+                    "dhcp_distance", "ipv6", "shutdown",
                     "mtu", "tcp_mss", "urpf", "cgnat_role")
 
 #: Pool fields a typed edit may set, in the order their lines go.
@@ -2349,6 +2355,12 @@ def interface_lines(current, desired, fields=()):
             out.append(f"{f} {int(want)}" if want else f"no {f}")
         elif f == "tcp_mss":
             out.append(f"tcp-mss {int(want)}" if want else "no tcp-mss")
+        elif f == "ipv4_dhcp":
+            out.append("ipv4 address dhcp" if want
+                       else "no ipv4 address dhcp")
+        elif f == "dhcp_distance":
+            out.append(f"dhcp default-route distance {int(want)}" if want
+                       else "no dhcp default-route distance")
         else:
             word = {"linux_name": "linux-name", "mac_address": "mac-address",
                     "cgnat_role": "cgnat"}.get(f, f)
@@ -2362,7 +2374,8 @@ def interface_typed_blank(name):
             "shutdown": False, "ipv4": [], "ipv6": [], "cgnat_role": "",
             "vrf": 0, "linux_name": "", "vlan_outer": 0, "vlan_inner": 0,
             "mac_address": "", "urpf": "", "router_advertisements": False,
-            "pref64": [], "tcp_mss": 0}
+            "pref64": [], "tcp_mss": 0, "ipv4_dhcp": False,
+            "dhcp_distance": 0}
 
 
 def pool_typed_blank(name):

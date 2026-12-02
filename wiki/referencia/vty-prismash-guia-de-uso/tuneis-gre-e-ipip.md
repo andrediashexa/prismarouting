@@ -39,7 +39,7 @@ Só um `tun<n>` aceita estas linhas; numa porta elas são recusadas.
 | Comando | O que faz | Padrão |
 |---------|-----------|--------|
 | `tunnel mode gre\|ipip` | o tipo do túnel: GRE (RFC 2784) ou IP dentro de IP (RFC 2003) | nenhum; obrigatório |
-| `tunnel source <endereço>` | a ponta desta caixa, o endereço de origem dos pacotes de fora | nenhum; obrigatório |
+| `tunnel source <endereço\|interface>` | a ponta desta caixa, o endereço de origem dos pacotes de fora. Com o nome de uma interface, a origem é o endereço que ela tiver. | nenhum; obrigatório |
 | `tunnel destination <endereço>` | a outra ponta | nenhum; obrigatório, da mesma família da origem |
 | `tunnel underlay vrf <id>` | a tabela por onde os pacotes de fora são roteados | `0`, a tabela principal |
 | `no tunnel mode`, `no tunnel source`, `no tunnel destination`, `no tunnel underlay` | tira a linha |        |
@@ -47,6 +47,35 @@ Só um `tun<n>` aceita estas linhas; numa porta elas são recusadas.
 O resto do bloco é o de qualquer interface, e quer dizer a mesma coisa: `ipv4 address` e `ipv6 address` (pode repetir), `vrf <id>` — a tabela onde ficam os endereços do túnel e o que passa por dentro dele —, `mtu`, `shutdown`, `description`, `urpf`, e o OSPF da interface (`ip ospf ...`).
 
 **Mudar o tipo, uma das pontas ou a tabela de baixo refaz o túnel** no mesmo `commit`: ele é apagado e criado de novo, e volta com os endereços, a MTU, o MSS e a VRF que tinha. As sessões que passam por ele caem por um instante.
+
+## A origem que segue uma interface
+
+Num link cujo endereço vem por DHCP, a origem não é um endereço fixo. `tunnel source <interface>` diz que a origem é o endereço que aquela interface tiver agora:
+
+```
+interface tun0
+ tunnel mode gre
+ tunnel source enp3s0
+ tunnel destination 203.0.113.2
+ ipv4 address 10.255.0.1/30
+ exit
+```
+
+Quando a concessão muda o endereço, a caixa refaz o túnel a partir do novo, sozinha, em 1,4 a 2 segundos. Um túnel configurado antes de a concessão chegar é criado sem origem, não envia nada, e é refeito quando o endereço aparece. Enquanto a interface está sem endereço, o túnel fica como está. `show tunnel` mostra a origem e de quem ela é: `192.0.2.106, enp3s0's, followed`.
+
+**A outra ponta de um GRE ou IPIP não é avisada.** Ela identifica o túnel pelas duas pontas, e os pacotes do endereço novo não batem com nada lá até o `tunnel destination` dela ser trocado. O `commit check` avisa:
+
+```
+warning: a tunnel waits for its source's address
+    tun0: enp3s0 holds none now; the tunnel is made, sends nothing, and is made
+    again from the address enp3s0 takes
+warning: a tunnel's far end is not told a new lease
+    tun0 follows enp3s0's lease on this end; a GRE far end has no way to learn
+    the new address, and its 'tunnel destination' must be changed there;
+    WireGuard and IPsec learn it
+```
+
+Medido em laboratório: com a outra ponta trocada logo em seguida, o tráfego voltou 3,5 a 5 segundos depois de o endereço mudar, em GRE e em IPIP. Para um link cujo endereço muda, prefira WireGuard ou IPsec, que aprendem o endereço novo sozinhos.
 
 ## A tabela de baixo e a de cima
 

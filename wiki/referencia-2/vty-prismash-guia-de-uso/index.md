@@ -490,6 +490,7 @@ Dentro de un bloque, solo lo que vale ahí:
 prisma# [edit interface enp1s0] ?
   cgnat        this interface's side of the CGNAT
   description  what this interface is for
+  dhcp         what this interface's DHCP lease is worth
   exit         leave the interface
   ip           routing-protocol settings FRR owns on this interface
   ipv4         IPv4 addressing

@@ -105,9 +105,10 @@ if [ "$LAB" = bench3vm ]; then
 fi
 # The SD-WAN measurement labs (#625) install packages the image does not ship
 # (vpp-crypto-engines, strongSwan) and RouterOS CHR; their downloads are kept
-# in /var/cache/prisma/sdwan so a rerun does not fetch them again.
+# in /var/cache/prisma/sdwan so a rerun does not fetch them again. The branch
+# WAN's (#631) too: dnsmasq for its ISPs, rp-pppoe and pppd for its study.
 case "$LAB" in
-  sdwan-*|wireguard|ipsec|ipsec-chr)
+  sdwan-*|wireguard|ipsec|ipsec-chr|branch-wan|wan-pppoe-study)
     mkdir -p /var/cache/prisma/sdwan
     LAB_CACHE="-v /var/cache/prisma/sdwan:/cache" ;;
 esac

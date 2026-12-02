@@ -515,6 +515,15 @@ def interfaces_of(sh, names=()):
         linux = sh.device_linux_names()
     except Exception:  # noqa: BLE001 - a box with no linux_cp has no pairs
         linux = {}
+    # The leases (#631): the running configuration leaves a leased address
+    # out - it is not configuration - and this field has always said what
+    # the interface holds, so it is put back here, with the lease itself.
+    leases = {}
+    if getattr(cfg, "dhcp", None):
+        try:
+            leases = {x["interface"]: x for x in sh.dhcp_data()}
+        except Exception:  # noqa: BLE001 - a lease is a bonus, not the answer
+            leases = {}
     for d in (r.fields or {}).get("rows", []) if getattr(r, "ok", False) else []:
         name = d.get("interface_name", "")
         # The VTY's rule for what is an interface (#532): not local0, and not
@@ -531,13 +540,34 @@ def interfaces_of(sh, names=()):
             "mtu": int((d.get("mtu") or [0])[0]) if isinstance(d.get("mtu"), list)
                    else int(d.get("link_mtu", 0) or 0),
             "mac_address": d.get("l2_address", ""),
-            "addresses": list(cfg_addresses(cfg, name)),
+            "addresses": lease_first(cfg_addresses(cfg, name),
+                                     leases.get(name)),
             "linux_name": linux.get(name, ""),
             "description": getattr(cfg, "descriptions", {}).get(name, ""),
             "sw_if_index": d.get("sw_if_index", 0),
             "speed_bps": link_speed_bps(d.get("link_speed")),
+            "dhcp": lease_pb_fields(leases.get(name)),
         })
     return rows
+
+
+def lease_first(addresses, lease):
+    """`addresses` (the configuration's) with `lease`'s address first, when
+    the interface holds one (#631)."""
+    out = list(addresses or [])
+    if lease and lease.get("address") and lease["address"] not in out:
+        out.insert(0, lease["address"])
+    return out
+
+
+def lease_pb_fields(lease):
+    """A dhcp_data() row as DhcpLease's fields (#631); None with none."""
+    if not lease:
+        return None
+    return {k: lease[k] for k in ("state", "address", "router", "server",
+                                  "dns", "lease_seconds", "renewal_seconds",
+                                  "expires_in_seconds", "distance",
+                                  "preferred", "followed_by")}
 
 
 def link_speed_bps(kbps):
@@ -3487,7 +3517,9 @@ INTERFACE_KEYS = ("name", "kind", "description", "mtu", "shutdown", "ipv4",
                   "pref64",
                   # #626: `tcp-mss`. Missing here, GetConfig answered 0 and
                   # SetConfig dropped the field - lab/api-grpc.sh's phase 4.
-                  "tcp_mss")
+                  "tcp_mss",
+                  # #631: `ipv4 address dhcp` and the lease's distance.
+                  "ipv4_dhcp", "dhcp_distance")
 POOL_SCALARS = ("name", "block_size", "port_first", "port_last", "policy",
                 "mode", "max_blocks", "initial_allocation", "block_stride",
                 "reserve", "utilisation_alarm", "max_sessions",
@@ -4261,6 +4293,8 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                                        linux_name=r["linux_name"],
                                        description=r["description"],
                                        speed_bps=r.get("speed_bps", 0))
+                if r.get("dhcp"):
+                    i.dhcp.CopyFrom(pb.DhcpLease(**r["dhcp"]))
                 if r["name"] in counters:
                     i.counters.CopyFrom(pb.InterfaceCounters(**counters[r["name"]]))
             return out

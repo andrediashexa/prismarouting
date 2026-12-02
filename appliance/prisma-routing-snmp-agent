@@ -217,7 +217,9 @@ class Values:
             # #628: the IPsec tunnels, off the IKE daemon's sas.json (no key
             # is in it; 0644 in a 0755 directory, so Debian-snmp reads it).
             "ipsec": ipsec_rows(read_ike_state(), time.time()),
-            "ip": ip_rows(prefixes, if_indexes(sorted(prefixes))),
+            # #631: a leased address is ipAddressOrigin dhcp, not manual.
+            "ip": ip_rows(prefixes, if_indexes(sorted(prefixes)),
+                          parse_dhcp_leased(vppctl("show dhcp client") or "")),
         }
         self.data = d
         self.at = time.time()
@@ -1366,12 +1368,30 @@ def lag_rows(bonds, lacp, indexes):
 IP_MIB = "1.3.6.1.2.1.4"
 
 
-def ip_rows(prefixes, indexes):
+def parse_dhcp_leased(text):
+    """
+    The addresses the dataplane's DHCP clients hold (#631), off `show dhcp
+    client` - "[0] host-w1 state DHCP_BOUND installed 1 addr
+    192.0.2.200/24 gw ..." - as a set of "a.b.c.d".
+    """
+    out = set()
+    for line in (text or "").splitlines():
+        w = line.split()
+        if "installed" in w and w[w.index("installed") + 1:][:1] == ["1"] \
+                and "addr" in w and w.index("addr") + 1 < len(w):
+            out.add(w[w.index("addr") + 1].split("/")[0])
+    return out
+
+
+def ip_rows(prefixes, indexes, leased=()):
     """
     IP-MIB's forwarding scalars and address rows for `prefixes`
     (parse_interface_prefixes), under `indexes` (the agent's ifIndex file).
     An interface IF-MIB has no row for - local0, a linux_cp tap - is left out,
-    by vpp_cards' rule.
+    by vpp_cards' rule. An address in `leased` (#631) came from a DHCP
+    lease: its origin is dhcp(4) and its storage volatile(2), its prefix's
+    origin dhcp(4) - a lease is not configuration, and an NMS that reads
+    origin tells a WAN's moving address from a typed one.
     """
     import ipaddress
     out = [(f"{IP_MIB}.1.0", "integer", 1),          # ipForwarding: forwarding
@@ -1394,8 +1414,9 @@ def ip_rows(prefixes, indexes):
             nkey = (f"{i}.{t}.{len(b)}."
                     + ".".join(str(x) for x in net.network_address.packed)
                     + f".{plen}")
-            addr.append((key, i, nkey))
-            pfx[nkey] = True
+            dhcp = a in leased
+            addr.append((key, i, nkey, dhcp))
+            pfx[nkey] = pfx.get(nkey) or dhcp
     for col, typ, f in ((1, "ipaddress", lambda r: r[0]),
                         (2, "integer", lambda r: r[1]),
                         (3, "ipaddress", lambda r: r[2]),
@@ -1407,21 +1428,24 @@ def ip_rows(prefixes, indexes):
                         (4, "integer", lambda r: 1),       # unicast
                         (5, "objectid",
                          lambda r: f".{IP_MIB}.32.1.5.{r[2]}"),
-                        (6, "integer", lambda r: 2),       # manual
+                        # manual, or dhcp (#631)
+                        (6, "integer", lambda r: 4 if r[3] else 2),
                         (7, "integer", lambda r: 1),       # preferred
                         (8, "timeticks", lambda r: 0),
                         (9, "timeticks", lambda r: 0),
                         (10, "integer", lambda r: 1),      # active
-                        (11, "integer", lambda r: 3)):     # nonVolatile
+                        # nonVolatile, or a lease's volatile (#631)
+                        (11, "integer", lambda r: 2 if r[3] else 3)):
         for r in addr:
             out.append((f"{IP_MIB}.34.1.{col}.{r[0]}", typ, f(r)))
-    for col, typ, v in ((5, "integer", 2),                 # manual
+    for col, typ, v in ((5, "integer", None),              # manual or dhcp
                         (6, "integer", 1),                 # on-link: true
                         (7, "integer", 2),                 # autonomous: false
                         (8, "gauge", 4294967295),          # infinite
                         (9, "gauge", 4294967295)):
         for k in sorted(pfx):
-            out.append((f"{IP_MIB}.32.1.{col}.{k}", typ, v))
+            out.append((f"{IP_MIB}.32.1.{col}.{k}", typ,
+                        v if v is not None else (4 if pfx[k] else 2)))
     return out
 
 

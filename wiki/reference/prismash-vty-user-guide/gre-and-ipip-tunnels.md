@@ -39,7 +39,7 @@ Only a `tun<n>` takes these lines; on a port they are refused.
 | Command | What it does | Default |
 |---------|--------------|---------|
 | `tunnel mode gre\|ipip` | the kind of tunnel: GRE (RFC 2784) or IP in IP (RFC 2003) | none; required |
-| `tunnel source <address>` | this box's end, the source address of the outer packets | none; required |
+| `tunnel source <address\|interface>` | this box's end, the source address of the outer packets. With an interface's name, the source is whatever address it holds. | none; required |
 | `tunnel destination <address>` | the far end  | none; required, of the source's family |
 | `tunnel underlay vrf <id>` | the table the outer packets are routed in | `0`, the main table |
 | `no tunnel mode`, `no tunnel source`, `no tunnel destination`, `no tunnel underlay` | removes the line |         |
@@ -47,6 +47,35 @@ Only a `tun<n>` takes these lines; on a port they are refused.
 The rest of the block is any interface's and means the same thing: `ipv4 address` and `ipv6 address` (may repeat), `vrf <id>` - the table the tunnel's addresses, and what travels inside it, are in -, `mtu`, `shutdown`, `description`, `urpf`, and the interface's OSPF (`ip ospf ...`).
 
 **Changing the kind, either end or the underlay table rebuilds the tunnel** in the same `commit`: it is deleted and created again, and comes back with the addresses, MTU, MSS and VRF it had. Sessions through it drop for a moment.
+
+## A source that follows an interface
+
+On a link whose address comes by DHCP, the source is not a fixed address. `tunnel source <interface>` says the source is whatever address that interface holds now:
+
+```
+interface tun0
+ tunnel mode gre
+ tunnel source enp3s0
+ tunnel destination 203.0.113.2
+ ipv4 address 10.255.0.1/30
+ exit
+```
+
+When the lease changes the address, the box makes the tunnel again from the new one, by itself, in 1.4 to 2 seconds. A tunnel configured before the lease arrives is created with no source, sends nothing, and is made again when the address appears. While the interface has no address, the tunnel stays as it is. `show tunnel` shows the source and whose it is: `192.0.2.106, enp3s0's, followed`.
+
+**The far end of a GRE or IPIP tunnel is not told.** It identifies the tunnel by both ends, and packets from the new address match nothing there until its `tunnel destination` is changed. `commit check` warns:
+
+```
+warning: a tunnel waits for its source's address
+    tun0: enp3s0 holds none now; the tunnel is made, sends nothing, and is made
+    again from the address enp3s0 takes
+warning: a tunnel's far end is not told a new lease
+    tun0 follows enp3s0's lease on this end; a GRE far end has no way to learn
+    the new address, and its 'tunnel destination' must be changed there;
+    WireGuard and IPsec learn it
+```
+
+Measured in a lab: with the far end changed right after, traffic came back 3.5 to 5 seconds after the address changed, on GRE and on IPIP. For a link whose address changes, prefer WireGuard or IPsec, which learn the new address by themselves.
 
 ## The table underneath and the one on top
 
