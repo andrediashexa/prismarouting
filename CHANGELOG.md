@@ -77,6 +77,42 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Paths chosen by measured link quality**
+  ([#630](https://github.com/andrediashexa/hexarouting/issues/630)). Under
+  `interface tun<n>`: `quality probe stamp|icmp [destination <address>]`,
+  `quality threshold [loss <1-100>] [latency <1-60000>] [jitter
+  <1-60000>]`, `quality hold <0-3600>` (default 10 s) and `quality hysteresis
+  <0-90>` (default 20 %), with `?`, TAB, commit, rollback, save and `--load`.
+  A prober on the host (`prismash --watch-quality`, a child of the watcher of
+  events while the box has a tunnel) measures each path's loss, latency and
+  jitter over the last 5 s of probes every 100 ms - STAMP (RFC 8762) toward a
+  Prisma, with each direction's loss and jitter; ICMP toward a third party,
+  round trip only, and the screen says which - and every box answers STAMP on
+  every tunnel (TWAMP Light's packet too), never on a WAN. A path past a
+  threshold for the hold time is demoted, and comes back when it has been
+  under its thresholds less the hysteresis for the hold time: the routes
+  learned over it take local-preference 99, 98, ... by its place among the
+  demoted paths, so with every path bad the traffic stays on the best one,
+  and what it announces is prepended and carries `65535:0` (RFC 8326's
+  graceful-shutdown, which FRR turns into local-preference 0 at the far end).
+  It is FRR's own route-maps, named `PQ-`: a first clause of every import map
+  calls `PQ-IN` (`match peer`, `set local-preference`), and a named
+  neighbour over a demoted path gets an export map that calls its own and
+  then prepends; a neighbour a listen range accepted is demoted inbound only.
+  A commit carries a demotion over and `save` never writes one. `show
+  quality`, `show tunnel` (why a path is demoted and what it did to its
+  routes), `show bgp`, `show log kind quality`, PRISMA-ROUTING-MIB's
+  `prPathQualityTable` with a Zabbix trigger, and `ListTunnels`/`TunnelConfig`
+  (additive). docs/sdwan.md 6.1 is the design: the prober in the host and
+  not in the dataplane because the probe through the tunnel's Linux pair read
+  0.8-2.0 ms over VPP's own ping on the lab host and cost 1 % of a core for
+  three paths. `lab/sdwan-quality.sh`, two WANs between a branch and a hub
+  and a plain-FRR third party: with a 5 s hold, +80 ms on one WAN moved the
+  traffic in 10.7 s (the 5 s figure crossing 60 ms in 4.8 s, the hold, then
+  0.9 s) and back in 9.6 s; 10 % loss in 19.1 s; held at the threshold the
+  route changed path once in 90 s; both paths bad, the traffic on the better
+  one and following it when the two swapped.
+
 ### Fixed
 
 ## 0.156.15 - A PPPoE session's interface stays out of the running configuration
