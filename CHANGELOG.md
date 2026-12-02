@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.156.14 - A branch's WAN by DHCP
+
+### Added
+
 - **A branch's WAN: an address by DHCP, and tunnels that follow it**
   ([#631](https://github.com/andrediashexa/hexarouting/issues/631)).
   `ipv4 address dhcp` on a dataplane interface turns on VPP's own DHCP
