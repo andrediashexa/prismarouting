@@ -1710,8 +1710,26 @@ def tunnels_typed(cfg):
              "private_key_set": bool(t.get("private")),
              "preshared_key_set": bool(t.get("psk")),
              "public_key": wgkeys.public_key(t.get("private", "")),
-             **ipsec_typed(t)}
+             **ipsec_typed(t),
+             **quality_typed(getattr(cfg, "quality", {}).get(n))}
             for n, t in sorted(getattr(cfg, "tunnels", {}).items())]
+
+
+def quality_typed(q):
+    """
+    TunnelConfig's quality fields of a tunnel's `quality` statements
+    (#630), None for none: a threshold not set is 0, a hold or hysteresis
+    not set -1 (the defaults apply).
+    """
+    q = q or {}
+    return {"quality_probe": q.get("probe") or "",
+            "quality_destination": q.get("destination") or "",
+            "quality_loss": int(q.get("loss") or 0),
+            "quality_latency": int(q.get("latency") or 0),
+            "quality_jitter": int(q.get("jitter") or 0),
+            "quality_hold": -1 if q.get("hold") is None else int(q["hold"]),
+            "quality_hysteresis": (-1 if q.get("hysteresis") is None
+                                   else int(q["hysteresis"]))}
 
 
 def ipsec_typed(t):

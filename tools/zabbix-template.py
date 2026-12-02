@@ -146,6 +146,8 @@ VALUEMAPS = {
                                          (3, "dead")],
     "PRISMA-ROUTING-MIB::prIpsecIkeState": [(1, "established"), (2, "connecting"),
                                            (3, "none"), (4, "other")],
+    "PRISMA-ROUTING-MIB::prPathQualityState": [(1, "good"), (2, "demoted"),
+                                              (3, "measuring")],
     "PRISMA-ROUTING-MIB::prBngShaperDownLimiter": [(1, "shaper"), (2, "policer"),
                                                    (3, "notConfigured")],
     "ENTITY-SENSOR-MIB::EntitySensorStatus": [(1, "ok"), (2, "unavailable"),
@@ -745,6 +747,29 @@ def build():
                                "FLOAT", units="s", tags=itag),
                           item("IPsec {#IPSECTUNNEL}: last failure", f"{P}.23.2.1.11.{{#SNMPINDEX}}", ik("failure"),
                                "CHAR", "5m", tags=itag),
+                      ]))
+
+    # ------------------------------------------------ measured paths (#630)
+    # A demoted path still carries traffic when nothing better is there, so
+    # the problem is a warning; its reason item says which figure did it.
+    qk = lambda s: f"prisma.quality.{s}[{{#SNMPINDEX}}]"
+    qtag = [("component", "tunnel"), ("tunnel", "{#QUALITYTUNNEL}")]
+    rules.append(rule("Measured path discovery", f"discovery[{{#QUALITYTUNNEL}},{P}.23.3.1.2]",
+                      "prisma.quality.discovery", [
+                          item("Path {#QUALITYTUNNEL}: state", f"{P}.23.3.1.4.{{#SNMPINDEX}}", qk("state"),
+                               vmap="PRISMA-ROUTING-MIB::prPathQualityState", tags=qtag, triggers=[
+                                   trig(f"last({ref(qk('state'))})=2",
+                                        "Prisma Routing: path {#QUALITYTUNNEL} is demoted",
+                                        "WARNING", "Its loss, latency or jitter stayed past a threshold for the hold time; the routes over it lost preference. Its reason item says which.",
+                                        tags=[("scope", "performance")])], proto=True),
+                          item("Path {#QUALITYTUNNEL}: loss", f"{P}.23.3.1.5.{{#SNMPINDEX}}", qk("loss"),
+                               "FLOAT", units="%", pre=[("MULTIPLIER", ["0.1"])], tags=qtag),
+                          item("Path {#QUALITYTUNNEL}: latency", f"{P}.23.3.1.6.{{#SNMPINDEX}}", qk("latency"),
+                               "FLOAT", units="s", pre=[("MULTIPLIER", ["0.000001"])], tags=qtag),
+                          item("Path {#QUALITYTUNNEL}: jitter", f"{P}.23.3.1.7.{{#SNMPINDEX}}", qk("jitter"),
+                               "FLOAT", units="s", pre=[("MULTIPLIER", ["0.000001"])], tags=qtag),
+                          item("Path {#QUALITYTUNNEL}: reason", f"{P}.23.3.1.10.{{#SNMPINDEX}}", qk("reason"),
+                               "CHAR", "5m", tags=qtag),
                       ]))
 
     # ------------------------------------------------ PPPoE's RADIUS servers (#597)
