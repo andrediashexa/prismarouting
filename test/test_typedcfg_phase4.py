@@ -278,7 +278,10 @@ _WGNONE = {"listen_port": 0, "peer_public_key": "", "peer_port": 0,
            "sa_lifetime": 0, "dpd": -1, "protection": "",
            "ike_local_selectors": [], "ike_remote_selectors": [],
            # #631: no interface its source follows.
-           "source_interface": ""}
+           "source_interface": "",
+           "quality_probe": "", "quality_destination": "", "quality_loss": 0,
+           "quality_latency": 0, "quality_jitter": 0, "quality_hold": -1,
+           "quality_hysteresis": -1}
 check(T.tunnels_typed(_tc) == [
         dict({"name": "tun0", "mode": "gre", "source": "192.0.2.1",
               "destination": "192.0.2.2", "underlay_vrf": 10,
@@ -307,6 +310,14 @@ check(T.interface_lines(None, dict(T.interface_typed_blank("w2"),
                                       dhcp_distance=0))
       == ["no ipv4 address dhcp", "no dhcp default-route distance"],
       "the lines: the lease before its distance, and both taken off")
+check(T.quality_typed({"probe": "stamp", "destination": "", "loss": 5,
+                       "latency": None, "jitter": 30, "hold": 0,
+                       "hysteresis": None})
+      == {"quality_probe": "stamp", "quality_destination": "",
+          "quality_loss": 5, "quality_latency": 0, "quality_jitter": 30,
+          "quality_hold": 0, "quality_hysteresis": -1}
+      and T.quality_typed(None)["quality_hold"] == -1,
+      "quality_typed: a threshold not set is 0, a hold of 0 is 0, unset -1")
 g = T.cgnat_globals_typed(cfg)
 check(g["timeouts"] == [{"key": "udp", "value": "120"}] and g["block_holddown"] == 90
       and g["identity_source"] == "radius" and g["identity_radius_port"] == 1813

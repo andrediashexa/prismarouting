@@ -32,13 +32,18 @@ IMPORTS
         FROM ENTITY-MIB;
 
 prismaRouting MODULE-IDENTITY
-    LAST-UPDATED "202612011200Z"
+    LAST-UPDATED "202612020000Z"
     ORGANIZATION "NetConfig"
     CONTACT-INFO "https://prismarouting.com.br"
     DESCRIPTION
         "Prisma Routing's CGNAT, the transports of its connection records,
         and the build the box runs. Read-only: every object is
         read-only, and the agent refuses every SET."
+    REVISION "202612020000Z"
+    DESCRIPTION
+        "Measured paths under prTunnel: each tunnel's loss, latency and
+        jitter, the probe that gave them, and whether the path is demoted
+        and why (#630)."
     REVISION "202612011200Z"
     DESCRIPTION
         "IPsec tunnels under prTunnel: the IKE SA's state, the peer, its
@@ -2160,6 +2165,153 @@ prIpsecLastFailureAge OBJECT-TYPE
     ::= { prIpsecTunnelEntry 12 }
 
 --
+-- Tunnels: a measured path's quality (#630).
+--
+
+prPathQualityTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF PrPathQualityEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION
+        "One row per tunnel measured as a path (`quality probe` under
+        `interface tun<n>`), from the path prober's own account. No row at
+        all when the prober has not written for 10 s: a prober that
+        stopped does not read as paths that are fine. prPathQualityState
+        demoted(2) is the alarm; prPathQualityReason says why."
+    ::= { prTunnel 3 }
+
+prPathQualityEntry OBJECT-TYPE
+    SYNTAX      PrPathQualityEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One measured path."
+    INDEX       { prPathQualityIndex }
+    ::= { prPathQualityTable 1 }
+
+PrPathQualityEntry ::= SEQUENCE {
+    prPathQualityIndex       Unsigned32,
+    prPathQualityInterface   DisplayString,
+    prPathQualityProbe       INTEGER,
+    prPathQualityState       INTEGER,
+    prPathQualityLoss        Integer32,
+    prPathQualityLatency     Integer32,
+    prPathQualityJitter      Integer32,
+    prPathQualityOutLoss     Integer32,
+    prPathQualityBackLoss    Integer32,
+    prPathQualityReason      DisplayString,
+    prPathQualityLocalPref   Gauge32,
+    prPathQualityStateAge    Integer32
+}
+
+prPathQualityIndex OBJECT-TYPE
+    SYNTAX      Unsigned32 (1..4294967295)
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "The row's position, by the tunnel's name."
+    ::= { prPathQualityEntry 1 }
+
+prPathQualityInterface OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The tunnel, tun<n>, as IF-MIB's ifDescr names it."
+    ::= { prPathQualityEntry 2 }
+
+prPathQualityProbe OBJECT-TYPE
+    SYNTAX      INTEGER { stamp(1), icmp(2), other(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "What produced the figures: STAMP (RFC 8762), which gives each
+        direction's loss as well, or ICMP echo, which gives the round trip
+        only."
+    ::= { prPathQualityEntry 3 }
+
+prPathQualityState OBJECT-TYPE
+    SYNTAX      INTEGER { good(1), demoted(2), measuring(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "good; demoted - its figures stayed past a threshold for the hold
+        time, and the routes over it lost preference; measuring - not yet
+        a full window of probes."
+    ::= { prPathQualityEntry 4 }
+
+prPathQualityLoss OBJECT-TYPE
+    SYNTAX      Integer32 (-1..1000)
+    UNITS       "tenths of a percent"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Probes lost over the last 5 s, both ways; -1 before any window."
+    ::= { prPathQualityEntry 5 }
+
+prPathQualityLatency OBJECT-TYPE
+    SYNTAX      Integer32 (-1..2147483647)
+    UNITS       "microseconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The mean round trip over the last 5 s, less the time a STAMP
+        reflector held each probe; -1 when no probe was answered."
+    ::= { prPathQualityEntry 6 }
+
+prPathQualityJitter OBJECT-TYPE
+    SYNTAX      Integer32 (-1..2147483647)
+    UNITS       "microseconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The mean difference between consecutive round trips over the last
+        5 s; -1 when no probe was answered."
+    ::= { prPathQualityEntry 7 }
+
+prPathQualityOutLoss OBJECT-TYPE
+    SYNTAX      Integer32 (-1..1000)
+    UNITS       "tenths of a percent"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "STAMP only: probes lost on the way to the far end, from its
+        reflector's own sequence numbers; -1 for ICMP, which cannot tell."
+    ::= { prPathQualityEntry 8 }
+
+prPathQualityBackLoss OBJECT-TYPE
+    SYNTAX      Integer32 (-1..1000)
+    UNITS       "tenths of a percent"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "STAMP only: replies lost on the way back; -1 for ICMP."
+    ::= { prPathQualityEntry 9 }
+
+prPathQualityReason OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Why the path is demoted, in the box's words (latency 81.2 ms over
+        60 ms); empty when it is not."
+    ::= { prPathQualityEntry 10 }
+
+prPathQualityLocalPref OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The local preference the routes learned over a demoted path were
+        given: 99 for the best of the demoted paths, 98 for the next; 0
+        when the path is not demoted."
+    ::= { prPathQualityEntry 11 }
+
+prPathQualityStateAge OBJECT-TYPE
+    SYNTAX      Integer32 (0..2147483647)
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Seconds the path has been in prPathQualityState."
+    ::= { prPathQualityEntry 12 }
+
+--
 -- Conformance.
 --
 
@@ -2324,6 +2476,16 @@ prIpsecGroup OBJECT-GROUP
     DESCRIPTION "The IPsec tunnels' IKE and CHILD SAs."
     ::= { prGroups 17 }
 
+prPathQualityGroup OBJECT-GROUP
+    OBJECTS { prPathQualityInterface, prPathQualityProbe,
+              prPathQualityState, prPathQualityLoss, prPathQualityLatency,
+              prPathQualityJitter, prPathQualityOutLoss,
+              prPathQualityBackLoss, prPathQualityReason,
+              prPathQualityLocalPref, prPathQualityStateAge }
+    STATUS      current
+    DESCRIPTION "The measured paths' quality."
+    ::= { prGroups 18 }
+
 prCompliance MODULE-COMPLIANCE
     STATUS      current
     DESCRIPTION "What every Prisma Routing box serves."
@@ -2333,7 +2495,8 @@ prCompliance MODULE-COMPLIANCE
                            prIdentityGroup, prTuningGroup, prSelfTestGroup,
                            prConfigGroup, prAuditGroup,
                            prTransceiverGroup, prSensorGroup, prBngGroup,
-                           prBngShaperGroup, prTunnelGroup, prIpsecGroup }
+                           prBngShaperGroup, prTunnelGroup, prIpsecGroup,
+                           prPathQualityGroup }
     ::= { prCompliances 1 }
 
 END

@@ -1234,6 +1234,22 @@ message TunnelConfig {
   // then what it resolved to at the last commit, read only; to set it,
   // send source_interface and leave source "".
   string source_interface = 28;
+  // The path's quality (#630), `quality ...` on the VTY: how it is probed,
+  // "stamp" (RFC 8762, toward a Prisma) or "icmp" (anybody else), "" when
+  // the tunnel is not measured; and where to, "" for the far end of its
+  // /30 or /31.
+  string quality_probe = 29;
+  string quality_destination = 30;
+  // The thresholds past which the path is bad: loss in percent, latency
+  // and jitter in ms; 0 is no threshold on that figure.
+  uint32 quality_loss = 31;
+  uint32 quality_latency = 32;
+  uint32 quality_jitter = 33;
+  // Seconds a path must stay bad, or good again, before it moves, and the
+  // percent under each threshold it must be to come back; -1 is unset, the
+  // defaults 10 and 20.
+  int32 quality_hold = 34;
+  int32 quality_hysteresis = 35;
 }
 
 // A static route. Top level is `router static` on the VTY's screens, with
@@ -3823,6 +3839,37 @@ message Tunnel {
   // address of its own; source is a placeholder in 0.0.0.0/8 (or 100::/64)
   // while that interface has none and the tunnel waits for it.
   string source_interface = 36;
+  // The path's quality as the prober measures it now (#630); empty, 0 or
+  // -1 for a tunnel that is not measured. quality_probe says what produced
+  // the figures: "stamp" gives each direction's as well, "icmp" the round
+  // trip only - its one-way fields are -1.
+  string quality_probe = 37;
+  string quality_destination = 38;
+  // "good", "demoted", "measuring"; "" when the prober cannot be read
+  // (quality_unreadable says why) - not "good".
+  string quality_state = 39;
+  // Why it is demoted, in the box's words ("latency 81.2 ms over 60 ms").
+  string quality_reason = 40;
+  // Over the last 5 s of probes: loss in percent, the mean round trip and
+  // the mean difference between consecutive ones in ms; -1 for none.
+  double quality_loss_percent = 41;
+  double quality_latency_ms = 42;
+  double quality_jitter_ms = 43;
+  // STAMP only: each direction's loss and jitter; -1 for ICMP.
+  double quality_out_loss_percent = 44;
+  double quality_back_loss_percent = 45;
+  double quality_out_jitter_ms = 46;
+  double quality_back_jitter_ms = 47;
+  uint32 quality_probes = 48;
+  // What a demotion did: the local preference of the routes learned over
+  // it (99 for the best of the demoted paths, 98 for the next) and how
+  // many times this box's AS is prepended to what it announces over it;
+  // 0 when not demoted.
+  uint32 quality_local_preference = 49;
+  uint32 quality_prepend = 50;
+  // Seconds in quality_state.
+  int64 quality_since_seconds = 51;
+  string quality_unreadable = 52;
 }
 
 // One CHILD SA of an IPsec tunnel (#628): its SPIs (hex), state, age, the

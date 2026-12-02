@@ -2227,6 +2227,195 @@ container need a /run each.
 
 `lab/tunnel.sh` (GRE and IPIP) and `lab/wireguard.sh` run unchanged.
 
+### A path chosen by its measured quality (#630)
+
+```
+interface tun0
+  tunnel mode gre
+  tunnel source 192.0.2.11
+  tunnel destination 192.0.2.1
+  ipv4 address 10.255.1.2/30
+  quality probe stamp
+  quality threshold loss 5 latency 60 jitter 30
+  quality hold 5
+  exit
+```
+
+A tunnel is a **path**, and `quality` measures it: loss, latency and jitter,
+continuously, over the last 5 s of probes sent every 100 ms (50 probes, so one
+lost probe is 2 %). A path whose figures stay past a threshold for the hold
+time is **demoted** - the routes BGP learns over it lose local preference, and
+what this box announces over it is prepended and carries a community asking the
+far end to do the same - and comes back when its figures stay under the
+thresholds less the hysteresis for the hold time again. Nothing is withdrawn:
+BFD still decides that a path is dead (#629), and quality only orders the
+paths that are alive. docs/sdwan.md section 6 is the design and its
+measurements.
+
+| Statement | What it is | Default |
+|---|---|---|
+| `quality probe stamp\|icmp [destination <address>]` | how the path is measured: STAMP (RFC 8762) toward a Prisma, ICMP echo toward anybody else; to the far end of the tunnel's /30 or /31, or the address given | not measured |
+| `quality threshold [loss <1-100>] [latency <1-60000>] [jitter <1-60000>]` | past which the path is bad: loss in percent, latency (the mean round trip) and jitter (the mean difference between consecutive round trips) in ms; any of the three | none: measured, never demoted |
+| `quality hold <0-3600>` | seconds a path must stay past a threshold before it is demoted, and under its thresholds less the hysteresis before it comes back | 10 |
+| `quality hysteresis <0-90>` | percent under each threshold a demoted path must be to come back: with 20, a 60 ms threshold is left at 60 and returned to at 48 | 20 |
+
+Only a `tun<n>` takes them. `commit check` refuses quality statements with no
+probe, and a probe with no address to go to (a subnet wider than a /30 and no
+`destination`) or none to come from; it warns about a BGP session over a
+measured tunnel that has no import policy, because the demotion reaches the
+routes through the import map (below).
+
+**STAMP or ICMP, and the screen says which.** Every box answers STAMP on every
+one of its tunnels - a session reflector on UDP 862 of each tunnel's Linux
+side, never on a WAN - so a Prisma at the far end is measured whether or not it
+measures back. STAMP gives the round trip less the time the far end held the
+probe, and each direction's loss and jitter: the reflector numbers what reached
+it, so a probe lost on the way out is told from a reply lost on the way back,
+and the difference of two one-way delays cancels the two clocks' offset. One-way
+**delay** is not shown: it needs the two clocks agreed to better than the delay
+itself. ICMP echo gives the round trip only, and the screen says so. A third
+party that speaks STAMP or TWAMP Light (its unauthenticated test packet is the
+same) is answered on a tunnel; it is not answered anywhere else.
+
+**What a demotion does, in the routing.** The paths demoted are kept in order,
+best first, and each one's routes take a place in it:
+
+| | Learned over the path | Announced over the path |
+|---|---|---|
+| The best demoted path | `local-preference 99` | the box's AS prepended once, community `65535:0` |
+| The next | 98 | twice, `65535:0` |
+| ... | down to 1 | up to ten times |
+
+All of them under FRR's default 100, so a path that is not demoted wins, and
+among demoted ones the better one does: **with every path bad, the traffic
+stays on the best of them**. Two demoted paths change places only when the
+second has been better than the first by more than the hysteresis for the hold
+time. `65535:0` is RFC 8326's GRACEFUL_SHUTDOWN, the one community whose
+meaning is "prefer another route to this one": FRR lowers a route that carries
+it from an eBGP neighbour to local-preference 0 by itself (measured), and other
+implementations do with one line of policy. A far end that ignores it still
+sees the longer AS path.
+
+It is FRR's own route-maps, made by the box and readable there:
+
+* **Learned.** On a box with a measured path, every import map the policy
+  compiler emits begins with a clause that calls `PQ-IN` and goes on to the
+  policy's terms (`route-map PO-OVERLAY-IN-IN permit 1`, `call PQ-IN`,
+  `on-match next`); `PQ-IN` holds, per neighbour over a demoted path, `match
+  peer <address>` and `set local-preference <n>`, and a last clause that lets
+  everything else through. It works for a neighbour a listen range accepted.
+  A term of the policy that sets local-preference itself comes after it and
+  wins.
+* **Announced.** A named neighbour over a demoted path is given an export map
+  of its own, `PQ-OUT-<address>`: a call of the export it had, then the prepend
+  and the community. That order is measured: prepended first, a branch's
+  export that accepts only `as-path ^$` (docs/sdwan.md 5.1) rejected its own LAN
+  and the hub lost the route. **A neighbour a listen range accepted is not
+  prepended** - FRR has no statement for one neighbour of a range - so a hub
+  steers its branches by what it learns, and the branch steers the hub by what
+  it announces; `show tunnel` says so under the path.
+
+FRR's `match peer` matches the neighbour a route came from on an import, and
+on an export it did not match the neighbour the route goes to (a prepend under
+`match peer <hub>` in a branch's export reached no hub, measured on FRR
+10.7.1) - which is why the two directions are built differently. Each change
+is applied with `clear bgp ... soft in` toward the neighbours concerned: a
+route-map change alone took 0.6 to 3.8 s to reach the routes (FRR's route-map
+delay timer), and asked again, 0.6 s.
+
+The `PQ-` objects are the prober's and not configuration: `show
+running-config` and `save` never carry them (`strip_compiled` takes them out,
+and a neighbour's export comes back as the one its `PQ-OUT` map calls), and a
+commit's reload carries them over, so a commit while a path is demoted neither
+saves the demotion nor puts the traffic back on the bad path.
+
+**Who measures.** `prismash --watch-quality`, the prober, runs on the host as a
+child of the watcher of events (`prisma-routing-events-watch.service`) while
+the box has a tunnel; systemd stops it with the watcher. It sends through each
+tunnel's Linux pair and takes the kernel's receive time of each reply. It
+writes what it measures to `/run/prisma-routing/quality.json`, which
+`show tunnel`, `show quality`, the API and the SNMP agent read, and reads what
+to measure from `/etc/prisma-routing/quality.json`, which each commit writes. A
+prober restarted keeps the paths it had demoted; after a reboot every path is
+measured afresh from good.
+
+```
+prisma> show tunnel tun0
+  ...
+    quality       probe stamp to 10.255.1.1
+                  STAMP (RFC 8762), round trip and each direction
+    thresholds    loss 5%, latency 60 ms, jitter 30 ms; hold 5 s, hysteresis 20%
+    measured      loss 0%, latency 92.5 ms, jitter 3.5 ms (50 probes)
+    each way      out: loss 0%, jitter 4.0 ms; back: loss 0%, jitter 3.4 ms
+    path          DEMOTED 1 s ago: latency 92.6 ms over 60 ms
+    routes        learned over it: local-preference 99
+                  announced over it: prepended 1x, community 65535:0
+```
+
+```
+prisma> show quality
+  tunnel  by       loss   latency   jitter  state
+  tun0    stamp      0%   13.3 ms   4.1 ms  good
+  tun1    stamp      0%   13.2 ms   4.1 ms  good
+```
+
+`show bgp ipv4 unicast <prefix>` shows the demoted path's `localpref 99`,
+`show log kind quality` each demotion, restoration and change of order with
+its reason ("path tun0 demoted: latency 92.6 ms over 60 ms; routes over it now
+local-preference 99, announced prepended 1x"), and "every measured path is bad;
+traffic stays on the best of them, tun1" when that happens. The API:
+`TunnelConfig.quality_*` are the statements, read as fields and written as
+lines; `ListTunnels` carries the measurement in `Tunnel.quality_*` - the probe,
+state, reason, loss, latency and jitter, each direction's for STAMP (-1 for
+ICMP), the local preference and prepend given. SNMP: PRISMA-ROUTING-MIB's
+`prPathQualityTable` (`prTunnel 3`, docs/snmp-mib.md), and the Zabbix
+template raises a problem for a demoted path.
+
+#### Measured (`lab/sdwan-quality.sh`)
+
+A branch and a hub, both Prisma, joined by two GRE tunnels over two WANs, each
+measured by STAMP from both ends, eBGP over both (the hub accepting the
+branch from a listen range), and a third party - Linux GRE and a plain FRR -
+measured by the hub with ICMP. `tc netem` on the branch's WAN ports; the
+thresholds loss 5 %, latency 60 ms, jitter 30 ms, hold 5 s, hysteresis 20 %. A
+move is timed from the impairment to the branch's dataplane leaving the
+tunnel, read every 0.2 s; two runs on the code as released:
+
+| Change | Moved after | Of which: the 5 s window's figure past its level | the hold | FRR and the FIB |
+|---|---|---|---|---|
+| +80 ms on WAN1 | 10.7 s, 10.5 s | 4.8 s, 4.6 s | 5 s | 0.9 s, 0.9 s |
+| WAN1 back | 9.6 s, 9.7 s | 4.3 s, 4.3 s | 5 s | 0.3 s, 0.5 s |
+| 10 % loss on WAN1 | 19.1 s, 8.7 s | 13.2 s, 3.1 s | 5 s | 0.9 s, 0.7 s |
+| WAN1 back | 9.6 s, 10.8 s | 3.9 s, 5.1 s | 5 s | 0.7 s, 0.7 s |
+| Both bad, then the better one becomes the worse | 10.2 s, 10.2 s | 4.1 s, 4.2 s | 5 s | 1.1 s, 1.0 s |
+
+From the moment the figure crosses its threshold, the move takes the hold
+and about a second. Loss can take longer to cross because 10 % of 50 probes
+is 5 lost with a spread of 2: the 5 s figure dips under 5 % and the hold
+starts again - which is the hold doing its job. **At the threshold**: the
+latency held so that the figure read over 60 ms 95 times and under it 85
+times in 90 s, and in the second run 167 and 13 (a delay found by reading the
+figure, since this host's base round trip drifts), and the route changed path
+once in each - demoted, and never back, since the way back is under 48 ms. The off run (`quality hold 0`, `quality hysteresis 0`) changed
+path 7 times in the same 90 s, and its two no-flapping checks went red. **Both paths bad** (+150 ms and +90 ms): both demoted, WAN2's path first
+(local-preference 99 against 98), the traffic on it and the branch's LAN
+reaching the hub's 5/5, `show log` saying "every measured path is bad"; then
+WAN1 +80 ms and WAN2 +200 ms, and the traffic went back to WAN1 when the order
+swapped. The demotion survived a commit (no reading on the bad path in 5 s)
+and a restarted prober; the hub received the branch's route over WAN1
+prepended and with `graceful-shutdown`, and FRR gave it local-preference 0.
+
+**Where the prober runs, measured.** In the host's namespace through the
+tunnel's Linux pair, not in the dataplane: against VPP's own `ping` over the
+same tunnel the prober's STAMP round trip read 12.56 ms against 11.73, and
+32.98 against 30.95 with 20 ms added; in four runs it was within 2.1 ms of
+VPP's, above it by up to 2.0 ms and in one run below it by 1.0 - the punt into
+Linux and back at both ends, inside this shared lab host's own noise, against
+thresholds of tens of milliseconds. The hub's prober, probing three paths 10
+times a second and answering two, used 0.9 to 1.0 % of a core. A node in
+the dataplane would save that fraction of a millisecond and cost a graph
+node, a clock and C to maintain.
+
 ## A branch's WAN: an address by DHCP, and tunnels that follow it (#631)
 
 ```

@@ -44,6 +44,7 @@ Mudar uma interface exige a capacidade de **administrador**. A exceção é o la
 | `no vrrp` | `<1-255>` | tira o roteador virtual inteiro desta interface |
 | `member`, `lacp`, `load-balance` |           | só num bundle `ae<n>`; ver *Bundles LACP* abaixo |
 | `tunnel mode`, `tunnel source`, `tunnel destination`, `tunnel underlay vrf` |           | só num túnel `tun<n>`; ver *Túneis GRE e IPIP* abaixo |
+| `quality probe`, `quality threshold`, `quality hold`, `quality hysteresis` |           | só num túnel `tun<n>`: mede o túnel como caminho e o rebaixa quando está ruim; ver [SD-WAN: escolha de caminho pela qualidade do link](/s/wiki/doc/sd-wan-escolha-de-caminho-pela-qualidade-do-link-kT0Hu3ukIi) |
 | `tcp-mss` | `<536-9000>` | baixa o MSS de toda conexão TCP que atravessa a interface, nos dois sentidos; o IPv6 fica 20 abaixo. `no tcp-mss` tira |
 | `ip ospf ...`, `ipv6 ospf6 ...` |           | OSPF e OSPFv3 nesta interface; ver *OSPF e IS-IS na interface* abaixo |
 | `ip router isis`, `ipv6 router isis` | `<instância>` | IS-IS nesta interface, para IPv4 e para IPv6 |

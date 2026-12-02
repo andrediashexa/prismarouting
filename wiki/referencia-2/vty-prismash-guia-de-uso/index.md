@@ -286,6 +286,7 @@ Nada de lo que usted escribe llega a un shell: el equipo arma la lista de argume
 | `interface tun<n>` con `tunnel mode wireguard` — túnel cifrado: claves, peer, keepalive | [Túneles WireGuard](/s/wiki-es/doc/tuneles-wireguard-0QIN26leO0) |
 | `interface tun<n>` con `tunnel mode ipsec` — túnel IKEv2 para otros fabricantes: claves, certificados, propuestas | [Túneles IPsec](/s/wiki-es/doc/tuneles-ipsec-UOStHl8Pfc) |
 | `router bgp` con `bgp listen range` — hub y sucursales del SD-WAN, BFD, dos hubs y la política contra fugas | [SD-WAN: hub y sucursales con BGP](/s/wiki-es/doc/sd-wan-hub-y-sucursales-con-bgp-CQJhMQgfun) |
+| `quality` en `interface tun<n>` — mide pérdida, latencia y jitter y degrada el camino malo en BGP | [SD-WAN: selección de camino por calidad del enlace](/s/wiki-es/doc/sd-wan-seleccion-de-camino-por-calidad-del-enlace-W20FPSFXv3) |
 | `router static` | entra en el bloque de rutas estáticas |
 | `router bgp <AS>` / `router ospf [vrf <nombre>]` / `router ospf6` / `router isis <nombre>` | protocolos de enrutamiento (FRR) |
 | `rpki`  | validación de origen: las cachés que consulta este equipo |

@@ -879,7 +879,7 @@ expect "  an SNMP community is never a typed field: INVALID_ARGUMENT" t4 phase4-
 expect "  GetSchema: router bgp read as fields; hostname written as one, a community not" t4 phase4-schema
 expect "  GetSchema: every word literal, no choice holding a placeholder" t4 phase4-schema-literal-words
 expect "  and every line of GetRunning matches a GetSchema statement, order-free parts included" t4 phase4-schema-covers-running
-expect "  #626: a tunnel read typed as TunnelConfig and kind tunnel, tcp_mss written as a field, ListTunnels" t4 phase4-tunnel
+expect "  #626: a tunnel read typed as TunnelConfig and kind tunnel, tcp_mss written as a field, ListTunnels; #630 its quality statements" t4 phase4-tunnel
 expect "  #628: an IPsec tunnel read typed, its preshared key write-only; the certificate store's three rpcs" t4 phase4-ipsec
 t5() { printf '%s\n' "$T5C" "$T5W" "$T5S" | grep -q "^RESULT $1 ok"; }
 expect "#558 phase 5: Clear pg0's counters: the dataplane's go back to zero" t5 clear-interface-one
