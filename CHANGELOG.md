@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.156.15 - A PPPoE session's interface stays out of the running configuration
+
+### Fixed
+
 - **A PPPoE session's interface is not configuration again**
   ([#634](https://github.com/andrediashexa/hexarouting/issues/634)). Since
   0.156.10 (#626) the running configuration reads every MSS clamp the
