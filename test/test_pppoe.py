@@ -561,6 +561,26 @@ c.drop_pppoe_sessions({"tap1863"})
 check(sorted(c.mtus) == ["ge0", "tap0"] and c.interfaces == {"ge0": "inside"},
       "drop_pppoe_sessions: sessions, their CGNAT and the cp TAP out; an "
       "operator's TAP and attachment kept")
+# THE MSS CLAMP (#634). The session hook clamps each session's MSS
+# (prisma-bng-session, `set interface tcp-mss-clamp`) and 0.156.10 (#626)
+# began reading `show interface tcp-mss-clamp` into tcp_mss - which this
+# drop did not know. lab/pppoe.sh on 0.156.13: `interface pppoe_session0` in
+# show running-config with its tcp-mss; and after `no pppoe` still, because
+# the plugin hides a freed session's interface and keeps its clamp for the
+# next. Every statement ON a session goes, through forget_interface().
+c = Config.parse("interface ge0\n tcp-mss 1400\n exit\n")
+c.tcp_mss.update({"pppoe_session0": 1452, "pppoe_session3": 1452})
+c.ra_enabled.add("pppoe_session3")
+gone = c.drop_pppoe_sessions()
+check(c.tcp_mss == {"ge0": 1400} and "pppoe_session" not in c.text()
+      and not c.ra_enabled,
+      f"drop_pppoe_sessions: a session's MSS clamp out, the card's kept: "
+      f"{c.tcp_mss} {c.text()!r}")
+check(gone == ["pppoe_session0", "pppoe_session3"],
+      f"drop_pppoe_sessions: answers what it dropped, sorted: {gone}")
+check(Config.parse("interface ge0\n mtu 9000\n exit\n")
+      .drop_pppoe_sessions() == [],
+      "drop_pppoe_sessions: nothing to drop answers []")
 
 
 print("\n=== the VTY: the level, apply, show, clear ===")
