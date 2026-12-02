@@ -61,7 +61,7 @@ interface tun0
  exit
 ```
 
-When the lease changes the address, the box makes the tunnel again from the new one, by itself, in about a second and a half. A tunnel configured before the lease arrives is created with no source, sends nothing, and is made again when the address appears. While the interface has no address, the tunnel stays as it is. `show tunnel` shows the source and whose it is: `192.0.2.106, enp3s0's, followed`.
+When the lease changes the address, the box makes the tunnel again from the new one, by itself, in 1.4 to 2 seconds. A tunnel configured before the lease arrives is created with no source, sends nothing, and is made again when the address appears. While the interface has no address, the tunnel stays as it is. `show tunnel` shows the source and whose it is: `192.0.2.106, enp3s0's, followed`.
 
 **The far end of a GRE or IPIP tunnel is not told.** It identifies the tunnel by both ends, and packets from the new address match nothing there until its `tunnel destination` is changed. `commit check` warns:
 
