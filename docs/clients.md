@@ -27,6 +27,11 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.156.17 - Two labs red on master
+
+* **Contract:** unchanged (`prisma.proto` sha256 `d6dfe41bb51e95360624e4de12d7eb497005a8e84f348beacd0ddca316fc85fc`, the same as 0.156.16). No message, field or number changes.
+* **Behaviour:** none a client sees (#636). Two labs were fixed, not the box: `lab/nat64.sh` now commits `api permit-root yes` before asking `ListTop` with a root certificate, which 0.156.4 (#621) made the box refuse otherwise - a client using a root certificate still needs that statement. The release carries no change to the upgrade artifact's code: the API is down only for the usual upgrade window.
+
 ## 0.156.16 - Paths chosen by measured link quality
 
 * **Contract:** additive (`prisma.proto` sha256 `d6dfe41bb51e95360624e4de12d7eb497005a8e84f348beacd0ddca316fc85fc`; 0.156.15's was `de265adc745fab238a35a1e1a1822e92362014697cbc7bbc172e22f3787f69ef`). New fields only, no number reused or renumbered: `TunnelConfig` 29-35 (`quality_probe`, `quality_destination`, `quality_loss`, `quality_latency`, `quality_jitter`, `quality_hold`, `quality_hysteresis`) and `Tunnel` 37-52 (`quality_probe`, `quality_destination`, `quality_state`, `quality_reason`, `quality_loss_percent`, `quality_latency_ms`, `quality_jitter_ms`, `quality_out_loss_percent`, `quality_back_loss_percent`, `quality_out_jitter_ms`, `quality_back_jitter_ms`, `quality_probes`, `quality_local_preference`, `quality_prepend`, `quality_since_seconds`, `quality_unreadable`). A client built on 0.156.15's proto keeps working: it does not see the new fields.
