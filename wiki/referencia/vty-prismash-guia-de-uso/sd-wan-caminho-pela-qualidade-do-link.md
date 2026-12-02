@@ -121,11 +121,11 @@ Medido em laboratório, com uma filial e um hub ligados por dois túneis sobre d
 |---------|--------------------------------------|
 | +80 ms numa WAN | 10,7 s: 4,8 s até a média dos últimos 5 s passar de 60 ms, os 5 s de espera, e 0,9 s até o roteamento e o dataplane |
 | a WAN de volta ao normal | 9,6 s |
-| 10 % de perda numa WAN | 19,1 s: 10 % de 50 sondas oscila, a média de 5 s às vezes cai abaixo de 5 % e a espera recomeça |
+| 10 % de perda numa WAN | de 8,7 a 19,1 s: 10 % de 50 sondas oscila, a média de 5 s às vezes cai abaixo de 5 % e a espera recomeça |
 | as duas ruins, e a melhor passa a ser a pior | 10,2 s |
 
 * **No limite**: com a latência posta de modo que a média passou de 60 ms em metade das leituras durante 90 s, o tráfego mudou de caminho **uma vez** e não voltou - a volta só acontece abaixo de 48 ms. Sem tempo de espera e sem histerese, oscila.
-* **Precisão**: a sonda passa pelo Linux nas duas pontas, o que somou de 0,8 a 2 ms à ida e volta medida pelo próprio dataplane, contra limites de dezenas de milissegundos.
+* **Precisão**: a sonda passa pelo Linux nas duas pontas, e mesmo assim ficou a menos de 2,1 ms da ida e volta medida pelo próprio dataplane, contra limites de dezenas de milissegundos.
 * **Custo**: 1 % de um núcleo para três caminhos.
 
 Depois de um reboot, todo caminho começa bom e é medido de novo.

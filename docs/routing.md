@@ -2379,24 +2379,24 @@ branch from a listen range), and a third party - Linux GRE and a plain FRR -
 measured by the hub with ICMP. `tc netem` on the branch's WAN ports; the
 thresholds loss 5 %, latency 60 ms, jitter 30 ms, hold 5 s, hysteresis 20 %. A
 move is timed from the impairment to the branch's dataplane leaving the
-tunnel, read every 0.2 s:
+tunnel, read every 0.2 s; two runs on the code as released:
 
 | Change | Moved after | Of which: the 5 s window's figure past its level | the hold | FRR and the FIB |
 |---|---|---|---|---|
-| +80 ms on WAN1 | 10.7 s | 4.8 s | 5 s | 0.9 s |
-| WAN1 back | 9.6 s | 4.3 s | 5 s | 0.3 s |
-| 10 % loss on WAN1 | 19.1 s | 13.2 s | 5 s | 0.9 s |
-| WAN1 back | 9.6 s | 3.9 s | 5 s | 0.7 s |
-| Both bad, then the better one becomes the worse | 10.2 s | 4.1 s | 5 s | 1.1 s |
+| +80 ms on WAN1 | 10.7 s, 10.5 s | 4.8 s, 4.6 s | 5 s | 0.9 s, 0.9 s |
+| WAN1 back | 9.6 s, 9.7 s | 4.3 s, 4.3 s | 5 s | 0.3 s, 0.5 s |
+| 10 % loss on WAN1 | 19.1 s, 8.7 s | 13.2 s, 3.1 s | 5 s | 0.9 s, 0.7 s |
+| WAN1 back | 9.6 s, 10.8 s | 3.9 s, 5.1 s | 5 s | 0.7 s, 0.7 s |
+| Both bad, then the better one becomes the worse | 10.2 s, 10.2 s | 4.1 s, 4.2 s | 5 s | 1.1 s, 1.0 s |
 
 From the moment the figure crosses its threshold, the move takes the hold
-and about a second. Loss takes longer to cross because 10 % of 50 probes is
-5 lost with a spread of 2: the 5 s figure dips under 5 % and the hold starts
-again - which is the hold doing its job. **At the threshold**: the latency held
-so that the figure read over 60 ms 95 times and under it 85 times in 90 s (a
-delay found by reading the figure, since this host's base round trip drifts),
-and the route changed path once - demoted, and never back, since the way back
-is under 48 ms. The off run (`quality hold 0`, `quality hysteresis 0`) changed
+and about a second. Loss can take longer to cross because 10 % of 50 probes
+is 5 lost with a spread of 2: the 5 s figure dips under 5 % and the hold
+starts again - which is the hold doing its job. **At the threshold**: the
+latency held so that the figure read over 60 ms 95 times and under it 85
+times in 90 s, and in the second run 167 and 13 (a delay found by reading the
+figure, since this host's base round trip drifts), and the route changed path
+once in each - demoted, and never back, since the way back is under 48 ms. The off run (`quality hold 0`, `quality hysteresis 0`) changed
 path 7 times in the same 90 s, and its two no-flapping checks went red. **Both paths bad** (+150 ms and +90 ms): both demoted, WAN2's path first
 (local-preference 99 against 98), the traffic on it and the branch's LAN
 reaching the hub's 5/5, `show log` saying "every measured path is bad"; then
@@ -2408,10 +2408,11 @@ prepended and with `graceful-shutdown`, and FRR gave it local-preference 0.
 **Where the prober runs, measured.** In the host's namespace through the
 tunnel's Linux pair, not in the dataplane: against VPP's own `ping` over the
 same tunnel the prober's STAMP round trip read 12.56 ms against 11.73, and
-32.98 against 30.95 with 20 ms added - the punt into Linux and back at both
-ends, 0.8 to 2.0 ms on this shared lab host (2.0 ms the most in three runs),
-against thresholds of tens of milliseconds. The hub's prober, probing three
-paths 10 times a second and answering two, used 1.0 % of a core. A node in
+32.98 against 30.95 with 20 ms added; in four runs it was within 2.1 ms of
+VPP's, above it by up to 2.0 ms and in one run below it by 1.0 - the punt into
+Linux and back at both ends, inside this shared lab host's own noise, against
+thresholds of tens of milliseconds. The hub's prober, probing three paths 10
+times a second and answering two, used 0.9 to 1.0 % of a core. A node in
 the dataplane would save that fraction of a millisecond and cost a graph
 node, a clock and C to maintain.
 

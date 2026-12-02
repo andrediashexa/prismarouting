@@ -121,11 +121,11 @@ Measured in a lab, with a branch and a hub joined by two tunnels over two WANs, 
 |--------|--------------------------------|
 | +80 ms on one WAN | 10.7 s: 4.8 s for the mean of the last 5 s to pass 60 ms, the 5 s hold, and 0.9 s for the routing and the dataplane |
 | the WAN back to normal | 9.6 s |
-| 10 % loss on one WAN | 19.1 s: 10 % of 50 probes swings, the 5 s figure sometimes falls under 5 % and the hold starts again |
+| 10 % loss on one WAN | 8.7 to 19.1 s: 10 % of 50 probes swings, the 5 s figure sometimes falls under 5 % and the hold starts again |
 | both bad, and the better one becomes the worse | 10.2 s |
 
 * **At the threshold**: with the latency set so that the figure was over 60 ms in half the readings for 90 s, the traffic changed path **once** and did not come back - it comes back only under 48 ms. With no hold and no hysteresis, it flaps.
-* **Accuracy**: the probe passes through Linux at both ends, which added 0.8 to 2 ms to the round trip the dataplane itself measured, against thresholds of tens of milliseconds.
+* **Accuracy**: the probe passes through Linux at both ends, and even so it stayed within 2.1 ms of the round trip the dataplane itself measured, against thresholds of tens of milliseconds.
 * **Cost**: 1 % of a core for three paths.
 
 After a reboot every path starts good and is measured again.
