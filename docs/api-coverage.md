@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1021 |
+| typed | 1032 |
 | text | 4 |
 | none | 0 |
 | n/a | 59 |
@@ -197,6 +197,7 @@ screen as text, for a console.
 | `show lacp` | typed | OperationalService.ListBundles | every account |  |
 | `show tunnel <tunnel>` | typed | OperationalService.ListTunnels | every account | #626 |
 | `show dhcp client <interface>` | typed | OperationalService.ListInterfaces | every account | Interface.dhcp, the lease (#631) |
+| `show quality` | typed | OperationalService.ListTunnels | every account | #630 |
 | `show ipsec pki` | typed | OperationalService.ListIpsecPki | every account | never a key (#628) |
 | `show policy [<policy> \| route <prefix>]` | typed | OperationalService.ListPolicies / GetPolicyCounters / TestPolicy | every account |  |
 | `show system cpu [cores]` | typed | OperationalService.GetSystem | every account | worker_load per worker; `cores`: cpu_topology, cpu_usage per CPU and cpu_cores_text, GetHistory cpus (#598) |
@@ -1012,6 +1013,11 @@ Entered with `interface tun<n>`; `EditRequest.path` = `["interface tun<n>"]`; ch
 | `tunnel ipsec local-selector <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel ipsec remote-selector <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tunnel protection ipsec` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `quality probe stamp [destination <A.B.C.D \| X:X::X:X>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `quality probe icmp [destination <A.B.C.D \| X:X::X:X>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `quality threshold [loss <1-100>] [latency <1-60000>] [jitter <1-60000>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `quality hold <0-3600>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `quality hysteresis <0-90>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
@@ -1091,6 +1097,11 @@ Entered with `interface tun<n>`; `EditRequest.path` = `["interface tun<n>"]`; ch
 | `no tunnel ipsec local-selector <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel ipsec remote-selector <A.B.C.D/M\|X:X::X:X/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tunnel protection ipsec` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no quality probe stamp [destination <A.B.C.D \| X:X::X:X>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no quality probe icmp [destination <A.B.C.D \| X:X::X:X>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no quality threshold [loss <1-100>] [latency <1-60000>] [jitter <1-60000>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no quality hold <0-3600>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
+| `no quality hysteresis <0-90>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area tunnels: read as fields since 0.156.10; written as lines - written as lines, read as fields |
 | `no tcp-mss <536-9000>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat inside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |
 | `no cgnat outside` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (0.149.20) |

@@ -736,6 +736,23 @@ a daemon that stopped must not read as tunnels that are fine. The Zabbix
 template discovers it and raises a problem for a tunnel with no IKE SA two
 readings running (a rekey replaces the SA for an instant).
 
+`prPathQualityTable` (`.1.23.3.1.<column>.<n>`, #630, `prPathQualityGroup`),
+one row per tunnel measured as a path (`quality probe` under `interface
+tun<n>`), numbered by the tunnel's name: the tunnel (2), what produced the
+figures (3: stamp(1), icmp(2)), the path's state (4: good(1), demoted(2),
+measuring(3)), its loss over the last 5 s in tenths of a percent (5), its mean
+round trip and the mean difference between consecutive round trips in
+microseconds (6, 7; -1 when nothing answered), STAMP's loss on the way out and
+on the way back (8, 9; -1 for ICMP, which cannot tell them apart), why it is
+demoted in the box's words (10, "latency 92.6 ms over 60 ms"), the local
+preference its routes were given (11, Gauge32: 99 for the best of the demoted
+paths, 98 for the next, 0 when not demoted) and the seconds in its state (12).
+Read from the prober's `/run/prisma-routing/quality.json`; **no row at all**
+while that file is older than 10 s. The Zabbix template discovers it, graphs
+loss, latency and jitter, and raises a warning for a demoted path - a warning
+and not more, because a demoted path still carries traffic when nothing
+better is there.
+
 ## Notifications (#507)
 
 The box tells the NMS when something changes, rather than waiting for the

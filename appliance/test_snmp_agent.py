@@ -163,6 +163,16 @@ w(f"{BOX}/ike-sas.json", json.dumps({
         "tun1": {"failure": {"t": _time.time() - 5,
                              "text": "the preshared keys differ"}}}}))
 os.environ["PRISMA_IKE_STATE"] = f"{BOX}/ike-sas.json"
+# #630: the path prober's account, fresh, with every column of
+# prPathQualityTable to serve: a path demoted by STAMP.
+w(f"{BOX}/quality.json", json.dumps({
+    "at": _time.time(), "paths": {"tun0": {
+        "status": "demoted", "by": "stamp", "age": 12,
+        "reason": "latency 92.6 ms over 60 ms",
+        "figures": {"loss": 0.0, "latency": 92.6, "jitter": 3.5,
+                    "fwd_loss": 0.0, "bwd_loss": 0.0},
+        "action": {"local_preference": 99, "prepend": 1}}}}))
+os.environ["PRISMA_QUALITY_STATE"] = f"{BOX}/quality.json"
 os.environ["PRISMA_VERSION_FILE"] = f"{BOX}/VERSION"
 ONE_SUB = STATS.replace("[0 @ 1]: 2 packets /bpa/pool/subscribers",
                         "[0 @ 1]: 0 packets /bpa/pool/subscribers")
@@ -660,6 +670,37 @@ check(_mi.get(f"{P}.23.2.1.2.1") == ("string", "tun0")
       and _mi.get(f"{P}.23.2.1.11.2") == ("string",
                                          "the peer said NO_PROPOSAL_CHOSEN"),
       "prIpsecTunnelTable's rows")
+# #630: the path prober's state - tun0 demoted by STAMP, tun1 measured by
+# ICMP, which has no one-way figure.
+_QS = {"at": 1000, "paths": {
+    "tun1": {"status": "good", "by": "icmp", "age": 30, "reason": "",
+             "figures": {"loss": 0.0, "latency": 1.25, "jitter": 0.05,
+                         "fwd_loss": None, "bwd_loss": None},
+             "action": {}},
+    "tun0": {"status": "demoted", "by": "stamp", "age": 12,
+             "reason": "latency 81.2 ms over 60 ms",
+             "figures": {"loss": 2.0, "latency": 81.234, "jitter": 0.4,
+                         "fwd_loss": 0.0, "bwd_loss": 2.0},
+             "action": {"local_preference": 99, "prepend": 1}}}}
+_qr = agent.quality_rows(_QS, 1005)
+check([r["interface"] for r in _qr] == ["tun0", "tun1"]
+      and _qr[0]["state"] == 2 and _qr[0]["probe"] == 1
+      and _qr[0]["latency"] == 81234 and _qr[0]["loss"] == 20
+      and _qr[0]["local_pref"] == 99 and _qr[1]["probe"] == 2
+      and _qr[1]["out_loss"] == -1 and _qr[1]["local_pref"] == 0,
+      f"the measured paths (#630): {_qr}")
+check(agent.quality_rows(_QS, 2000) == [] and agent.quality_rows({}, 1) == [],
+      "a stale or missing prober's state serves no row")
+check(agent.scaled(None, 10) == -1 and agent.scaled(1.25, 1000) == 1250,
+      "scaled: -1 for no figure")
+_mq = {o: (t, v) for o, t, v in agent.more_rows(P, {"quality": _qr})}
+check(_mq.get(f"{P}.23.3.1.2.1") == ("string", "tun0")
+      and _mq.get(f"{P}.23.3.1.4.1") == ("integer", 2)
+      and _mq.get(f"{P}.23.3.1.6.1") == ("integer", 81234)
+      and _mq.get(f"{P}.23.3.1.10.1") == ("string",
+                                         "latency 81.2 ms over 60 ms")
+      and _mq.get(f"{P}.23.3.1.11.1") == ("gauge", 99),
+      "prPathQualityTable's rows")
 print("  [ ok ] the parsers read the screens a lab printed")
 
 print("\n=== the box's own state: tuning, self-test, commits, trail (#524) ===")

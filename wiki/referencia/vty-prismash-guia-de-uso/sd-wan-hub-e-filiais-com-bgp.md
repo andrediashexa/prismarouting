@@ -219,3 +219,4 @@ Suportado sobre túneis GRE, IPIP e IPsec, ponto a ponto. **Sobre WireGuard não
 * [Túneis GRE e IPIP](/s/wiki/doc/tuneis-gre-e-ipip-b6lznoUIcd) — os túneis e a VRF de underlay
 * [Túneis WireGuard](/s/wiki/doc/tuneis-wireguard-DPuWoBURox) — o túnel cifrado
 * [Túneis IPsec](/s/wiki/doc/tuneis-ipsec-dtBd8shjfW) — o túnel para um roteador de outro fabricante
+* [SD-WAN: escolha de caminho pela qualidade do link](/s/wiki/doc/sd-wan-escolha-de-caminho-pela-qualidade-do-link-kT0Hu3ukIi) — medir perda, latência e jitter de cada túnel e tirar o tráfego de um caminho ruim

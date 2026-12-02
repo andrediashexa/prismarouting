@@ -219,3 +219,4 @@ Soportado sobre túneles GRE, IPIP e IPsec, punto a punto. **Sobre WireGuard no 
 * [Túneles GRE e IPIP](/s/wiki-es/doc/tuneles-gre-e-ipip-yWOBnXRzat) — los túneles y la VRF de underlay
 * [Túneles WireGuard](/s/wiki-es/doc/tuneles-wireguard-0QIN26leO0) — el túnel cifrado
 * [Túneles IPsec](/s/wiki-es/doc/tuneles-ipsec-UOStHl8Pfc) — el túnel para un router de otro fabricante
+* [SD-WAN: selección de camino por calidad del enlace](/s/wiki-es/doc/sd-wan-seleccion-de-camino-por-calidad-del-enlace-W20FPSFXv3) — medir la pérdida, la latencia y el jitter de cada túnel y sacar el tráfico de un camino malo

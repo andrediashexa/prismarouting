@@ -89,8 +89,11 @@ ACCOUNT_KINDS = ("commit", "rollback", "confirm", "confirm-expired", "asked",
 #: out of blocks, the log exporter's collector lost or back, a login or a
 #: failed one, and the dataplane given up on. Never an account's: no account
 #: can write that a link went down. `show log kind <kind>` selects one.
+#: "quality" is the path prober's (#630): a path demoted, restored, or
+#: moved in the order of the demoted ones.
 WATCH_KINDS = ("link", "transceiver", "bgp", "bfd", "pool", "collector",
-               "login", "gave-up", "radius", "trail", "ipsec", "dhcp")
+               "login", "gave-up", "radius", "trail", "ipsec", "dhcp",
+               "quality")
 #: A start's counterpart, for a component whose exits are seen (#597): the
 #: PPPoE control plane's, with its code and why - "start" and "exit" are the
 #: container's runs, "radius" its RADIUS servers failed and back, "trail"
