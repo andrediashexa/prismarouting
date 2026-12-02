@@ -30965,6 +30965,25 @@ class Shell:
         if stale:
             target.drop_lcp_taps(stale)
 
+        # A PPPoE SESSION'S INTERFACE (#634). 0.156.10 to 0.156.14 read each
+        # session's MSS clamp into the running configuration, so a `save`
+        # with subscribers dialled wrote `interface pppoe_session<n>` and its
+        # tcp-mss. At boot no session exists yet and the existence check
+        # said "the dataplane does not have it" and failed the load; with
+        # sessions up, lab/pppoe.sh's load printed "has no Linux end" for
+        # each. Dropped whether the dataplane has it or not - unlike the TAP
+        # above, the name is the pppoe plugin's own and no operator makes
+        # one - and said once, not per session: a BNG has thousands.
+        sessions = target.drop_pppoe_sessions()
+        if sessions:
+            shown = ", ".join(sessions[:3]) + (", ..." if sessions[3:] else "")
+            print(f"note: {len(sessions)} PPPoE session interface(s) are not "
+                  "loaded")
+            print_prose(f"({shown}) a session is a subscriber dialling, not "
+                        "configuration; 0.156.10 to 0.156.14 saved its MSS "
+                        "clamp as an interface block. The next 'save' writes "
+                        "the file without them", indent="    ")
+
         # THE STATEMENT THIS FILE IS NOT THE HOLDER OF, and half of #332.
         # `commit` writes the card into the tuner's file, which is what hands
         # it over at the next boot; only `save` writes THIS file. So a box

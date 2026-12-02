@@ -5638,7 +5638,8 @@ class Config:
         # Everything that renders as a statement INSIDE an `interface` block,
         # which is what the file names an interface in.
         for d in (self.mtus, self.urpf, self.descriptions, self.addresses,
-                  self.vlans, self.vrfs, self.macs, self.linux_names):
+                  self.vlans, self.vrfs, self.macs, self.linux_names,
+                  self.tcp_mss):
             for name in [n for n in d if n in taps]:
                 del d[name]
         self.admin_down -= taps
@@ -5667,21 +5668,24 @@ class Config:
         own device class and nothing an operator can create is called that.
         The attachments ARE dropped here, unlike there: they are the session
         hook's, made for a subscriber, never typed.
+
+        Through forget_interface(), every statement ON an interface, and not
+        a list of its own (#634). This one had its own and #626 (0.156.10)
+        added tcp_mss without it: the session hook clamps each session's MSS,
+        `show interface tcp-mss-clamp` lists it, and lab/pppoe.sh on 0.156.13
+        found `interface pppoe_session0` with its tcp-mss in the running
+        configuration - and still there after `no pppoe`, since the plugin
+        hides a freed session's interface with its clamp, for the next one.
+
+        Answers the names it dropped, sorted - `--load` says them.
         """
         gone = {n for n in self.interface_names() | set(self.interfaces)
                 if re.fullmatch(r"pppoe_session\d+", n)} | set(taps or ())
-        if not gone:
-            return
-        for d in (self.mtus, self.urpf, self.descriptions, self.addresses,
-                  self.vlans, self.vrfs, self.macs, self.linux_names,
-                  self.interfaces):
-            for name in [n for n in d if n in gone]:
-                del d[name]
-        self.admin_down -= gone
-        self.ra_enabled -= gone
-        for name in [n for n in self.pref64 if n in gone]:
-            del self.pref64[name]
-        self.declared -= gone
+        gone &= self.interface_names() | set(self.interfaces)
+        for name in gone:
+            self.forget_interface(name)
+            self.vlans.pop(name, None)
+        return sorted(gone)
 
     @classmethod
     def parse(cls, text: str, dataplane: bool = False) -> "Config":
