@@ -47,11 +47,11 @@ configure
 | `quality probe stamp` | measures with STAMP (RFC 8762): the round trip, and the loss and jitter of **each direction**. For a Prisma box at the far end | not measured |
 | `quality probe icmp` | measures with ping (ICMP echo): **the round trip only**, no one-way figure. For a router of another vendor | not measured |
 | `... destination <address>` | where the probes go; without it, the far end of the tunnel's /30 or /31 | the far end |
-| `quality threshold loss <1-100>` | the loss past which the path is bad, in % | none |
-| `quality threshold latency <1-60000>` | the mean round trip, in ms | none |
-| `quality threshold jitter <1-60000>` | the mean difference between two consecutive round trips, in ms | none |
-| `quality hold <0-3600>` | seconds a path must stay bad - or good again - before it moves | 10 |
-| `quality hysteresis <0-90>` | how far under each threshold, in %, the path must be to come back | 20 |
+| `quality threshold loss <1-100>` | the loss past which the path is bad, in % | none    |
+| `quality threshold latency <1-60000>` | the mean round trip, in ms | none    |
+| `quality threshold jitter <1-60000>` | the mean difference between two consecutive round trips, in ms | none    |
+| `quality hold <0-3600>` | seconds a path must stay bad - or good again - before it moves | 10      |
+| `quality hysteresis <0-90>` | how far under each threshold, in %, the path must be to come back | 20      |
 
 The three thresholds may go on one line or on separate lines, and any of them may be left out. With no threshold the tunnel is **measured and never demoted**: useful to look before deciding the numbers.
 
@@ -63,10 +63,10 @@ The three thresholds may go on one line or on separate lines, and any of them ma
 
 The demoted paths are kept in order, from the least bad to the worst:
 
-| | Routes learned over the path | Routes announced over the path |
-|---|---|---|
-| the least bad | `local-preference 99` | the box's AS prepended once, community `65535:0` |
-| the next | 98 | twice, `65535:0` |
+|     | Routes learned over the path | Routes announced over the path |
+|-----|------------------------------|--------------------------------|
+| the least bad | `local-preference 99`        | the box's AS prepended once, community `65535:0` |
+| the next | 98                           | twice, `65535:0`               |
 
 All of it under the default 100: a good path wins over a demoted one, and between two demoted ones the less bad wins. **With every path bad, the traffic stays on the best of them.** Two demoted paths swap places only when the second has been better than the first by more than the hysteresis, for the hold time.
 
@@ -119,10 +119,10 @@ Measured in a lab, with a branch and a hub joined by two tunnels over two WANs, 
 
 | Change | The traffic changed path after |
 |--------|--------------------------------|
-| +80 ms on one WAN | 10.7 s: 4.8 s for the mean of the last 5 s to pass 60 ms, the 5 s hold, and 0.9 s for the routing and the dataplane |
-| the WAN back to normal | 9.6 s |
-| 10 % loss on one WAN | 8.7 to 19.1 s: 10 % of 50 probes swings, the 5 s figure sometimes falls under 5 % and the hold starts again |
-| both bad, and the better one becomes the worse | 10.2 s |
+| \+80 ms on one WAN | 10\.7 s: 4.8 s for the mean of the last 5 s to pass 60 ms, the 5 s hold, and 0.9 s for the routing and the dataplane |
+| the WAN back to normal | 9\.6 s                         |
+| 10 % loss on one WAN | 8\.7 to 19.1 s: 10 % of 50 probes swings, the 5 s figure sometimes falls under 5 % and the hold starts again |
+| both bad, and the better one becomes the worse | 10\.2 s                        |
 
 * **At the threshold**: with the latency set so that the figure was over 60 ms in half the readings for 90 s, the traffic changed path **once** and did not come back - it comes back only under 48 ms. With no hold and no hysteresis, it flaps.
 * **Accuracy**: the probe passes through Linux at both ends, and even so it stayed within 2.1 ms of the round trip the dataplane itself measured, against thresholds of tens of milliseconds.

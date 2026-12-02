@@ -50,8 +50,8 @@ configure
 | `quality threshold loss <1-100>` | perda acima da qual o caminho é ruim, em % | nenhum |
 | `quality threshold latency <1-60000>` | a média da ida e volta, em ms | nenhum |
 | `quality threshold jitter <1-60000>` | a diferença média entre duas idas e voltas seguidas, em ms | nenhum |
-| `quality hold <0-3600>` | segundos que o caminho precisa ficar ruim - ou bom de novo - antes de mudar | 10 |
-| `quality hysteresis <0-90>` | quanto abaixo de cada limite, em %, o caminho precisa ficar para voltar | 20 |
+| `quality hold <0-3600>` | segundos que o caminho precisa ficar ruim - ou bom de novo - antes de mudar | 10     |
+| `quality hysteresis <0-90>` | quanto abaixo de cada limite, em %, o caminho precisa ficar para voltar | 20     |
 
 Os três limites podem ir numa linha só ou em linhas separadas, e qualquer um pode faltar. Sem nenhum limite o túnel é **medido e nunca rebaixado**: serve para olhar antes de decidir os números.
 
@@ -63,10 +63,10 @@ O `commit check` recusa sentenças `quality` sem `quality probe`, e um túnel se
 
 Os caminhos rebaixados ficam em ordem, do menos ruim para o pior:
 
-| | Rotas aprendidas pelo caminho | Rotas anunciadas pelo caminho |
-|---|---|---|
-| o menos ruim | `local-preference 99` | o AS da caixa repetido uma vez, comunidade `65535:0` |
-| o seguinte | 98 | duas vezes, `65535:0` |
+|     | Rotas aprendidas pelo caminho | Rotas anunciadas pelo caminho |
+|-----|-------------------------------|-------------------------------|
+| o menos ruim | `local-preference 99`         | o AS da caixa repetido uma vez, comunidade `65535:0` |
+| o seguinte | 98                            | duas vezes, `65535:0`         |
 
 Tudo abaixo do 100 padrão: um caminho bom ganha de um rebaixado, e entre dois rebaixados ganha o menos ruim. **Com todos os caminhos ruins, o tráfego fica no melhor deles.** Dois rebaixados só trocam de lugar quando o segundo está melhor que o primeiro por mais que a histerese, durante o tempo de espera.
 
@@ -119,10 +119,10 @@ Medido em laboratório, com uma filial e um hub ligados por dois túneis sobre d
 
 | Mudança | O tráfego mudou de caminho depois de |
 |---------|--------------------------------------|
-| +80 ms numa WAN | 10,7 s: 4,8 s até a média dos últimos 5 s passar de 60 ms, os 5 s de espera, e 0,9 s até o roteamento e o dataplane |
-| a WAN de volta ao normal | 9,6 s |
+| \+80 ms numa WAN | 10,7 s: 4,8 s até a média dos últimos 5 s passar de 60 ms, os 5 s de espera, e 0,9 s até o roteamento e o dataplane |
+| a WAN de volta ao normal | 9,6 s                                |
 | 10 % de perda numa WAN | de 8,7 a 19,1 s: 10 % de 50 sondas oscila, a média de 5 s às vezes cai abaixo de 5 % e a espera recomeça |
-| as duas ruins, e a melhor passa a ser a pior | 10,2 s |
+| as duas ruins, e a melhor passa a ser a pior | 10,2 s                               |
 
 * **No limite**: com a latência posta de modo que a média passou de 60 ms em metade das leituras durante 90 s, o tráfego mudou de caminho **uma vez** e não voltou - a volta só acontece abaixo de 48 ms. Sem tempo de espera e sem histerese, oscila.
 * **Precisão**: a sonda passa pelo Linux nas duas pontas, e mesmo assim ficou a menos de 2,1 ms da ida e volta medida pelo próprio dataplane, contra limites de dezenas de milissegundos.
