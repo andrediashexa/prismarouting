@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.156.18 - The medium's first boot keeps its memory
+
+### Fixed
+
 - **The medium's first boot ran out of memory**
   ([#639](https://github.com/andrediashexa/hexarouting/issues/639)). Found
   by the 0.157.0 gate: in its 4 GB guest the medium printed `netlink: 24
