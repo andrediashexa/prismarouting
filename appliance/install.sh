@@ -595,8 +595,21 @@ done
 # what repairs a box the old VTY already narrowed.
 install -d -m 2770 "$DESTDIR/etc/prisma-routing"
 install -d -m 2770 "$DESTDIR/etc/prisma-routing/rollback"
+# IPsec (#628): what the VTY generates for the prisma-ike container, which
+# mounts it read-only - made here, with the configuration's group, because a
+# directory docker made for that mount would be root's 0755 and the VTY,
+# which runs as the login's account, could write nothing into it. 0.156.12 to
+# 0.156.16 made them in appliance/upgrade, since a patch may not change this
+# file; 0.157.0 carries the medium, so they live here, where an installed box
+# and an upgraded one both get them (appliance/upgrade runs this file).
+for d in ike ike/x509 ike/x509ca ike/private; do
+  install -d -m 2770 "$DESTDIR/etc/prisma-routing/$d"
+done
 if [ -z "${DESTDIR:-}" ] && getent group prisma-cgnat >/dev/null 2>&1; then
-  chgrp prisma-cgnat /etc/prisma-routing /etc/prisma-routing/rollback 2>/dev/null || true
+  chgrp prisma-cgnat /etc/prisma-routing /etc/prisma-routing/rollback \
+    /etc/prisma-routing/ike /etc/prisma-routing/ike/x509 \
+    /etc/prisma-routing/ike/x509ca /etc/prisma-routing/ike/private \
+    2>/dev/null || true
 fi
 # The configuration trail. The plugin opens it with O_CREAT and cannot create
 # the directory, so without this the trail exists in every lab - where the lab

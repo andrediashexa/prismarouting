@@ -77,7 +77,27 @@ version has a chance of seeing it.
 
 ### Added
 
+- **SD-WAN on the medium.** The 0.156.9-0.156.16 patches delivered SD-WAN
+  to installed boxes through the upgrade artifact, which carries the
+  container images; what only the medium carries comes now. The medium's host
+  packages gain `vpp-crypto-engines`, so a box with no container images, on
+  the host's `vpp.service`, forwards WireGuard and ESP (with `sw_scheduler`
+  alone it forwarded nothing, #625); the `prisma-ike` image travels in the
+  medium's images like the others; and `install.sh` makes the directories
+  the IKE container mounts (`/etc/prisma-routing/ike` and its `x509`,
+  `x509ca` and `private`, group-writable for the VTY), which
+  `appliance/upgrade` made since 0.156.12 because a patch may not change
+  `install.sh`.
+
 ### Fixed
+
+* **The medium's kernel moves to Debian's 6.1.192-3** (ABI 6.1.0-57), from
+  6.1.190-1. The release gate refused 0.157.0's first cut because Debian's
+  archive had already replaced 6.1.190-1 (`tools/kernel-current.sh`); a
+  Debian kernel security update reaches a box only through a new medium.
+  Rebuilt by `make kernel` with the same module cut (#449): 2722 of Debian's
+  4023 modules, in 782 s. A box upgraded with `system upgrade` keeps its
+  kernel.
 
 ## 0.156.18 - The medium's first boot keeps its memory
 
