@@ -2,7 +2,9 @@
 
 ## TL;DR
 
-A plan, built one sub-issue at a time
+Built: every sub-issue delivered by 0.156.16, and the medium carrying it all
+from 0.157.0 ([#635](https://github.com/andrediashexa/hexarouting/issues/635)).
+The plan, built one sub-issue at a time
 ([#624](https://github.com/andrediashexa/hexarouting/issues/624), asked for on
 2026-11-30): the tunnel as an interface - GRE and IPIP, its underlay table
 and its pair into Linux - shipped in 0.156.10
@@ -858,6 +860,7 @@ These bind each sub-issue and are not a phase of their own.
 | 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs - **delivered in 0.156.13** (`bgp listen range` and `bgp listen limit` on the hub; the design, the anti-leak policy and the failover times in section 5.1; `lab/sdwan-hubs.sh`) | 3 or 4 |
 | 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality - **delivered in 0.156.16** (`quality probe stamp\|icmp`, thresholds, hold and hysteresis under `interface tun<n>`; a STAMP reflector on every tunnel; demotion by local preference, prepend and `65535:0` through `PQ-` route-maps; `show quality`, `show tunnel`, `show log`, `prPathQualityTable`, `ListTunnels`; section 6.1, `lab/sdwan-quality.sh`) | 5 |
 | 7 | [#631](https://github.com/andrediashexa/hexarouting/issues/631) | DHCP client; PPPoE client study - **delivered in 0.156.14** (`ipv4 address dhcp` with `dhcp default-route distance`, `tunnel source <interface>` followed by the host's watcher, `show dhcp client`; a PPPoE client measured and refused, section 2.3; docs/routing.md, *A branch's WAN*) | 1 |
+| 8 | [#635](https://github.com/andrediashexa/hexarouting/issues/635) | The medium: `vpp-crypto-engines` on the host, `prisma-ike` among its images, the IKE directories in `install.sh` - **delivered in 0.157.0** | 1-7 |
 
 ```mermaid
 flowchart LR

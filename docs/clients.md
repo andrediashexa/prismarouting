@@ -27,6 +27,12 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.157.0 - SD-WAN on the medium
+
+* **Contract:** unchanged (`prisma.proto` sha256 `d6dfe41bb51e95360624e4de12d7eb497005a8e84f348beacd0ddca316fc85fc`, the same as 0.156.16). No message, field or number changes, and no screen a client reads changed.
+* **A minor: the medium changes.** The ISO now carries `vpp-crypto-engines` among the host's packages and `prisma-ike` among its images, and its installer makes the IKE directories (#635). A box installed from this medium has every SD-WAN part of 0.156.9-0.156.16 from its first boot; a box upgraded to it gets nothing new over 0.156.16 through the API.
+* **The lab box** is upgraded the usual way, with the usual window (about a minute with the API gone).
+
 ## 0.156.18 - The medium's first boot keeps its memory
 
 * **Contract:** unchanged (`prisma.proto` sha256 `d6dfe41bb51e95360624e4de12d7eb497005a8e84f348beacd0ddca316fc85fc`, the same as 0.156.17). No message, field or number changes.
