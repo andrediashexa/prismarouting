@@ -44,14 +44,14 @@ configure
 
 | Sentencia | Qué hace | Por defecto |
 |-----------|----------|-------------|
-| `quality probe stamp` | mide con STAMP (RFC 8762): ida y vuelta, y la pérdida y el jitter de **cada sentido**. Para una caja Prisma en el otro extremo | no medido |
-| `quality probe icmp` | mide con ping (ICMP echo): **solo ida y vuelta**, sin cifra de un sentido. Para un router de otro fabricante | no medido |
+| `quality probe stamp` | mide con STAMP (RFC 8762): ida y vuelta, y la pérdida y el jitter de **cada sentido**. Para una caja Prisma en el otro extremo | no medido   |
+| `quality probe icmp` | mide con ping (ICMP echo): **solo ida y vuelta**, sin cifra de un sentido. Para un router de otro fabricante | no medido   |
 | `... destination <dirección>` | adónde van las sondas; sin ella, el otro extremo del /30 o /31 del túnel | el otro extremo |
-| `quality threshold loss <1-100>` | la pérdida por encima de la cual el camino es malo, en % | ninguno |
-| `quality threshold latency <1-60000>` | la media de ida y vuelta, en ms | ninguno |
-| `quality threshold jitter <1-60000>` | la diferencia media entre dos idas y vueltas seguidas, en ms | ninguno |
-| `quality hold <0-3600>` | segundos que el camino tiene que estar malo - o bueno de nuevo - antes de cambiar | 10 |
-| `quality hysteresis <0-90>` | cuánto por debajo de cada límite, en %, tiene que estar el camino para volver | 20 |
+| `quality threshold loss <1-100>` | la pérdida por encima de la cual el camino es malo, en % | ninguno     |
+| `quality threshold latency <1-60000>` | la media de ida y vuelta, en ms | ninguno     |
+| `quality threshold jitter <1-60000>` | la diferencia media entre dos idas y vueltas seguidas, en ms | ninguno     |
+| `quality hold <0-3600>` | segundos que el camino tiene que estar malo - o bueno de nuevo - antes de cambiar | 10          |
+| `quality hysteresis <0-90>` | cuánto por debajo de cada límite, en %, tiene que estar el camino para volver | 20          |
 
 Los tres límites pueden ir en una línea o en líneas separadas, y cualquiera puede faltar. Sin ningún límite el túnel se **mide y nunca se degrada**: sirve para mirar antes de decidir las cifras.
 
@@ -63,10 +63,10 @@ El `commit check` rechaza sentencias `quality` sin `quality probe`, y un túnel 
 
 Los caminos degradados quedan en orden, del menos malo al peor:
 
-| | Rutas aprendidas por el camino | Rutas anunciadas por el camino |
-|---|---|---|
-| el menos malo | `local-preference 99` | el AS de la caja repetido una vez, comunidad `65535:0` |
-| el siguiente | 98 | dos veces, `65535:0` |
+|     | Rutas aprendidas por el camino | Rutas anunciadas por el camino |
+|-----|--------------------------------|--------------------------------|
+| el menos malo | `local-preference 99`          | el AS de la caja repetido una vez, comunidad `65535:0` |
+| el siguiente | 98                             | dos veces, `65535:0`           |
 
 Todo por debajo del 100 por defecto: un camino bueno gana a uno degradado, y entre dos degradados gana el menos malo. **Con todos los caminos malos, el tráfico queda en el mejor de ellos.** Dos degradados solo cambian de lugar cuando el segundo está mejor que el primero por más que la histéresis, durante el tiempo de espera.
 
@@ -119,10 +119,10 @@ Medido en laboratorio, con una sucursal y un hub unidos por dos túneles sobre d
 
 | Cambio | El tráfico cambió de camino después de |
 |--------|----------------------------------------|
-| +80 ms en una WAN | 10,7 s: 4,8 s hasta que la media de los últimos 5 s pasó de 60 ms, los 5 s de espera, y 0,9 s hasta el enrutamiento y el dataplane |
-| la WAN de vuelta a lo normal | 9,6 s |
+| \+80 ms en una WAN | 10,7 s: 4,8 s hasta que la media de los últimos 5 s pasó de 60 ms, los 5 s de espera, y 0,9 s hasta el enrutamiento y el dataplane |
+| la WAN de vuelta a lo normal | 9,6 s                                  |
 | 10 % de pérdida en una WAN | de 8,7 a 19,1 s: el 10 % de 50 sondas oscila, la media de 5 s a veces baja de 5 % y la espera vuelve a empezar |
-| las dos malas, y la mejor pasa a ser la peor | 10,2 s |
+| las dos malas, y la mejor pasa a ser la peor | 10,2 s                                 |
 
 * **En el límite**: con la latencia puesta de modo que la media pasó de 60 ms en la mitad de las lecturas durante 90 s, el tráfico cambió de camino **una vez** y no volvió - la vuelta solo ocurre por debajo de 48 ms. Sin tiempo de espera y sin histéresis, oscila.
 * **Precisión**: la sonda pasa por Linux en los dos extremos, y aun así quedó a menos de 2,1 ms de la ida y vuelta medida por el propio dataplane, frente a límites de decenas de milisegundos.
