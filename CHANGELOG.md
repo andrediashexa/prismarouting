@@ -79,6 +79,37 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **The medium's first boot ran out of memory**
+  ([#639](https://github.com/andrediashexa/hexarouting/issues/639)). Found
+  by the 0.157.0 gate: in its 4 GB guest the medium printed `netlink: 24
+  bytes leftover after parsing attributes in process python3` every few
+  seconds and the OOM killer fired at 209 s. No process leaked - the
+  watcher of events, its prober and `--follow-wan`, and prisma-ike-sync were
+  measured flat (`lab/branch-wan.sh`, ten minutes with two leases renewing
+  and a measured tunnel: the watcher 73.0 -> 73.4 MB, the prober 72.2 ->
+  72.2 MB, never more than two children, none unreaped). The memory went to
+  VPP's packaged `/etc/sysctl.d/80-vpp.conf`: `vm.nr_hugepages=1024`, which
+  on the kernel's default 2M size the kernel obeys - 2 GB of hugepages on
+  every boot whose command line reserves none, all of them free, since the
+  conservative profile runs VPP on 4k pages. On a medium, beside about 980
+  MB of container images in its RAM overlay, that left 64 MB on 0.156.0 and
+  22 MB on 0.157.0 (measured in the gate's 4 GB guest; 0.157.0 also OOM-killed
+  a login's VTY at 188 s). `prisma-routing-tune` now writes
+  `vm.nr_hugepages = 0` in `/etc/sysctl.d/99-prisma-routing-hugepages.conf`
+  when the box asks for no hugepages, instead of a comment that left
+  80-vpp.conf the last word, and on a boot running the conservative profile
+  with no `hugepages=` on the command line gives back what 80-vpp.conf
+  already took. The medium built from this tree, same guest, 45 minutes:
+  HugePages_Total 0, MemAvailable 1.8-1.9 GB, the VTY's prompt at 76 s, no
+  OOM and no netlink line; after a warm-up of about 15 minutes (zebra's
+  pages, the containers' shims) AnonPages moved 3 MB in the last 26, and the
+  watcher of events 77.3 -> 77.6 MB over the whole run.
+  The console line was prisma-ike-sync (0.156.12): its XFRM dump request
+  carried a 24-byte `xfrm_usersa_id`, which the kernel's dump parses as
+  attributes and warns about, rate-limited, on every box running prisma-ike.
+  The request is the header alone now, as iproute2's; measured on 6.1, one
+  warning per dump before, none after, the same answer.
+
 ## 0.156.17 - Two labs red on master
 
 ### Fixed

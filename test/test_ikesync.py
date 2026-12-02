@@ -50,6 +50,18 @@ attrs = K.nl_attrs(msgs[0][2][K.USERSA_INFO_LEN:])
 check(K.XFRMA_IF_ID in attrs, "the attributes after the info carry the if_id")
 check(K.nl_attrs(b"\x03\x00") == {}, "a truncated attribute is none")
 
+print("\n=== dump_request: the header and nothing after it (#639) ===")
+# The 24-byte xfrm_usersa_id this used to carry is parsed by the kernel's
+# dump as attributes, and every dump printed `netlink: 24 bytes leftover
+# after parsing attributes in process `python3'` on the console.
+req = K.dump_request(K.XFRM_MSG_GETSA)
+ln, typ, flags, seq, _pid = struct.unpack("=IHHII", req)
+check(len(req) == 16 and ln == 16,
+      f"a dump request is the 16-byte header alone, not {len(req)} bytes "
+      f"(the kernel warns of every byte after it)")
+check(typ == K.XFRM_MSG_GETSA and flags == K.NLM_F_REQUEST | K.NLM_F_DUMP
+      and seq == 1, f"the header asks for a dump of GETSA ({typ}, {flags})")
+
 print("\n=== usersa_info, sa_from_message, sa_details ===")
 sas = {}
 for t, _f, payload in msgs:

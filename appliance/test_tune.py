@@ -3219,10 +3219,53 @@ with tempfile.TemporaryDirectory() as root:
     # AND A BOX THAT ASKS FOR NO HUGEPAGES MUST NOT LEAVE A COUNT BEHIND.
     # The file is written on every boot, so one carrying a number from a
     # previous configuration would reserve pages this box decided against.
+    # AND IT SAYS NONE, rather than nothing (#639): with no line here, VPP's
+    # 80-vpp.conf was the last word and the kernel's default 2M pool took
+    # 2 GB at every boot of a box that uses none - the 0.157.0 medium in a
+    # 4 GB guest was left with 22 MB and the OOM killer.
     for _dead in (dict(p, isolated=[]), dict(p, hugepage_count=0)):
-        check("vm.nr_hugepages" not in tune.render_hugepage_sysctl(_dead),
-              "a box that asked for no hugepages was given a count anyway: "
-              f"{tune.render_hugepage_sysctl(_dead)!r}")
+        _hs = tune.render_hugepage_sysctl(_dead)
+        _lines = [ln.strip() for ln in _hs.splitlines()
+                  if ln.strip() and not ln.lstrip().startswith("#")]
+        check(_lines == ["vm.nr_hugepages = 0"],
+              "a box that asked for no hugepages must say none, so that "
+              f"80-vpp.conf's 1024 is not the last word: {_hs!r}")
+
+    # THE PAGES THIS BOOT ALREADY HOLDS (#639): systemd-sysctl read 80-vpp.conf
+    # before the tuner ran, so the file above only speaks for the next boot -
+    # and a medium is always this boot. Given back only on the conservative
+    # profile and with no `hugepages=` on the command line.
+    def _hp_root(cmdline, pages):
+        r = tempfile.mkdtemp()
+        os.makedirs(os.path.join(r, "proc/sys/vm"))
+        with open(os.path.join(r, "proc/cmdline"), "w") as f:
+            f.write(cmdline + "\n")
+        with open(os.path.join(r, "proc/sys/vm/nr_hugepages"), "w") as f:
+            f.write(f"{pages}\n")
+        return r
+
+    def _hp_now(r):
+        return read_file(os.path.join(r, "proc/sys/vm/nr_hugepages")).strip()
+
+    _first = dict(p, tuned_now=False, interim=None)
+    _r = _hp_root("boot=live components console=ttyS0,115200", 1024)
+    check(tune.release_unasked_hugepages(_first, _r) == 1024
+          and _hp_now(_r) == "0",
+          f"a conservative boot kept the 2 GB 80-vpp.conf took: "
+          f"{_hp_now(_r)} pages left")
+    check(tune.release_unasked_hugepages(_first, _r) == 0,
+          "a pool already empty was reported as given back again")
+    _r = _hp_root("BOOT_IMAGE=/vmlinuz hugepagesz=2M hugepages=2560", 2560)
+    check(tune.release_unasked_hugepages(_first, _r) == 0
+          and _hp_now(_r) == "2560",
+          "pages the kernel command line reserved were given back")
+    for _held in (dict(p, tuned_now=True), dict(_first, interim={"x": 1})):
+        _r = _hp_root("BOOT_IMAGE=/vmlinuz quiet", 1024)
+        check(tune.release_unasked_hugepages(_held, _r) == 0
+              and _hp_now(_r) == "1024",
+              "a tuned or interim plan's pages were given back under it")
+    check(tune.release_unasked_hugepages(_first, tempfile.mkdtemp()) == 0,
+          "a box whose /proc cannot be read was still written to")
 
     # The IRQ ban, from the same isolated set.
     check("IRQBALANCE_BANNED_CPULIST=1-3\n" in tune.render_irqbalance(p),
