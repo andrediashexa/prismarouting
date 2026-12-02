@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.157.0 - SD-WAN on the medium
+
+### Added
+
 - **SD-WAN on the medium.** The 0.156.9-0.156.16 patches delivered SD-WAN
   to installed boxes through the upgrade artifact, which carries the
   container images; what only the medium carries comes now. The medium's host
