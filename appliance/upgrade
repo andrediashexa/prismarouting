@@ -272,21 +272,6 @@ fi
 env DESTDIR="$DESTDIR" PRISMA_VERSION_STAMP="$STAMP" \
     sh "$ART/appliance/install.sh" || exit $?
 
-# IPsec (#628): what the VTY generates for the prisma-ike container, which
-# mounts it read-only - made here, with the configuration's group, because a
-# directory docker made for that mount would be root's 0755 and the VTY,
-# which runs as the login's account, could write nothing into it. HERE AND NOT
-# IN install.sh for the reason the MTU pin above gives: a patch may not change
-# the medium's file; the medium's own copy of this comes with the next minor.
-for d in ike ike/x509 ike/x509ca ike/private; do
-  install -d -m 2770 "$DESTDIR/etc/prisma-routing/$d"
-done
-if [ -z "${DESTDIR:-}" ] && getent group prisma-cgnat >/dev/null 2>&1; then
-  chgrp prisma-cgnat /etc/prisma-routing/ike /etc/prisma-routing/ike/x509 \
-    /etc/prisma-routing/ike/x509ca /etc/prisma-routing/ike/private \
-    2>/dev/null || true
-fi
-
 # SNMP (#608): the product's subtree is ONE registration now. The release
 # before registered prTransceiver (.20) and prSensorThresholdTable (.21) on
 # lines of their own, nested under it, and net-snmp 5.9.3 sends a GET under a

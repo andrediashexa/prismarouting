@@ -1798,8 +1798,9 @@ and `openssl` listed, and two VPPs inside it, joined by memif, forwarding 5/5
 across a WireGuard tunnel. The images travel in the upgrade artifact (#427),
 so a box on the containers gets them from a patch release. A box with no
 container images runs the host's `vpp.service`, whose packages come from the
-medium and have no engines until the next medium; `commit check`'s warning is
-what tells it.
+medium: the medium carries the engines since 0.157.0, and a box installed from
+an older one has none until it is reinstalled or given the package, which
+`commit check`'s warning tells it.
 
 ### What a WireGuard tunnel shows
 
