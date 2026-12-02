@@ -356,6 +356,12 @@ for _who in server root; do
 done
 cp $C/server.key $C/server.crt $C/box/; cp $C/ca.crt $C/box/clients-ca.crt
 sh tools/gen-api.sh /tmp/apistubs64 >/dev/null 2>&1 || echo "  the stubs were not generated"
+# Root's certificate is refused unless the box says otherwise (#621), and
+# this section's client is root, so the box says so at the prompt, as
+# lab/pppoe.sh does. Measured on 0.156.16 without it (#636): the four
+# ListTop checks red, every one UNAUTHENTICATED.
+PR_YES=$($HX -c configure -c "api permit-root yes" -c commit 2>&1)
+printf '%s\n' "$PR_YES" | tail -2 | sed 's/^/  api permit-root yes: /'
 sleep 900 | python3 src/prismash/apiserver.py --listen 127.0.0.1:50564 --dir $C/box \
   --stubs /tmp/apistubs64 --stop-on-eof > /tmp/apiserver64.log 2>&1 &
 n=0; until grep -q "prisma.v1 on" /tmp/apiserver64.log || [ $n -ge 30 ]; do sleep 0.5; n=$((n+1)); done
