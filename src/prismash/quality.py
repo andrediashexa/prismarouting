@@ -528,7 +528,10 @@ def figures(records: dict, now: float, window: float = WINDOW,
     one-way delays, whose difference cancels the two clocks' offset.
     """
     lo, hi = now - timeout - window, now - timeout
-    sent = sorted((s, r) for s, r in records.items() if lo <= r["t1"] < hi)
+    # In the order they were sent, not by number: ICMP's sequence is 16
+    # bits and wraps every 6554 s at 10 probes a second.
+    sent = sorted(((s, r) for s, r in records.items()
+                   if lo <= r["t1"] < hi), key=lambda sr: sr[1]["t1"])
     if not sent:
         return None
     got = [(s, r) for s, r in sent if r.get("t4") is not None]
