@@ -99,8 +99,11 @@ version has a chance of seeing it.
   when the box asks for no hugepages, instead of a comment that left
   80-vpp.conf the last word, and on a boot running the conservative profile
   with no `hugepages=` on the command line gives back what 80-vpp.conf
-  already took. The medium built from this tree, same guest, 16 minutes:
-  HugePages_Total 0, MemAvailable 1.9 GB and flat, the VTY's prompt at 77 s.
+  already took. The medium built from this tree, same guest, 45 minutes:
+  HugePages_Total 0, MemAvailable 1.8-1.9 GB, the VTY's prompt at 76 s, no
+  OOM and no netlink line; after a warm-up of about 15 minutes (zebra's
+  pages, the containers' shims) AnonPages moved 3 MB in the last 26, and the
+  watcher of events 77.3 -> 77.6 MB over the whole run.
   The console line was prisma-ike-sync (0.156.12): its XFRM dump request
   carried a 24-byte `xfrm_usersa_id`, which the kernel's dump parses as
   attributes and warns about, rate-limited, on every box running prisma-ike.
