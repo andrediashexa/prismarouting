@@ -66,10 +66,10 @@ When the lease changes the address, the box makes the tunnel again from the new 
 **The far end of a GRE or IPIP tunnel is not told.** It identifies the tunnel by both ends, and packets from the new address match nothing there until its `tunnel destination` is changed. `commit check` warns:
 
 ```
-warning: interface tun0: no address on its source yet
-    enp3s0 holds none now; tun0 is made, sends nothing, and is made again from
-    the address enp3s0 takes
-warning: interface tun0: the far end is not told a new lease
+warning: a tunnel waits for its source's address
+    tun0: enp3s0 holds none now; the tunnel is made, sends nothing, and is made
+    again from the address enp3s0 takes
+warning: a tunnel's far end is not told a new lease
     tun0 follows enp3s0's lease on this end; a GRE far end has no way to learn
     the new address, and its 'tunnel destination' must be changed there;
     WireGuard and IPsec learn it

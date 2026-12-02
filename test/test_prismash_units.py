@@ -11141,7 +11141,7 @@ _t = Config.parse("interface w1\n ipv4 address dhcp\n"
                   "interface w3\n ipv4 address dhcp\n exit\n"
                   "interface tun0\n tunnel mode gre\n tunnel source w1\n"
                   " tunnel destination 203.0.113.2\n exit\n")
-rv, text = driven(_sh.write_wan_config, _t)
+rv, text = driven(lambda: _sh.write_wan_config(_t))
 check(rv and _wan.read_wan()["dhcp"] == {"w1": 10, "w3": 0}
       and _wan.read_wan()["sources"] == {"tun0": "w1"},
       f"write_wan_config: the distances and the sources: {text!r}")
@@ -11159,7 +11159,7 @@ _saved = _wan.WAN_PATH
 _wan.WAN_PATH = os.path.join(_root, "no-such-dir", "x", "wan.json")
 os.makedirs(os.path.join(_root, "no-such-dir"), exist_ok=True)
 os.chmod(os.path.join(_root, "no-such-dir"), 0o500)
-rv, text = driven(_sh.write_wan_config, _t)
+rv, text = driven(lambda: _sh.write_wan_config(_t))
 os.chmod(os.path.join(_root, "no-such-dir"), 0o700)
 _wan.WAN_PATH = _saved
 check((not rv and "could not be written" in text) or os.geteuid() == 0,
@@ -11169,17 +11169,17 @@ check((not rv and "could not be written" in text) or os.geteuid() == 0,
 _api = RecApi(refuse=())
 _api.interface_index = lambda n: 7 if n == "w1" else None
 _sh = shell(api=_api)
-rv, text = driven(_sh.set_dhcp_client, "w1", True)
+rv, text = driven(lambda: _sh.set_dhcp_client("w1", True))
 _m, _a = _api.calls[-1]
 check(rv and _m == "dhcp_client_config" and _a["is_add"]
       and _a["client"]["sw_if_index"] == 7 and _a["client"]["id"] == "0x00"
       and _a["client"]["set_broadcast_flag"],
       f"set_dhcp_client: the client on, by index, its id in vat2's hex: {_a}")
 _api.refuse = {"dhcp_client_config"}
-rv, text = driven(_sh.set_dhcp_client, "w1", True)
+rv, text = driven(lambda: _sh.set_dhcp_client("w1", True))
 check(not rv and "interface w1: DHCP client:" in text,
       f"set_dhcp_client: a refusal is said: {text!r}")
-rv, text = driven(_sh.set_dhcp_client, "w1", False)
+rv, text = driven(lambda: _sh.set_dhcp_client("w1", False))
 check(rv, "set_dhcp_client: already gone is what was asked")
 
 # resolve_tunnel_sources: the lease's address, a typed one, and none.
@@ -11206,13 +11206,14 @@ check([_tg.tunnels[n]["source"] for n in ("tun0", "tun1", "tun2", "tun3")]
       == ["192.0.2.100", "198.51.100.5", "100::3", "192.0.2.9"],
       "resolve_tunnel_sources: leased, typed, unresolved in the "
       "destination's family, and the running one kept")
-rv, text = driven(_sh.wan_warnings, _tg)
-check("warning: interface tun2: no address on its source yet" in text
-      and "warning: interface tun0: the far end is not told a new lease"
-      in text and "tun1: the far end" not in text,
+rv, text = driven(lambda: _sh.wan_warnings(_tg))
+check("warning: a tunnel waits for its source's address" in text
+      and "tun2: w4 holds none now" in text
+      and "warning: a tunnel's far end is not told a new lease" in text
+      and "tun0 follows w1's lease" in text and "tun1 follows" not in text,
       f"wan_warnings: waiting, and a GRE far end on a lease: {text!r}")
 _tv = Config.parse("interface w1\n vrf 7\n ipv4 address dhcp\n exit\n")
-rv, text = driven(_sh.wan_warnings, _tv)
+rv, text = driven(lambda: _sh.wan_warnings(_tv))
 check("a lease's default route is not given" in text
       and "interface w1 is in table 7" in text,
       f"wan_warnings: a lease in a table FRR has no VRF for: {text!r}")
@@ -11327,12 +11328,12 @@ check([(r["interface"], r["distance"], r["preferred"]) for r in _dd]
       == [("w1", 10, True), ("w2", 5, False)]
       and _dd[0]["followed_by"] == ["tun0"] and _dd[0]["expires_in_seconds"]
       == 100, f"dhcp_data: a lease bound is the preferred one: {_dd}")
-rv, text = driven(_sh.show_dhcp_client, [])
+rv, text = driven(lambda: _sh.show_dhcp_client([]))
 check("  w1  bound" in text and "192.0.2.1, default route at distance 10, "
       "preferred" in text and "followed by   tun0" in text
       and "  w2  asking: no lease" in text,
       f"show_dhcp_client: {text!r}")
-rv, text = driven(_sh.show_dhcp_client, ["w9"])
+rv, text = driven(lambda: _sh.show_dhcp_client(["w9"]))
 check("no DHCP client on w9" in text, f"show_dhcp_client w9: {text!r}")
 check(prismash.dhcp_rows({"interface": "x", "state": "request",
                           "address": "", "router": "", "server": "",

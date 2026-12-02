@@ -2314,9 +2314,9 @@ same destination was refused -79, and two WANs' tunnels to one hub would
 have failed the load at every boot. `commit check` says so:
 
 ```
-warning: interface tun0: no address on its source yet
-    ens19 holds none now; tun0 is made, sends nothing, and is made again from
-    the address ens19 takes
+warning: a tunnel waits for its source's address
+    tun0: ens19 holds none now; the tunnel is made, sends nothing, and is made
+    again from the address ens19 takes
 ```
 
 While the interface has no address the tunnel keeps the one it has: making

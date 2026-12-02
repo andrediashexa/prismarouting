@@ -66,10 +66,10 @@ Quando a concessão muda o endereço, a caixa refaz o túnel a partir do novo, s
 **A outra ponta de um GRE ou IPIP não é avisada.** Ela identifica o túnel pelas duas pontas, e os pacotes do endereço novo não batem com nada lá até o `tunnel destination` dela ser trocado. O `commit check` avisa:
 
 ```
-warning: interface tun0: no address on its source yet
-    enp3s0 holds none now; tun0 is made, sends nothing, and is made again from
-    the address enp3s0 takes
-warning: interface tun0: the far end is not told a new lease
+warning: a tunnel waits for its source's address
+    tun0: enp3s0 holds none now; the tunnel is made, sends nothing, and is made
+    again from the address enp3s0 takes
+warning: a tunnel's far end is not told a new lease
     tun0 follows enp3s0's lease on this end; a GRE far end has no way to learn
     the new address, and its 'tunnel destination' must be changed there;
     WireGuard and IPsec learn it
