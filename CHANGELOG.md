@@ -91,6 +91,14 @@ version has a chance of seeing it.
 
 ### Fixed
 
+* **The medium's kernel moves to Debian's 6.1.192-3** (ABI 6.1.0-57), from
+  6.1.190-1. The release gate refused 0.157.0's first cut because Debian's
+  archive had already replaced 6.1.190-1 (`tools/kernel-current.sh`); a
+  Debian kernel security update reaches a box only through a new medium.
+  Rebuilt by `make kernel` with the same module cut (#449): 2722 of Debian's
+  4023 modules, in 782 s. A box upgraded with `system upgrade` keeps its
+  kernel.
+
 ## 0.156.18 - The medium's first boot keeps its memory
 
 ### Fixed
