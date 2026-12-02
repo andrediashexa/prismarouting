@@ -372,16 +372,32 @@ def next_sa_id(used: set) -> int:
 
 # ------------------------------------------------------------- the kernel
 
+def dump_request(mtype: int, seq: int = 1) -> bytes:
+    """
+    A netlink dump request of `mtype`: the header and NOTHING after it.
+
+    Not a struct xfrm_usersa_id, which is what GETSA takes when it is not a
+    dump. A dump's request is read by xfrm_dump_sa() as attributes from the
+    first byte after the header (nlmsg_parse with a header length of 0), so
+    24 zero bytes there are an attribute of length 0, the parse stops, and
+    the kernel prints `netlink: 24 bytes leftover after parsing attributes
+    in process `python3'` - rate-limited, so once every 5 to 9 s on the
+    console of every box running prisma-ike (#639: the 0.157.0 gate's
+    console, read as a process spinning on netlink). Measured on 6.1: the
+    24-byte request, one warning per dump; the header alone, none, and the
+    same NLMSG_DONE. iproute2's `ip xfrm state` sends the header alone too.
+    """
+    return struct.pack("=IHHII", 16, mtype, NLM_F_REQUEST | NLM_F_DUMP,
+                       seq, 0)
+
+
 # not a unit: the running kernel's XFRM table over netlink; test/test_ikesync.py parses a dump it made, lab/ipsec.sh runs it
 def xfrm_dump(timeout: float = 5.0) -> dict:
     """{key: sa} of every SA in the kernel now (XFRM_MSG_GETSA, dump)."""
     s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_XFRM)
     try:
         s.settimeout(timeout)
-        req = struct.pack("=IHHII", 16 + USERSA_ID_LEN, XFRM_MSG_GETSA,
-                          NLM_F_REQUEST | NLM_F_DUMP, 1, 0) + \
-            bytes(USERSA_ID_LEN)
-        s.send(req)
+        s.send(dump_request(XFRM_MSG_GETSA))
         out = {}
         while True:
             data = s.recv(1 << 20)

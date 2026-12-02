@@ -27,6 +27,12 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.156.18 - The medium's first boot keeps its memory
+
+* **Contract:** unchanged (`prisma.proto` sha256 `d6dfe41bb51e95360624e4de12d7eb497005a8e84f348beacd0ddca316fc85fc`, the same as 0.156.17). No message, field or number changes.
+* **Behaviour:** none a client asks for (#639). A box whose tuning asks for no hugepages - a live medium, an installed box before its tuning reboot, a box with no core to isolate - no longer holds the 2 GB of 2M hugepages VPP's packaged `80-vpp.conf` took and nothing used: about 2 GB more memory available there, and `HugePages_Total` reads 0 instead of 1024. A tuned box (hugepages on its kernel command line) is unchanged.
+* **Operators on 0.156.14 to 0.156.17:** nothing leaks; the watcher of events and its children were measured flat for ten minutes. The console's `netlink: 24 bytes leftover ... python3` every few seconds (since 0.156.12) is prisma-ike-sync's dump request and harmless; it stops with this release. On an untuned box the 2 GB comes back at the first boot after the upgrade, or whenever the tuner next runs (a commit that restarts it); to have it now, `sysctl -w vm.nr_hugepages=0` - only on a box whose `/proc/cmdline` carries no `hugepages=`.
+
 ## 0.156.17 - Two labs red on master
 
 * **Contract:** unchanged (`prisma.proto` sha256 `d6dfe41bb51e95360624e4de12d7eb497005a8e84f348beacd0ddca316fc85fc`, the same as 0.156.16). No message, field or number changes.

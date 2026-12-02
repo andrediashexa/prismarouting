@@ -38,6 +38,9 @@
 # back; then save, both boxes stopped and started empty, load, and traffic
 # again.
 MODE=${1:-on}
+# How long the watcher's memory is watched at the end (#639), in seconds:
+# `sh tools/lab.sh branch-wan on 600` for the ten minutes of the fix's proof.
+MEM_SECONDS=${2:-180}
 set -u
 . /src/lab/lib.sh
 . /src/lab/verdict.sh
@@ -169,7 +172,9 @@ boxenv() {  # <box>: the environment a box's prismash reads
        "PRISMA_EVENTS=$_v/events.log PRISMA_EVENTS_STATE=$_v/events.state" \
        "PRISMA_WATCH_STATE=$_v/events-watch.state PRISMA_DOORS=/tmp/no-doors.sock" \
        "PRISMA_WTMP=/tmp/wan/wtmp PRISMA_BTMP=/tmp/wan/btmp" \
-       "PRISMA_FRR_STARTED=/var/run/frr/$1/zebra.pid"
+       "PRISMA_FRR_STARTED=/var/run/frr/$1/zebra.pid" \
+       "PRISMA_QUALITY_CONF=$_e/quality.json" \
+       "PRISMA_QUALITY_STATE=/run/prisma-routing/$1/quality.json"
 }
 hx() {  # <box> <prismash arguments...>
   _b=$1; shift
@@ -533,6 +538,61 @@ for n in 0 1 2 3; do
 done
 wait_for 10 via_w1
 expect "after the load: the default leaves by WAN1" via_w1
+
+# ------------------------------------------------------------ the watcher's memory
+# #639: the 0.157.0 gate's medium died of the OOM killer, and the suspects
+# were this watcher's children since 0.156.14 - the lease pass every second,
+# `prismash --follow-wan`, and `prismash --watch-quality` (0.156.16). A
+# measured path on tun0 makes the prober measure as well as answer; the
+# leases (2 min) renew under it. Each is read every 10 s for MEM_SECONDS:
+# the watcher's and the prober's RSS, the watcher's children, and the
+# processes on the box. Measured with the fix's ten minutes: flat.
+echo
+echo "=========== the watcher's memory over ${MEM_SECONDS} s, with a lease and a measured path ==========="
+QP=$(hx a -c configure -c "interface tun0" -c "quality probe icmp" -c exit \
+       -c commit 2>&1)
+expect_in "box a measures tun0 by ICMP" "commit complete" "$QP"
+WPID=$(cat /tmp/wan/watch-a.pid 2>/dev/null)
+rss_of() { awk '/^VmRSS:/ {print $2}' "/proc/$1/status" 2>/dev/null || echo 0; }
+kids_of() { pgrep -P "$1" 2>/dev/null | wc -l; }
+prober_of() {  # the watcher's child running --watch-quality, by its argv
+  for _c in $(pgrep -P "$1" 2>/dev/null); do
+    tr '\0' ' ' < "/proc/$_c/cmdline" 2>/dev/null | grep -q -- --watch-quality \
+      && { echo "$_c"; return; }
+  done
+}
+has_prober() { [ -n "$(prober_of "$WPID")" ]; }
+wait_for 30 has_prober
+measured() { python3 -c 'import json, sys
+s = json.load(open("/run/prisma-routing/a/quality.json"))
+sys.exit(s["paths"]["tun0"]["status"] != "good")' 2>/dev/null; }
+wait_for 30 measured
+expect "the watcher runs the prober, and it measures tun0" measured
+sleep 20
+W0=$(rss_of "$WPID"); Q0=$(rss_of "$(prober_of "$WPID")")
+P0=$(ls -d /proc/[0-9]* | wc -l)
+KMAX=0; ZOMB=0; _t=0
+while [ "$_t" -lt "$MEM_SECONDS" ]; do
+  sleep 10; _t=$((_t + 10))
+  _k=$(kids_of "$WPID"); [ "$_k" -gt "$KMAX" ] && KMAX=$_k
+  _z=$(ps -o stat= --ppid "$WPID" 2>/dev/null | grep -c '^Z')
+  ZOMB=$((ZOMB + _z))
+  [ $((_t % 60)) = 0 ] && echo "  ${_t}s: watcher $(rss_of "$WPID") kB," \
+    "prober $(rss_of "$(prober_of "$WPID")") kB, $_k child(ren)," \
+    "$(ls -d /proc/[0-9]* | wc -l) processes"
+done
+W1=$(rss_of "$WPID"); Q1=$(rss_of "$(prober_of "$WPID")")
+P1=$(ls -d /proc/[0-9]* | wc -l)
+echo "  watcher ${W0} -> ${W1} kB, prober ${Q0} -> ${Q1} kB," \
+     "processes ${P0} -> ${P1}, at most ${KMAX} child(ren)"
+expect "the watcher's memory is flat over ${MEM_SECONDS} s (${W0} -> ${W1} kB)" \
+  test "$((W1 - W0))" -lt 4096
+expect "and the prober's (${Q0} -> ${Q1} kB)" test "$((Q1 - Q0))" -lt 4096
+expect "the watcher never held more than its prober and one follow (${KMAX})" \
+  test "$KMAX" -le 2
+expect "and left no child unreaped (${ZOMB} zombie readings)" test "$ZOMB" = 0
+expect "the box's processes did not pile up (${P0} -> ${P1})" \
+  test "$((P1 - P0))" -lt 10
 
 echo
 watch_stop
