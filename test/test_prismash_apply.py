@@ -683,6 +683,38 @@ print(f"  tap0 mtu calls: {mtus}")
 os.unlink(saved)
 os.unlink(own)
 
+print("\n=== a file saved with PPPoE sessions up still loads, without them "
+      "(#634) ===")
+# 0.156.10 to 0.156.14 read each session's MSS clamp into the running
+# configuration, so a `save` with subscribers dialled wrote
+# `interface pppoe_session<n>` with its tcp-mss. lab/pppoe.sh's load printed
+# "pppoe_session1 has no Linux end" for each; at boot no session exists yet
+# and the block would be a card the box lacks. Dropped by the name's shape,
+# which only the pppoe plugin makes, and said once.
+api = FakeDataplane(existing=("host-veth-vpp",))
+sh = shell_with(api)
+sh.running_config = lambda: config.Config()
+sh.rb = prismash.Rollback(tempfile.mkdtemp())
+with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as fh:
+    fh.write("interface host-veth-vpp\n mtu 1500\n exit\n"
+             "interface pppoe_session0\n tcp-mss 1452\n exit\n"
+             "interface pppoe_session2\n tcp-mss 1452\n exit\n")
+    saved = fh.name
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    sh.load(saved)
+os.unlink(saved)
+out = buf.getvalue()
+check("refusing" not in out and "does not have" not in out
+      and "no Linux end" not in out and not sh.failed,
+      f"a file saved with sessions up loads: {out!r}")
+check(out.count("pppoe_session") == 2 and out.count("note: ") == 1
+      and "2 PPPoE session interface(s)" in out,
+      f"one note, naming the two it left out: {out!r}")
+check(any(m == "sw_interface_set_mtu" for m, _ in api.calls),
+      f"and the rest of the file is applied: {[m for m, _ in api.calls]}")
+print(f"  {out.strip()}")
+
 print("\n=== reapply: a dataplane that restarted gets the configuration "
       "in effect back (#548) ===")
 # The virtio bench, 0.149.4: Docker started a crashed VPP again and nothing

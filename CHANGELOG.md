@@ -79,6 +79,21 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A PPPoE session's interface is not configuration again**
+  ([#634](https://github.com/andrediashexa/hexarouting/issues/634)). Since
+  0.156.10 (#626) the running configuration reads every MSS clamp the
+  dataplane holds, and the session hook clamps each session's: `show
+  running-config` listed `interface pppoe_session<n>` with its `tcp-mss`, a
+  `save` wrote it, and after `no pppoe` it stayed, because the plugin keeps
+  a freed session's interface, clamp and all, for the next. The filter that
+  takes sessions out of the running configuration had its own list of what
+  an interface carries and `tcp_mss` was not on it; it now takes out
+  everything `no interface` would. A file saved by 0.156.10-0.156.14 with
+  subscribers dialled - which at boot failed with `interface
+  pppoe_session0: the dataplane does not have it` - loads without those
+  blocks and says so in one note; the next `save` writes it clean. Found by
+  `lab/pppoe.sh`, red on two checks since 0.156.10.
+
 ## 0.156.14 - A branch's WAN by DHCP
 
 ### Added
