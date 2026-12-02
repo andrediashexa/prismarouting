@@ -27,6 +27,11 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.156.15 - A PPPoE session's interface is not configuration again
+
+* **Contract:** unchanged (`prisma.proto` sha256 `de265adc745fab238a35a1e1a1822e92362014697cbc7bbc172e22f3787f69ef`, the same as 0.156.14). No message, field or number changes.
+* **Behaviour** (#634): on a box running PPPoE, 0.156.10 to 0.156.14 put every subscriber session's interface into the running configuration - `GetRunning`, `ShowCandidate` and `Compare` carried `interface pppoe_session<n>` with a `tcp-mss` line, and `GetConfig` area `interfaces` an `InterfaceConfig` per session with `tcp_mss` set - and kept them after `no pppoe`. From this release none of them is there. A client that listed or stored those entries SHOULD drop them. The box's own saved file, if written by one of those releases with subscribers dialled, now loads without them and says so in one note. Sessions are read, as before, from `ListPppoeSessions`. A patch release: the API is down only for the usual upgrade window.
+
 ## 0.156.14 - a branch's WAN by DHCP
 
 * **Contract:** additive (`prisma.proto` sha256 `de265adc745fab238a35a1e1a1822e92362014697cbc7bbc172e22f3787f69ef`; 0.156.13's was `d5db49d18441713c1d6474edd0c204da27e2eab884a27b05d859f3850088711a`). New fields and one message only, no number reused or renumbered: `InterfaceConfig` 18-19 (`ipv4_dhcp`, `dhcp_distance`), `TunnelConfig.source_interface` (28), `Tunnel.source_interface` (36), `Interface.dhcp` (11, the new message `DhcpLease`). A client built on 0.156.13's proto keeps working: it does not see the new fields.
