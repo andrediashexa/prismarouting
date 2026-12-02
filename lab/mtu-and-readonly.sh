@@ -42,6 +42,15 @@ vpp -c /tmp/startup-mtu.conf > /tmp/vpp.log 2>&1 &
 wait_vpp
 vppctl create packet-generator interface pg0 >/dev/null
 vppctl set interface state pg0 up
+# A NAME THE VTY WILL READ AS THE HOST'S (#636). Since #516 the running
+# configuration's `hostname` is the kernel's, and only a name FRR would
+# take - a letter first; zebra.conf's is stripped as FRR's own. A container
+# is named by its id, hex, so this lab's last check passed only when docker
+# drew an id starting a-f: measured on 0.156.16, id a289e611f6c9 gave root 24
+# lines and the viewer 14, both with `hostname a289e611f6c9`; an id starting
+# with a digit gave 23 and 13, neither with a hostname. Named here, as
+# lab/api-grpc.sh names its own.
+hostname prisma-routing
 printf 'hostname prisma-routing\n' > /etc/frr/zebra.conf
 chown -R frr:frr /var/run/frr /etc/frr
 pgrep zebra >/dev/null || start_frr
@@ -102,5 +111,7 @@ expect "a commit after it has nothing left to do for pg0's MTU" \
   sh -c "! printf '%s' \"\$1\" | grep -q 'mtu'" _ "$NEXT"
 expect "the account with no role reads the running configuration in under 10 s (${VIEW_MS} ms; root ${ROOT_MS} ms)" \
   test "$VIEW_MS" -lt 10000
-expect "and gets one (it names the hostname)" grep -q "^hostname" /tmp/run-viewer.txt
+expect "and gets one (it names the hostname)" \
+  grep -qx "hostname prisma-routing" /tmp/run-viewer.txt
+expect "the same name root reads" grep -qx "hostname prisma-routing" /tmp/run-root.txt
 verdict

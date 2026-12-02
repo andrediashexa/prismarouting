@@ -79,6 +79,21 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **Two labs red on master**
+  ([#636](https://github.com/andrediashexa/hexarouting/issues/636)). Neither
+  is a product change. `lab/nat64.sh` (and its `LAB_WORKERS=2` run) asked
+  `ListTop` with a root client certificate and never committed
+  `api permit-root yes`, which root needs since 0.156.4 (#621): its four
+  ListTop checks were UNAUTHENTICATED. It now commits it first, as
+  `lab/pppoe.sh` has since 0.156.6; no other lab starts the API server with
+  root's certificate without it. `lab/mtu-and-readonly.sh` held a role-less
+  account's running configuration to a `hostname` line, and since #516 that
+  line is the kernel's name, reported only when FRR would take it - a letter
+  first. The container's name is its hex id, so the check passed only when
+  docker drew an id starting a-f; root's read had no `hostname` either (23
+  lines, against 24 with one). The lab now names its container, as
+  `lab/api-grpc.sh` does, and holds both reads to that name.
+
 ## 0.156.16 - Paths chosen by measured link quality
 
 ### Added
