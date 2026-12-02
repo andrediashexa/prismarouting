@@ -286,6 +286,7 @@ Nothing you type reaches a shell: the box builds the argument list and executes 
 | `interface tun<n>` with `tunnel mode wireguard` — an encrypted tunnel: keys, peer, keepalive | [WireGuard tunnels](/s/wiki-en/doc/wireguard-tunnels-XwOVnIMyo2) |
 | `interface tun<n>` with `tunnel mode ipsec` — an IKEv2 tunnel for other vendors: keys, certificates, proposals | [IPsec tunnels](/s/wiki-en/doc/ipsec-tunnels-ldcUgBR7wA) |
 | `router bgp` with `bgp listen range` — SD-WAN hub and branches, BFD, two hubs and the anti-leak policy | [SD-WAN: hub and branches with BGP](/s/wiki-en/doc/sd-wan-hub-and-branches-with-bgp-OdC7VMFFDa) |
+| `quality` under `interface tun<n>` — measures loss, latency and jitter and demotes a bad path in BGP | [SD-WAN: path selection by link quality](/s/wiki-en/doc/sd-wan-path-selection-by-link-quality-qRnqztAYNo) |
 | `router static` | enters the static routes block |
 | `router bgp <AS>` / `router ospf [vrf <name>]` / `router ospf6` / `router isis <name>` | routing protocols (FRR) |
 | `rpki`  | origin validation: the caches this box queries |

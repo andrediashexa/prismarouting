@@ -44,7 +44,7 @@ Changing an interface requires the **administrator** capability. The exception i
 | `no vrrp` | `<1-255>` | removes the whole virtual router from this interface |
 | `member`, `lacp`, `load-balance` |          | only on an `ae<n>` bundle; see *LACP bundles* below |
 | `tunnel mode`, `tunnel source`, `tunnel destination`, `tunnel underlay vrf` |          | only on a `tun<n>` tunnel; see *GRE and IPIP tunnels* below |
-| `quality probe`, `quality threshold`, `quality hold`, `quality hysteresis` |          | only on a `tun<n>` tunnel: measures the tunnel as a path and demotes it when it is bad; see *SD-WAN: path selection by link quality* |
+| `quality probe`, `quality threshold`, `quality hold`, `quality hysteresis` |          | only on a `tun<n>` tunnel: measures the tunnel as a path and demotes it when it is bad; see [SD-WAN: path selection by link quality](/s/wiki-en/doc/sd-wan-path-selection-by-link-quality-qRnqztAYNo) |
 | `tcp-mss` | `<536-9000>` | lowers the MSS of every TCP connection crossing the interface, both ways; IPv6 gets 20 less. `no tcp-mss` removes it |
 | `ip ospf ...`, `ipv6 ospf6 ...` |          | OSPF and OSPFv3 on this interface; see *OSPF and IS-IS on the interface* below |
 | `ip router isis`, `ipv6 router isis` | `<instance>` | IS-IS on this interface, for IPv4 and for IPv6 |
