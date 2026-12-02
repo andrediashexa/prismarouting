@@ -77,7 +77,52 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A branch's WAN: an address by DHCP, and tunnels that follow it**
+  ([#631](https://github.com/andrediashexa/hexarouting/issues/631)).
+  `ipv4 address dhcp` on a dataplane interface turns on VPP's own DHCP
+  client there: the address on the interface and its Linux end, the
+  lease's default route, and the preferred lease's resolvers in
+  resolv.conf (unless `dns server` owns it). The route is handed to FRR at
+  `dhcp default-route distance <1-255>` (default 254, so any route
+  configured wins) - VPP's own DHCP route made two WANs two equal paths
+  with no way to prefer one, measured - and FRR's choice outranks it in the
+  FIB. `tunnel source <interface>` on any tunnel mode follows that
+  interface's address: the host's watcher reads the leases every second,
+  says in `show log kind dhcp` what changed, keeps FRR's lease routes and
+  the resolvers current, and makes a tunnel whose source moved again from
+  the new address (`prismash --follow-wan`). A tunnel committed before its
+  lease is made from a placeholder address and followed when the lease
+  comes. Measured in `lab/branch-wan.sh`, from the dataplane holding a
+  changed address to traffic across the tunnel: GRE and IPIP 3.5-5.0 s
+  once the hub was told (`commit check` warns that their far end learns
+  nothing), WireGuard 5.0 s, IPsec 9.5-11.0 s; WAN1's lease lost, the
+  default moved to WAN2.
+  `show dhcp client`, a `dhcp` row on `show interface <name>`, the source
+  on `show tunnel`; the API's `InterfaceConfig.ipv4_dhcp` and
+  `dhcp_distance`, `TunnelConfig`/`Tunnel.source_interface` and
+  `Interface.dhcp` in `ListInterfaces`; IP-MIB's origin dhcp for a leased
+  address. Refused at `commit check`: DHCP on a loopback or a tunnel, or
+  beside a typed IPv4 address; a source interface with nothing to follow.
+- **A PPPoE client, measured and refused**
+  ([#631](https://github.com/andrediashexa/hexarouting/issues/631)).
+  `lab/wan-pppoe-study.sh` dialled rp-pppoe from pppd on a WAN's linux_cp
+  pair in six arrangements of the box: with the dataplane's `pppoe` plugin
+  loaded - which every box loads for the PPPoE server - not one PADI left
+  the box, and linux_cp refused the two ethertypes beside it; with the
+  plugin removed and linux_cp cross-connecting them the session came up in
+  Linux only, and a route through ppp0 never reached the dataplane.
+  `ipv4 address pppoe` is refused at `commit check` with that reason
+  (docs/sdwan.md 2.3).
+
 ### Fixed
+
+- **A WireGuard tunnel made again could blackhole everything it carried**
+  ([#631](https://github.com/andrediashexa/hexarouting/issues/631)).
+  Deleting the interface left its far end's route behind on the old
+  interface index, unresolved; when several tunnels were made again in one
+  commit the new one had another index, both paths stood in the FIB and
+  `tun2-output` dropped every packet (measured in `lab/branch-wan.sh`). The
+  commit takes a WireGuard tunnel's far-end routes off before deleting it.
 
 ## 0.156.13 - BGP over the tunnels, with two hubs
 

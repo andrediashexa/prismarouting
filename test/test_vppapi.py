@@ -559,6 +559,17 @@ check(vppapi.encode("x", {"t": {"table_id": 7, "mode": "URPF_API_MODE_OFF"},
                     _TYPES)
       == {"t": {"table_id": 7, "mode": 0}, "ms": 2},
       "a struct is followed into its declaration; a list of one enum ORs")
+# A byte array written as vat2 takes it packs as bytes (#631: the DHCP
+# client's id, a u8[64]). Mutation shown red: the 0x left in place.
+_TYPES["vl_api_dhcp_client_t"] = _types.SimpleNamespace(
+    msgdef=[["u32", "sw_if_index"], ["u8", "id", 64]])
+check(vppapi.encode("dhcp_client_config",
+                    {"client": {"sw_if_index": 1, "id": "0x00ff"}},
+                    {"client": "vl_api_dhcp_client_t"}, _TYPES)
+      == {"client": {"sw_if_index": 1, "id": b"\x00\xff"}},
+      "a u8 array in hex packs as its bytes")
+check(vppapi.encode("x", {"name": "0xabc"}, {"name": "string"}, _TYPES)
+      == {"name": "0xabc"}, "a string that looks like hex is a string")
 try:
     vppapi.encode("x", {"mode": "NOT_A_MODE"}, {"mode": "vl_api_urpf_mode_t"},
                   _TYPES)

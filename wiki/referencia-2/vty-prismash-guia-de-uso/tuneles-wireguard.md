@@ -40,7 +40,7 @@ Del otro lado el túnel es el espejo: su propia clave, la clave pública de este
 | Comando | Qué hace | Por defecto |
 |---------|----------|-------------|
 | `tunnel mode wireguard` | un túnel WireGuard | ninguno; obligatorio |
-| `tunnel source <dirección>` | la dirección de este extremo, adonde envía el par | ninguna; obligatoria |
+| `tunnel source <dirección\|interface>` | la dirección de este extremo, adonde envía el par. Con el nombre de una interfaz, el origen es la dirección que tenga. | ninguna; obligatoria |
 | `tunnel destination <dirección>` | la dirección del par | ninguna: el equipo la aprende en el primer handshake del par |
 | `tunnel wireguard listen-port <1-65535>` | el puerto UDP en que escucha este extremo | `51820`; un túnel por puerto |
 | `tunnel wireguard private-key <clave>` o `generate` | la clave de este extremo | ninguna; obligatoria |
@@ -93,6 +93,10 @@ router bgp 4200000001
 * `**tunnel underlay vrf**` **se rechaza**: el túnel WireGuard envía y recibe en la tabla principal, así que su WAN tiene que estar en la tabla principal.
 
 Medido en laboratorio: eBGP entre dos equipos y entre un equipo y un servidor Linux detrás de NAT, las rutas en la tabla de reenvío y tráfico entre las redes de cada lado - y de nuevo, igual, después de `save`, los dos equipos reiniciados y la configuración guardada cargada, con las mismas claves públicas.
+
+## Origen por DHCP
+
+Con `tunnel source <interface>` el origen es la dirección que tenga esa interfaz, y el túnel sigue una concesión DHCP que cambia de dirección: el equipo rehace el túnel a partir de la dirección nueva, y el otro extremo aprende la dirección en el handshake siguiente, sin que nadie lo toque. Medido en laboratorio: el tráfico volvió 5 segundos después del cambio de dirección. Es el modo indicado para el enlace de una sucursal cuya dirección cambia.
 
 ## MTU
 

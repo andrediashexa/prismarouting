@@ -276,7 +276,9 @@ _WGNONE = {"listen_port": 0, "peer_public_key": "", "peer_port": 0,
            "ike_ca": "", "ike_local_id": "", "ike_remote_id": "",
            "ike_proposals": [], "esp_proposals": [], "ike_lifetime": 0,
            "sa_lifetime": 0, "dpd": -1, "protection": "",
-           "ike_local_selectors": [], "ike_remote_selectors": []}
+           "ike_local_selectors": [], "ike_remote_selectors": [],
+           # #631: no interface its source follows.
+           "source_interface": ""}
 check(T.tunnels_typed(_tc) == [
         dict({"name": "tun0", "mode": "gre", "source": "192.0.2.1",
               "destination": "192.0.2.2", "underlay_vrf": 10,
@@ -290,6 +292,21 @@ check(T.interface_typed(_tc, "tun0")["kind"] == "tunnel"
                             dict(T.interface_typed(_tc, "tun0"), tcp_mss=0),
                             ["tcp_mss"]) == ["no tcp-mss"],
       "a tunnel's kind, its clamp as a field, and the line that takes it off")
+# #631: a lease as two fields, and the lines each writes. Mutation shown
+# red: the distance written before the lease it needs.
+_tc.dhcp = {"w1": 10}
+_tc.tunnels["tun0"]["source_if"] = "w1"
+_w1 = T.interface_typed(_tc, "w1")
+check(_w1["ipv4_dhcp"] and _w1["dhcp_distance"] == 10
+      and T.tunnels_typed(_tc)[0]["source_interface"] == "w1",
+      "ipv4_dhcp and dhcp_distance as fields; a tunnel's source_interface")
+check(T.interface_lines(None, dict(T.interface_typed_blank("w2"),
+                                   ipv4_dhcp=True, dhcp_distance=5))
+      == ["ipv4 address dhcp", "dhcp default-route distance 5"]
+      and T.interface_lines(_w1, dict(_w1, ipv4_dhcp=False,
+                                      dhcp_distance=0))
+      == ["no ipv4 address dhcp", "no dhcp default-route distance"],
+      "the lines: the lease before its distance, and both taken off")
 g = T.cgnat_globals_typed(cfg)
 check(g["timeouts"] == [{"key": "udp", "value": "120"}] and g["block_holddown"] == 90
       and g["identity_source"] == "radius" and g["identity_radius_port"] == 1813
