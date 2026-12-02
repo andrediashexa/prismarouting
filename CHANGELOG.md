@@ -105,11 +105,12 @@ version has a chance of seeing it.
   `prPathQualityTable` with a Zabbix trigger, and `ListTunnels`/`TunnelConfig`
   (additive). docs/sdwan.md 6.1 is the design: the prober in the host and
   not in the dataplane because the probe through the tunnel's Linux pair read
-  0.8-2.0 ms over VPP's own ping on the lab host and cost 1 % of a core for
+  within 2.1 ms of VPP's own ping on the lab host and cost 1 % of a core for
   three paths. `lab/sdwan-quality.sh`, two WANs between a branch and a hub
   and a plain-FRR third party: with a 5 s hold, +80 ms on one WAN moved the
-  traffic in 10.7 s (the 5 s figure crossing 60 ms in 4.8 s, the hold, then
-  0.9 s) and back in 9.6 s; 10 % loss in 19.1 s; held at the threshold the
+  traffic in 10.5-10.7 s (the 5 s figure crossing 60 ms in 4.6-4.8 s, the
+  hold, then 0.9 s) and back in 9.6-9.7 s; 10 % loss in 8.7-19.1 s; held at
+  the threshold the
   route changed path once in 90 s; both paths bad, the traffic on the better
   one and following it when the two swapped.
 
