@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.156.16 - Paths chosen by measured link quality
+
+### Added
+
 - **Paths chosen by measured link quality**
   ([#630](https://github.com/andrediashexa/hexarouting/issues/630)). Under
   `interface tun<n>`: `quality probe stamp|icmp [destination <address>]`,
@@ -113,8 +119,6 @@ version has a chance of seeing it.
   the threshold the
   route changed path once in 90 s; both paths bad, the traffic on the better
   one and following it when the two swapped.
-
-### Fixed
 
 ## 0.156.15 - A PPPoE session's interface stays out of the running configuration
 
