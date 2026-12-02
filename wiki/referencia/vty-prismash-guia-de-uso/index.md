@@ -286,6 +286,7 @@ Nada do que você digita chega a um shell: a caixa monta a lista de argumentos e
 | `interface tun<n>` com `tunnel mode wireguard` — túnel cifrado: chaves, peer, keepalive | [Túneis WireGuard](/s/wiki/doc/tuneis-wireguard-DPuWoBURox) |
 | `interface tun<n>` com `tunnel mode ipsec` — túnel IKEv2 para outros fabricantes: chaves, certificados, propostas | [Túneis IPsec](/s/wiki/doc/tuneis-ipsec-dtBd8shjfW) |
 | `router bgp` com `bgp listen range` — hub e filiais do SD-WAN, BFD, dois hubs e a política contra vazamento | [SD-WAN: hub e filiais com BGP](/s/wiki/doc/sd-wan-hub-e-filiais-com-bgp-h51eoJcmc2) |
+| `quality` em `interface tun<n>` — mede perda, latência e jitter e rebaixa o caminho ruim no BGP | [SD-WAN: escolha de caminho pela qualidade do link](/s/wiki/doc/sd-wan-escolha-de-caminho-pela-qualidade-do-link-kT0Hu3ukIi) |
 | `router static` | entra no bloco das rotas estáticas |
 | `router bgp <AS>` / `router ospf [vrf <nome>]` / `router ospf6` / `router isis <nome>` | protocolos de roteamento (FRR) |
 | `rpki`  | validação de origem: os caches que esta caixa consulta |
