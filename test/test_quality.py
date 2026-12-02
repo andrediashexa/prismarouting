@@ -261,6 +261,10 @@ ff = Q.figures(rr, now)
 check(ff["fwd_loss"] == 20.0 and ff["bwd_loss"] == 12.5,
       f"forward 2 of 10, backward 1 of 8 ({ff['fwd_loss']}, "
       f"{ff['bwd_loss']})")
+wrap = {65535: {"t1": now - 3.0, "t4": now - 2.99},
+        0: {"t1": now - 2.9, "t4": now - 2.87}}
+check(Q.figures(wrap, now)["jitter"] == 20.0,
+      "a wrapped ICMP sequence is read in the order sent")
 check(Q._mean_step([1, 3, 2]) == 1.5 and Q._mean_step([5]) == 0.0,
       "_mean_step")
 
