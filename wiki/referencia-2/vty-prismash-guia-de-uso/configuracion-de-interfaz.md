@@ -139,6 +139,7 @@ prisma> show dhcp client
 
 `show interface <nombre>` muestra la concesión en una línea `dhcp`, y `show log kind dhcp` registra una concesión obtenida, una dirección cambiada, una concesión perdida y los túneles que siguieron el cambio.
 
+
 :::info
 **No hay cliente PPPoE.** El dataplane trae solo el lado servidor de PPPoE, y este toma el PPPoE de todos los puertos del equipo. Medido: ninguna petición de un cliente PPPoE en Linux salió del equipo mientras el servidor estaba cargado, y aun sin él la sesión quedó solo en Linux, fuera del camino por donde pasa el tráfico. `ipv4 address pppoe` se rechaza en el `commit check`, con ese motivo:
 
@@ -151,6 +152,7 @@ error: ipv4 address pppoe is refused
 ```
 
 En un enlace PPPoE, ponga un módem o un router delante del equipo y tome la dirección de él por DHCP.
+
 :::
 
 ## El nombre con el que el enrutamiento ve el puerto

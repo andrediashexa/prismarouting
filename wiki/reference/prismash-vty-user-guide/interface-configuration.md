@@ -24,7 +24,7 @@ Changing an interface requires the **administrator** capability. The exception i
 | `ipv4 address` | `<prefix>` | IPv4 address; can repeat |
 | `ipv6 address` | `<prefix>` | IPv6 address; can repeat |
 | `no ipv4 address` | `<prefix>` | removes **one** address, without touching the others |
-| `ipv4 address dhcp` |           | the IPv4 address, the default route and the DNS servers come from a DHCP lease; see *Address by DHCP* below |
+| `ipv4 address dhcp` |          | the IPv4 address, the default route and the DNS servers come from a DHCP lease; see *Address by DHCP* below |
 | `dhcp default-route distance` | `<1-255>` | the distance of the default route the lease gives; without it, 254 |
 | `mtu`   | `<576-9216>` | MTU, on the interface and on its Linux pair; without it, 1500 |
 | `linux-name` | `<name>` | **another** name by which routing and `ip` see this interface; without it, every interface already enters Linux with its own name |
@@ -139,6 +139,7 @@ prisma> show dhcp client
 
 `show interface <name>` shows the lease on a `dhcp` row, and `show log kind dhcp` records a lease taken, an address changed, a lease lost and the tunnels that followed the change.
 
+
 :::info
 **There is no PPPoE client.** The dataplane carries only the server side of PPPoE, and it takes PPPoE from every port of the box. Measured: no request from a PPPoE client in Linux left the box while the server was loaded, and even without it the session stayed in Linux alone, off the path traffic takes. `ipv4 address pppoe` is refused at `commit check`, with that reason:
 
@@ -151,6 +152,7 @@ error: ipv4 address pppoe is refused
 ```
 
 On a PPPoE link, put a modem or a router in front of the box and take the address from it by DHCP.
+
 :::
 
 ## The name by which routing sees the port
