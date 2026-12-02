@@ -77,6 +77,18 @@ version has a chance of seeing it.
 
 ### Added
 
+- **SD-WAN on the medium.** The 0.156.9-0.156.16 patches delivered SD-WAN
+  to installed boxes through the upgrade artifact, which carries the
+  container images; what only the medium carries comes now. The medium's host
+  packages gain `vpp-crypto-engines`, so a box with no container images, on
+  the host's `vpp.service`, forwards WireGuard and ESP (with `sw_scheduler`
+  alone it forwarded nothing, #625); the `prisma-ike` image travels in the
+  medium's images like the others; and `install.sh` makes the directories
+  the IKE container mounts (`/etc/prisma-routing/ike` and its `x509`,
+  `x509ca` and `private`, group-writable for the VTY), which
+  `appliance/upgrade` made since 0.156.12 because a patch may not change
+  `install.sh`.
+
 ### Fixed
 
 ## 0.156.18 - The medium's first boot keeps its memory
