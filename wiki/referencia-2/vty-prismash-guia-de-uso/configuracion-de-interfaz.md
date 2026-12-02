@@ -44,6 +44,7 @@ Modificar una interfaz exige la capacidad de **administrador**. La excepción es
 | `no vrrp` | `<1-255>` | quita el router virtual completo de esta interfaz |
 | `member`, `lacp`, `load-balance` |           | solo en un bundle `ae<n>`; vea *Bundles LACP* más abajo |
 | `tunnel mode`, `tunnel source`, `tunnel destination`, `tunnel underlay vrf` |           | solo en un túnel `tun<n>`; vea *Túneles GRE e IPIP* más abajo |
+| `quality probe`, `quality threshold`, `quality hold`, `quality hysteresis` |           | solo en un túnel `tun<n>`: mide el túnel como camino y lo degrada cuando está mal; vea *SD-WAN: selección de camino por calidad del enlace* |
 | `tcp-mss` | `<536-9000>` | baja el MSS de toda conexión TCP que cruza la interfaz, en los dos sentidos; el IPv6 queda 20 por debajo. `no tcp-mss` lo quita |
 | `ip ospf ...`, `ipv6 ospf6 ...` |           | OSPF y OSPFv3 en esta interfaz; vea *OSPF e IS-IS en la interfaz* más abajo |
 | `ip router isis`, `ipv6 router isis` | `<instancia>` | IS-IS en esta interfaz, para IPv4 y para IPv6 |

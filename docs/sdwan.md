@@ -21,7 +21,13 @@ second - with the policy that keeps overlay and underlay apart. A branch's
 WANs take their addresses by DHCP, ranked by a distance, and its tunnels
 follow an address that changes (0.156.14,
 [#631](https://github.com/andrediashexa/hexarouting/issues/631), section
-2.3); a PPPoE client was measured and refused. Prisma Routing will connect a company's headquarters and branches
+2.3); a PPPoE client was measured and refused. **Path
+selection by measured quality** followed in 0.156.15
+([#630](https://github.com/andrediashexa/hexarouting/issues/630), section 6):
+STAMP between Prisma boxes and ICMP toward third parties, a path past its
+thresholds for the hold time demoted by local preference, AS-path prepend
+and the graceful-shutdown community, through FRR route-maps the box makes.
+Prisma Routing will connect a company's headquarters and branches
 with **route-based IPsec IKEv2** (any vendor) and **WireGuard**, run **eBGP**
 inside the tunnels with BFD, and move traffic off a link whose measured loss,
 latency or jitter breaks a threshold. Each box is configured on its own; there
@@ -787,6 +793,38 @@ flowchart LR
   application is **out of scope**: it needs the deep packet inspection that
   [roadmap.md](roadmap.md) section 4 refuses.
 
+### 6.1 As built in 0.156.15 ([#630](https://github.com/andrediashexa/hexarouting/issues/630))
+
+docs/routing.md, *A path chosen by its measured quality*, has the statements,
+the screens and the lab's table; this is the design and why.
+
+| Question | Decided | Why, measured |
+|---|---|---|
+| Where the prober runs | A process on the host (`prismash --watch-quality`, a child of the watcher of events), sending through each tunnel's linux_cp pair, receive times the kernel's | Against VPP's own `ping` over the same tunnel, the probe through the pair read 0.8 to 2.0 ms more on the shared lab host - the punt into Linux and back at both ends - against thresholds of tens of ms; 1.0 % of a core for three paths at 10 probes a second. A dataplane node would be C, a graph node and a clock source to maintain for that millisecond. A child of the existing watcher, not a unit of its own: a patch release cannot install a unit on a box it upgrades without changing the medium's installer |
+| What is measured | Loss, the mean round trip and the mean difference between consecutive round trips over the last 5 s of probes every 100 ms; STAMP adds each direction's loss and jitter | 50 probes a window: one lost is 2 %. One-way delay is not shown - it needs the clocks agreed to better than the delay - but one-way jitter is, since the difference of two one-way delays cancels the offset |
+| Answering third parties' STAMP and TWAMP Light | **Yes, on a tunnel, and nowhere else**: a reflector on UDP 862 of every tunnel's Linux side, unauthenticated mode | A Prisma far end is then measured whether or not it measures back, and a third party that speaks either is answered (TWAMP Light's unauthenticated packet is STAMP's). Never on a WAN: a reflector there would answer the internet |
+| Hold and hysteresis | Per path: `quality hold` (default 10 s), `quality hysteresis` (default 20 %) | Held at the threshold for 90 s (the figure over it 95 times and under it 85), the route changed path once; with neither (the lab's off run), 7 times |
+| The action | BGP: the routes learned over a demoted path take local-preference 99, 98, ... by its place in the order of demoted paths; what is announced over it is prepended (once, twice, ...) and carries `65535:0`, RFC 8326's GRACEFUL_SHUTDOWN | Under the default 100, so a good path wins and among bad ones the best; with every path bad the traffic stays on the best one (measured, the branch's LAN reached the hub's 5/5 with both paths bad). FRR lowers a route carrying `65535:0` from an eBGP neighbour to local-preference 0 by itself (measured), and other vendors with one line of policy; a far end that ignores it sees the longer path |
+| How it reaches FRR | Route-maps the box makes, named `PQ-`: `PQ-IN`, called by a first clause of every import map, holds `match peer` and `set local-preference` per neighbour over a demoted path; a named neighbour over a demoted path gets its own export map, `PQ-OUT-<address>`, calling the export it had and then prepending | FRR 10.7.1 measured: `match peer` on an export did not match the neighbour the route is sent to, so the outbound half is per neighbour; the call comes before the prepend because a branch's export that accepts only `as-path ^$` (5.1) rejected the branch's own LAN otherwise. Changes applied with `clear bgp ... soft in`: 0.6 s, against up to 3.8 s waiting for FRR's route-map delay timer |
+| Visible | `show tunnel`, `show quality`, `show bgp` (the local preference), FRR's `show route-map PQ-IN`, `show log kind quality`, `prPathQualityTable`, `ListTunnels` | The reason is the figure and the threshold: "latency 92.6 ms over 60 ms" |
+| Persistence | The statements in the configuration; the demotions in `/run` only. A commit's reload carries them, a restarted prober keeps them, a reboot measures every path afresh from good | A demotion is a measurement: `save` never writes one |
+
+**What it does not do.** A hub that accepts its branches from a listen range
+cannot prepend toward one of them - FRR has no per-neighbour statement for a
+dynamic neighbour - so it steers what it sends by what it learns, and the
+branch's own prober steers what the hub sends back (each end chooses its own
+outbound path, as planned). **A third party that ignores the community and
+the prepend MAY return traffic by the demoted path**; a third-party branch
+measured by ICMP is demoted on this box's side only. Steering by prefix or
+DSCP was not built: `abf` remains in the image for it.
+
+Measured, `lab/sdwan-quality.sh` (docs/routing.md has the table): with a hold
+of 5 s, +80 ms on one WAN moved the traffic in 10.7 s - 4.8 s for the 5 s
+window's figure to cross 60 ms, the hold, and 0.9 s for FRR and the FIB - and
+back 9.6 s after the WAN recovered; 10 % loss moved it in 19.1 s (the 5 s
+figure of 10 % loss dips under 5 % and the hold restarts); two bad paths
+whose order swapped, 10.2 s.
+
 ## 7. What every part must carry
 
 These bind each sub-issue and are not a phase of their own.
@@ -818,7 +856,7 @@ These bind each sub-issue and are not a phase of their own.
 | 3 | [#627](https://github.com/andrediashexa/hexarouting/issues/627) | WireGuard - **delivered in 0.156.11** (`tunnel mode wireguard`, one peer per tunnel, keys made on the box and masked everywhere, the handshake on `show tunnel`, SNMP and the API; `vpp-crypto-engines` in the dataplane image; docs/routing.md, *WireGuard*) | 2 |
 | 4 | [#628](https://github.com/andrediashexa/hexarouting/issues/628) | IPsec IKEv2 - **delivered in 0.156.12** (`tunnel mode ipsec`, and `tunnel protection ipsec` on GRE; strongSwan in the `prisma-ike` container, its SAs mirrored into the dataplane by `src/ike/ikesync.py`, section 2.2; PSK made on the box or certificates imported into a store outside the configuration; weak suites refused; `show tunnel`, `show ipsec`, `show log`, `prIpsecTunnelTable` and `ListTunnels`; docs/routing.md, *IPsec*) | 2 |
 | 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs - **delivered in 0.156.13** (`bgp listen range` and `bgp listen limit` on the hub; the design, the anti-leak policy and the failover times in section 5.1; `lab/sdwan-hubs.sh`) | 3 or 4 |
-| 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality | 5 |
+| 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality - **delivered in 0.156.15** (`quality probe stamp\|icmp`, thresholds, hold and hysteresis under `interface tun<n>`; a STAMP reflector on every tunnel; demotion by local preference, prepend and `65535:0` through `PQ-` route-maps; `show quality`, `show tunnel`, `show log`, `prPathQualityTable`, `ListTunnels`; section 6.1, `lab/sdwan-quality.sh`) | 5 |
 | 7 | [#631](https://github.com/andrediashexa/hexarouting/issues/631) | DHCP client; PPPoE client study - **delivered in 0.156.14** (`ipv4 address dhcp` with `dhcp default-route distance`, `tunnel source <interface>` followed by the host's watcher, `show dhcp client`; a PPPoE client measured and refused, section 2.3; docs/routing.md, *A branch's WAN*) | 1 |
 
 ```mermaid

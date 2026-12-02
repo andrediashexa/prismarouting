@@ -219,3 +219,4 @@ Supported over GRE, IPIP and IPsec tunnels, point-to-point. **Over WireGuard it 
 * [GRE and IPIP tunnels](/s/wiki-en/doc/gre-and-ipip-tunnels-HVTdzZtzsV) — the tunnels and the underlay VRF
 * [WireGuard tunnels](/s/wiki-en/doc/wireguard-tunnels-XwOVnIMyo2) — the encrypted tunnel
 * [IPsec tunnels](/s/wiki-en/doc/ipsec-tunnels-ldcUgBR7wA) — the tunnel for a router of another vendor
+* *SD-WAN: path selection by link quality* — measuring each tunnel's loss, latency and jitter, and taking the traffic off a bad path
