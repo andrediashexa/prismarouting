@@ -4331,6 +4331,12 @@ def tunnel_source_held(cfg, tunnel: dict) -> bool:
     return False
 
 
+def quality_on(cfg) -> bool:
+    """Does `cfg` measure a path (#630)? While it does, every BGP import
+    map begins with the call of PQ-IN (quality.hook_lines)."""
+    return any(q.get("probe") for q in getattr(cfg, "quality", {}).values())
+
+
 def tunnel_lines(tunnel: dict) -> list:
     """The statements of `tunnel`, in the order a block carries them."""
     out = []
@@ -4893,6 +4899,11 @@ class Config:
         # candidate shows what was typed, and never in a running
         # configuration (pppoe_client_errors).
         self.pppoe_client: set = set()
+        # A tunnel's quality statements (#630), {tun<n>:
+        # quality.new_quality()'s shape}: how the path is probed and when
+        # it is demoted. Not the dataplane's: written for the prober at
+        # commit (quality.CONF_PATH) and read back from there.
+        self.quality: dict[str, dict] = {}
         # Virtual routers on an interface: name -> {vrid -> vr}, where a vr
         # is {"addresses": [...], "priority": int, "track": {ifname: dec}}.
         #
@@ -5133,6 +5144,9 @@ class Config:
             out.append(f" mtu {self.mtus[ifname]}")
         if ifname in self.tcp_mss:
             out.append(f" tcp-mss {self.tcp_mss[ifname]}")
+        if ifname in self.quality:
+            import quality as quality_mod
+            out += quality_mod.quality_lines(self.quality[ifname])
         if ifname in self.urpf:
             out.append(f" urpf {self.urpf[ifname]}")
         # The CGNAT role, on the interface it is a property of (#465). It sat
@@ -5308,7 +5322,7 @@ class Config:
                 | set(self.admin_down) | set(self.addresses) | set(self.vlans)
                 | set(self.vrfs) | set(self.macs) | set(self.linux_names)
                 | set(self.loopbacks) | set(self.bundles)
-                | set(self.tunnels) | set(self.tcp_mss) | set(self.dhcp)
+                | set(self.tunnels) | set(self.tcp_mss) | set(self.dhcp) | set(self.quality)
                 | self.pppoe_client
                 | set(self.ra_enabled) | set(self.pref64)
                 | set(self.vrrp) | set(self.interfaces) | self.declared)
@@ -5542,7 +5556,8 @@ class Config:
         out = copy.deepcopy(self)
         for d in (out.mtus, out.urpf, out.descriptions, out.addresses,
                   out.vlans, out.vrfs, out.macs, out.linux_names, out.pref64,
-                  out.vrrp, out.interfaces, out.tcp_mss, out.dhcp):
+                  out.vrrp, out.interfaces, out.tcp_mss, out.dhcp,
+                  out.quality):
             for name in [n for n in d if n in dep]:
                 del d[name]
         out.admin_down -= dep
@@ -6108,6 +6123,23 @@ class Config:
                             cfg.tunnels.setdefault(iface, new_tunnel()), w)
                         if why:
                             cfg.unknown.append((lineno, s, why))
+                elif _bw[:1] == ["quality"]:
+                    # A tunnel's path quality (#630), refused on any other
+                    # interface for the reason a tunnel's statements are.
+                    import quality as quality_mod
+                    if not _is_tunnel(iface):
+                        cfg.unknown.append(
+                            (lineno, s, "only a tun<n> tunnel takes quality "
+                                        "statements"))
+                    else:
+                        why = quality_mod.quality_statement(
+                            cfg.quality.setdefault(
+                                iface, quality_mod.new_quality()),
+                            _bw, neg=w[:1] == ["no"])
+                        if why:
+                            cfg.unknown.append((lineno, s, why))
+                        if not quality_mod.said(cfg.quality[iface]):
+                            cfg.quality.pop(iface, None)
                 elif w[0] == "tcp-mss" and len(w) == 2:
                     why = tcp_mss_error(w[1])
                     if why:
@@ -6973,7 +7005,8 @@ class Config:
         """
         for d in (self.addresses, self.mtus, self.urpf, self.descriptions,
                   self.interfaces, self.linux_names, self.tcp_mss, self.macs,
-                  self.vrfs, self.pref64, self.vrrp, self.dhcp):
+                  self.vrfs, self.pref64, self.vrrp, self.dhcp,
+                  self.quality):
             d.pop(name, None)
         for st in (self.admin_down, self.ra_enabled, self.declared,
                    self.soft_pairs, self.pppoe_client):
@@ -7300,6 +7333,14 @@ class Config:
             # Where each tunnel's source follows (#631), written whole.
             "tunnel_sources_changed": tunnel_sources(self.tunnels)
             != tunnel_sources(other.tunnels),
+            # A tunnel's quality statements (#630): the prober's file,
+            # written whole when they changed or a tunnel came or went.
+            "quality_changed": (self.quality != other.quality
+                                or set(self.tunnels) != set(other.tunnels)
+                                or {k: self.addresses.get(k) for k in
+                                    other.quality}
+                                != {k: other.addresses.get(k) for k in
+                                    other.quality}),
             "lcp_set": lcp_set,
             "lcp_del": lcp_del,
             "subif_add": subif_add,
@@ -7322,6 +7363,9 @@ class Config:
             # so a change to it is a reload like any other (#458).
             "routing_changed": (self.routing != other.routing
                                 or self.policy != other.policy
+                                # The PQ-IN hook in every import map (#630)
+                                # is there exactly while a path is measured.
+                                or quality_on(self) != quality_on(other)
                                 or with_pref64([], self)
                                 != with_pref64([], other)),
             "route_desc_changed": (self.static_descriptions

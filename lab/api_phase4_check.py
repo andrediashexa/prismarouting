@@ -279,7 +279,11 @@ def check_tunnel():
         (["interface tun7"], ["tunnel mode gre", "tunnel source 192.0.2.1",
                               "tunnel destination 192.0.2.2",
                               "tunnel underlay vrf 10",
-                              "ipv4 address 10.77.0.1/30"])], [mssreq])
+                              "ipv4 address 10.77.0.1/30",
+                              # #630: a measured path, read as fields.
+                              "quality probe stamp",
+                              "quality threshold loss 5 latency 60",
+                              "quality hold 5"])], [mssreq])
     try:
         tl = lines_of(text)
         tu = [x for x in t.tunnels if x.name == "tun7"]
@@ -301,6 +305,12 @@ def check_tunnel():
                 and "tcp-mss 1360" in tl and "tunnel mode gre" in tl,
             "ListTunnels answers from the dataplane: none here":
                 not any(x.name == "tun7" for x in listed.tunnels),
+            "TunnelConfig tun7: the measured path (#630), unset as -1 and 0":
+                bool(tu) and tu[0].quality_probe == "stamp"
+                and tu[0].quality_loss == 5 and tu[0].quality_latency == 60
+                and tu[0].quality_jitter == 0 and tu[0].quality_hold == 5
+                and tu[0].quality_hysteresis == -1
+                and "quality threshold loss 5 latency 60" in tl,
         }
         bad = [k for k, v in checks.items() if not v]
         result("phase4-tunnel", not bad, f"failed: {bad}" if bad else

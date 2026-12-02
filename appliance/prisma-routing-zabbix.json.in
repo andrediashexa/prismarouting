@@ -3745,6 +3745,162 @@
             ]
           },
           {
+            "uuid": "2a6c1925028744c083b9c97c25b25925",
+            "name": "Measured path discovery",
+            "type": "SNMP_AGENT",
+            "snmp_oid": "discovery[{#QUALITYTUNNEL},1.3.6.1.4.1.{$PRISMA.PEN}.1.23.3.1.2]",
+            "key": "prisma.quality.discovery",
+            "delay": "1h",
+            "item_prototypes": [
+              {
+                "uuid": "80d57623510946119ba765176e466365",
+                "name": "Path {#QUALITYTUNNEL}: state",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.23.3.1.4.{#SNMPINDEX}",
+                "key": "prisma.quality.state[{#SNMPINDEX}]",
+                "delay": "1m",
+                "history": "7d",
+                "value_type": "UNSIGNED",
+                "valuemap": {
+                  "name": "PRISMA-ROUTING-MIB::prPathQualityState"
+                },
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "tunnel"
+                  },
+                  {
+                    "tag": "tunnel",
+                    "value": "{#QUALITYTUNNEL}"
+                  }
+                ],
+                "trigger_prototypes": [
+                  {
+                    "uuid": "d924443fde3c44929e34420e0b8f061d",
+                    "expression": "last(/Prisma Routing by SNMP/prisma.quality.state[{#SNMPINDEX}])=2",
+                    "name": "Prisma Routing: path {#QUALITYTUNNEL} is demoted",
+                    "priority": "WARNING",
+                    "description": "Its loss, latency or jitter stayed past a threshold for the hold time; the routes over it lost preference. Its reason item says which.",
+                    "tags": [
+                      {
+                        "tag": "scope",
+                        "value": "performance"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "uuid": "99a82abe95f74e2ab6ae86e5c01d3ed2",
+                "name": "Path {#QUALITYTUNNEL}: loss",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.23.3.1.5.{#SNMPINDEX}",
+                "key": "prisma.quality.loss[{#SNMPINDEX}]",
+                "delay": "1m",
+                "history": "7d",
+                "value_type": "FLOAT",
+                "units": "%",
+                "preprocessing": [
+                  {
+                    "type": "MULTIPLIER",
+                    "parameters": [
+                      "0.1"
+                    ]
+                  }
+                ],
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "tunnel"
+                  },
+                  {
+                    "tag": "tunnel",
+                    "value": "{#QUALITYTUNNEL}"
+                  }
+                ]
+              },
+              {
+                "uuid": "b11c7e8d48fe448d97b43e1d30d6bf53",
+                "name": "Path {#QUALITYTUNNEL}: latency",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.23.3.1.6.{#SNMPINDEX}",
+                "key": "prisma.quality.latency[{#SNMPINDEX}]",
+                "delay": "1m",
+                "history": "7d",
+                "value_type": "FLOAT",
+                "units": "s",
+                "preprocessing": [
+                  {
+                    "type": "MULTIPLIER",
+                    "parameters": [
+                      "0.000001"
+                    ]
+                  }
+                ],
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "tunnel"
+                  },
+                  {
+                    "tag": "tunnel",
+                    "value": "{#QUALITYTUNNEL}"
+                  }
+                ]
+              },
+              {
+                "uuid": "b5db41a4d1ea417f87a7462727b50614",
+                "name": "Path {#QUALITYTUNNEL}: jitter",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.23.3.1.7.{#SNMPINDEX}",
+                "key": "prisma.quality.jitter[{#SNMPINDEX}]",
+                "delay": "1m",
+                "history": "7d",
+                "value_type": "FLOAT",
+                "units": "s",
+                "preprocessing": [
+                  {
+                    "type": "MULTIPLIER",
+                    "parameters": [
+                      "0.000001"
+                    ]
+                  }
+                ],
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "tunnel"
+                  },
+                  {
+                    "tag": "tunnel",
+                    "value": "{#QUALITYTUNNEL}"
+                  }
+                ]
+              },
+              {
+                "uuid": "f5a43439208d49eaaf6c64c70f13779f",
+                "name": "Path {#QUALITYTUNNEL}: reason",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.23.3.1.10.{#SNMPINDEX}",
+                "key": "prisma.quality.reason[{#SNMPINDEX}]",
+                "delay": "5m",
+                "history": "7d",
+                "trends": "0",
+                "value_type": "CHAR",
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "tunnel"
+                  },
+                  {
+                    "tag": "tunnel",
+                    "value": "{#QUALITYTUNNEL}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
             "uuid": "5f1d336e4b7d42689742e93ccf57c366",
             "name": "PPPoE RADIUS server discovery",
             "type": "SNMP_AGENT",
@@ -5757,6 +5913,24 @@
               {
                 "value": "4",
                 "newvalue": "other"
+              }
+            ]
+          },
+          {
+            "uuid": "59d194a3ae0440199c2b4c6fe44492e3",
+            "name": "PRISMA-ROUTING-MIB::prPathQualityState",
+            "mappings": [
+              {
+                "value": "1",
+                "newvalue": "good"
+              },
+              {
+                "value": "2",
+                "newvalue": "demoted"
+              },
+              {
+                "value": "3",
+                "newvalue": "measuring"
               }
             ]
           },

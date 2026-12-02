@@ -217,6 +217,10 @@ class Values:
             # #628: the IPsec tunnels, off the IKE daemon's sas.json (no key
             # is in it; 0644 in a 0755 directory, so Debian-snmp reads it).
             "ipsec": ipsec_rows(read_ike_state(), time.time()),
+            # #630: the measured paths, off the prober's own state file
+            # (0644 under /run/prisma-routing, as sas.json is).
+            "quality": quality_rows(read_ike_state(QUALITY_STATE),
+                                    time.time()),
             # #631: a leased address is ipAddressOrigin dhcp, not manual.
             "ip": ip_rows(prefixes, if_indexes(sorted(prefixes)),
                           parse_dhcp_leased(vppctl("show dhcp client") or "")),
@@ -516,6 +520,19 @@ def more_rows(base, extra):
                           (12, "integer", "failure_age")):
         for n, r in enumerate(extra.get("ipsec", []), 1):
             out.append((f"{base}.23.2.1.{col}.{n}", typ, r[key]))
+    for col, typ, key in ((2, "string", "interface"),
+                          (3, "integer", "probe"),
+                          (4, "integer", "state"),
+                          (5, "integer", "loss"),
+                          (6, "integer", "latency"),
+                          (7, "integer", "jitter"),
+                          (8, "integer", "out_loss"),
+                          (9, "integer", "back_loss"),
+                          (10, "string", "reason"),
+                          (11, "gauge", "local_pref"),
+                          (12, "integer", "age")):
+        for n, r in enumerate(extra.get("quality", []), 1):
+            out.append((f"{base}.23.3.1.{col}.{n}", typ, r[key]))
     ident = extra.get("identity")
     if ident is not None:
         out += [(f"{base}.15.1.0", "gauge", ident["entries"]),
@@ -537,7 +554,8 @@ IKE_STATES = {"ESTABLISHED": 1, "CONNECTING": 2, "": 3}
 
 
 def read_ike_state(path=None):
-    """sas.json as a dict, {} when there is none or it is not JSON."""
+    """sas.json - or another daemon's JSON state, the path prober's (#630)
+    - as a dict, {} when there is none or it is not JSON."""
     import json
     try:
         with open(path or IKE_STATE) as f:
@@ -578,6 +596,54 @@ def ipsec_rows(state, now):
             "out_packets": sum(int(c.get("packets_out", 0)) for c in sas),
             "failure": f.get("text", ""),
             "failure_age": int(now - f["t"]) if f.get("t") else -1})
+    return rows
+
+
+#: The path prober's account of the measured paths (#630), written by
+#: `prismash --watch-quality` on the host.
+QUALITY_STATE = os.environ.get("PRISMA_QUALITY_STATE",
+                               "/run/prisma-routing/quality.json")
+#: A state older than this is a prober that stopped: no row is served.
+QUALITY_STALE = 10
+#: prPathQualityState's and prPathQualityProbe's numbers.
+QUALITY_STATES = {"good": 1, "demoted": 2, "measuring": 3}
+QUALITY_PROBES = {"stamp": 1, "icmp": 2}
+
+
+def scaled(v, by):
+    """A figure times `by`, as an integer; -1 for one not measured."""
+    return -1 if v is None else int(round(float(v) * by))
+
+
+def quality_rows(state, now):
+    """
+    [{interface, probe, state, loss, latency, jitter, out_loss, back_loss,
+    reason, local_pref, age}] for prPathQualityTable (#630), one per
+    measured path sorted by name. Loss in tenths of a percent, latency and
+    jitter in microseconds, -1 for a figure not measured (no reply yet, or
+    a one-way loss ICMP cannot give). A stale or missing state serves no
+    row: a prober that stopped must not read as paths that are fine.
+    """
+    if not state or now - float(state.get("at", 0)) > QUALITY_STALE:
+        return []
+    rows = []
+    for name in sorted(state.get("paths") or {},
+                       key=lambda n: int(n[3:]) if n[3:].isdigit() else 0):
+        p = state["paths"][name]
+        f = p.get("figures") or {}
+        rows.append({
+            "interface": name,
+            "probe": QUALITY_PROBES.get(p.get("by", ""), 3),
+            "state": QUALITY_STATES.get(p.get("status", ""), 3),
+            "loss": scaled(f.get("loss"), 10),
+            "latency": scaled(f.get("latency"), 1000),
+            "jitter": scaled(f.get("jitter"), 1000),
+            "out_loss": scaled(f.get("fwd_loss"), 10),
+            "back_loss": scaled(f.get("bwd_loss"), 10),
+            "reason": p.get("reason", ""),
+            "local_pref": int((p.get("action") or {})
+                              .get("local_preference") or 0),
+            "age": int(p.get("age") or 0)})
     return rows
 
 

@@ -214,6 +214,8 @@ OPERATIONAL_RULES = [
     # #631: each lease is ListInterfaces' Interface.dhcp.
     (["show", "dhcp", "client"], "typed", "OperationalService.ListInterfaces",
      "Interface.dhcp, the lease (#631)"),
+    # #630: the measured paths are ListTunnels' quality_* fields.
+    (["show", "quality"], "typed", "OperationalService.ListTunnels", "#630"),
     # #628: the IPsec tunnels' IKE and CHILD SAs are ListTunnels' fields;
     # the certificate store has its own three.
     (["show", "ipsec", "pki"], "typed", "OperationalService.ListIpsecPki",
@@ -454,7 +456,9 @@ TYPED_PHASE4 = {
                            ("load-balance", "bundles", False)),
     # #626: a tunnel's own statements, area tunnels (TunnelConfig).
     "interface (tunnel)": (("vrrp", "vrrp", False),
-                           ("tunnel", "tunnels", False)),
+                           ("tunnel", "tunnels", False),
+                           # #630: TunnelConfig.quality_*.
+                           ("quality", "tunnels", False)),
 }
 #: An area added after phase 4, and the release it was first read in.
 PHASE4_SINCE = {"tunnels": "0.156.10"}

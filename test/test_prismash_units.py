@@ -11354,5 +11354,125 @@ check(prismash.tunnel_source_row({"source": "192.0.2.1"}) == "192.0.2.1"
 os.unlink(_wan.WAN_PATH)
 ok("a branch's WAN: lease, route, resolvers, events, follow")
 
+print("\n=== a measured path (#630): commit check, the prober's file, the child ===")
+import quality as _q  # noqa: E402
+_qtmp = tempfile.mkdtemp()
+_qold = _q.CONF_PATH
+_q.CONF_PATH = os.path.join(_qtmp, "quality.json")
+_qcfg = _config.Config.parse("""interface tun0
+ tunnel mode gre
+ tunnel source 192.0.2.1
+ tunnel destination 192.0.2.2
+ ipv4 address 10.255.1.2/30
+ quality probe stamp
+ quality threshold latency 60
+ exit
+""")
+_sh = shell()
+check(_sh.write_quality(_qcfg) is True
+      and _q.read_conf()["paths"]["tun0"]["destination"] == "10.255.1.1",
+      "write_quality: the prober's file, with the far end of the /30")
+_q.CONF_PATH = os.path.join(_qtmp, "no-dir", "quality.json")
+rv, text = driven(lambda: _sh.write_quality(_qcfg))
+check(rv is False and "the measured paths could not be kept" in text,
+      f"write_quality: a file that cannot be written is said: {text!r}")
+check(_sh.write_quality(_config.Config.parse("")) is True,
+      "write_quality: nothing measured and no file: nothing written")
+_q.CONF_PATH = _qold
+_qcfg.routing = ["router bgp 65000", " neighbor 10.255.1.1 remote-as 65001",
+                 "exit"]
+rv, text = driven(lambda: _sh.check_quality(_qcfg))
+check(rv is True and "warning: neighbor 10.255.1.1: no import policy" in text
+      and "over a measured path" in text,
+      f"check_quality: a session with no import map is warned: {text!r}")
+_qcfg.routing = ["router bgp 65000", " neighbor 10.255.1.1 remote-as 65001",
+                 " address-family ipv4 unicast",
+                 "  neighbor 10.255.1.1 route-map PO-IN-IN in",
+                 " exit-address-family", "exit"]
+rv, text = driven(lambda: _sh.check_quality(_qcfg))
+check(rv is True and text == "", f"and not with one: {text!r}")
+_qbad = _config.Config.parse("""interface tun0
+ tunnel mode gre
+ tunnel source 192.0.2.1
+ tunnel destination 192.0.2.2
+ ipv4 address 10.255.1.2/24
+ quality probe icmp
+ exit
+""")
+rv, text = driven(lambda: _sh.check_quality(_qbad))
+check(rv is False and "interface tun0: no address to probe" in text,
+      f"check_quality: a /24 with no destination is refused: {text!r}")
+
+
+class _Proc:
+    def __init__(self, rc=None):
+        self.rc, self.stopped = rc, False
+
+    def poll(self):
+        return self.rc
+
+    def terminate(self):
+        self.stopped = True
+
+
+_started = []
+
+
+def _popen(argv, stdin=None):
+    _started.append(argv)
+    return _Proc()
+
+
+_none = {"paths": {}}
+p0 = _sh.quality_child(None, ["lo", "eth0"], _none, _popen)
+check(p0 is None and not _started, "quality_child: no tunnel, no prober")
+p1 = _sh.quality_child(None, ["tun0"], _none, _popen)
+check(p1 is not None and _started[-1][-1] == "--watch-quality",
+      f"quality_child: a tunnel device starts it: {_started}")
+check(_sh.quality_child(p1, ["tun0"], _none, _popen) is p1
+      and len(_started) == 1, "quality_child: a running one is kept")
+p2 = _sh.quality_child(_Proc(rc=1), ["tun0"], _none, _popen)
+check(p2 is not None and len(_started) == 2, "quality_child: an exited one is "
+                                             "started again")
+check(_sh.quality_child(p2, [], _none, _popen) is None and p2.stopped,
+      "quality_child: the last tunnel gone, it is stopped")
+
+
+def _nopopen(argv, stdin=None):
+    raise OSError("no python")
+
+
+rv, text = driven(lambda: _sh.quality_child(None, ["tun0"], _none, _nopopen))
+check(rv is None, "quality_child: a start that fails is no prober")
+_qp = []
+
+
+class _FakeProber:
+    def __init__(self, frr, record=None):
+        _qp.append((frr, record))
+
+    def run(self, once=False):
+        _qp.append(once)
+
+
+_qold_p = _q.Prober
+_q.Prober = _FakeProber
+try:
+    _sh.watch_quality(once=True)
+finally:
+    _q.Prober = _qold_p
+check(_qp and _qp[-1] is True and _qp[0][0] == _sh.frr._exec,
+      f"watch_quality: the prober over this VTY's vtysh: {_qp}")
+_q.CONF_PATH = os.path.join(_qtmp, "quality.json")
+_qsold = _q.STATE_PATH
+_q.STATE_PATH = os.path.join(_qtmp, "none.json")
+rv, text = driven(lambda: _sh.show_quality())
+check("tun0    stamp" in text and "prober: no prober has written" in text,
+      f"show_quality: the measured path, and a prober that is not there: "
+      f"{text!r}")
+_q.CONF_PATH, _q.STATE_PATH = _qold, _qsold
+ok("a measured path is checked, written for the prober, and probed by a "
+   "child of the watcher")
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)

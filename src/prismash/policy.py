@@ -1127,7 +1127,8 @@ def _family(network):
     return "ipv6" if ":" in network else "ip"
 
 
-def compile_policy(pol, policy, direction, sub=False, inverted=False):
+def compile_policy(pol, policy, direction, sub=False, inverted=False,
+                   hook=False):
     """
     The FRR statements that make `policy` in `direction`: its generated
     lists, then its route-map, then the Junos default. Nothing that another
@@ -1145,6 +1146,13 @@ def compile_policy(pol, policy, direction, sub=False, inverted=False):
     same, with every decision the other way - an accept term a deny
     clause, a reject term a permit that ends the map, both defaults
     reversed - and a term that decides nothing as it was, sets and all.
+
+    `hook` (#630): on a box that measures a path, a BGP neighbour's import
+    map begins with a clause that calls the prober's PQ-IN and goes on to
+    the terms (quality.hook_lines) - FRR's `match peer` in PQ-IN is what
+    lowers the preference of the routes learned over a demoted path, and a
+    map can be applied once per neighbour. At sequence 1, under every
+    term's (10 and up), so clause_owner() reads it as no term's.
     """
     names = chain(policy)
     rmap = inverted_map_name(policy, direction) if inverted \
@@ -1156,6 +1164,9 @@ def compile_policy(pol, policy, direction, sub=False, inverted=False):
     # compiled into a clause FRR would evaluate against the wrong routes.
     origin = use_origin(direction)
     lists, clauses = [], []
+    if hook and direction == "import" and not sub and not inverted:
+        import quality
+        clauses += quality.hook_lines(rmap)
     for k, name in enumerate(names):
         offset = k * BLOCK if len(names) > 1 else 0
         # Where `then next policy` goes: the next policy's first clause, or
@@ -1424,11 +1435,12 @@ def _set_lines(pol, term, fam=None, direction="import"):
     return out
 
 
-def compile_all(pol, uses):
+def compile_all(pol, uses, hook=False):
     """
     Every FRR statement for `uses`, a set of (policy, direction): the
     community-lists a `delete` names, then each use compiled. Sorted by use,
-    so the same configuration always compiles to the same text.
+    so the same configuration always compiles to the same text. `hook`
+    is compile_policy()'s, for each neighbour's import map (#630).
     """
     out = []
     deleted = sorted({args[1] for terms in pol.statements.values()
@@ -1457,7 +1469,7 @@ def compile_all(pol, uses):
                    f"{PRIVATE_AS_REGEX}")
     for policy, direction, sub, inverted in compiled_maps(pol, uses):
         out += compile_policy(pol, policy, direction, sub=sub,
-                              inverted=inverted)
+                              inverted=inverted, hook=hook)
     if any(w == "next-hop" and a == ["discard"] for w, a in sets) and uses:
         out += list(DISCARD_ROUTES)
     # A policy used twice - imported on one session and exported on another,

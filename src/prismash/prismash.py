@@ -68,7 +68,7 @@ from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
                     _is_tunnel, new_tunnel, tunnel_statement, tunnel_error,
                     _tunnel_address, tunnel_source_held, tunnel_twins,
                     tunnel_overhead, TUNNEL_MODES, TUNNEL_ENCRYPTED,
-                    tunnel_encrypted,
+                    tunnel_encrypted, quality_on,
                     wireguard_far_end, WG_PORT_DEFAULT, WG_ALLOWED_DEFAULT,
                     ospf_on_interface,
                     TUNNEL_MAX, tcp_mss_error, IFACE_MSS_MIN, IFACE_MSS_MAX,
@@ -107,6 +107,7 @@ import eventfwd
 import aaa as aaa_mod
 import pppoe as pppoe_mod
 import pppoetrail
+import quality as quality_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
                     RESOLV_CONF, DNS_OWNED,
                     hostname_error, HOSTNAME_DEFAULT,
@@ -494,10 +495,12 @@ def strip_compiled(routing):
     """
     FRR's running routing without what the policy compiler emitted (#458):
     the PO- lists and every line of a PO- route-map. What is left is the
-    operator's, and the policy comes back from its own file.
+    operator's, and the policy comes back from its own file. Nor what the
+    path prober put there (#630, quality.strip_running): a demotion is a
+    measurement's, never a statement to save.
     """
     out, inside = [], False
-    for line in routing:
+    for line in quality_mod.strip_running(routing):
         s = line.strip()
         if inside:
             if s == "exit" and not line.startswith(" "):
@@ -1127,9 +1130,16 @@ def frr_lines(cfg):
 
 
 def compiled_lines(cfg):
-    """What the policy compiles to for the uses `cfg`'s routing makes."""
+    """
+    What the policy compiles to for the uses `cfg`'s routing makes - and,
+    on a box that measures a path (#630), PQ-IN's catch-all and the clause
+    in every import map that calls it (quality.py says why).
+    """
+    import quality
     pol, _ = policy_mod.parse(cfg.policy)
-    return policy_mod.compile_all(pol, policy_uses(cfg.routing))
+    on = quality_on(cfg)
+    return (quality.static_lines() if on else []) + policy_mod.compile_all(
+        pol, policy_uses(cfg.routing), hook=on)
 
 
 #: The routes zebra makes of an interface's own addresses, and learns from
@@ -2934,6 +2944,9 @@ SHOW = {
         "client": ("each lease: address, router, server, resolvers, expiry "
                    "and the distance of its default route",
                    {ARG_INTERFACE: ("only this interface", None)})}),
+    # #630: each measured path's figures and state.
+    "quality": ("measured paths: loss, latency, jitter, and whether each is "
+                "demoted and why", None),
     # #628: the IPsec tunnels' IKE and CHILD SAs, and the certificates.
     "ipsec": ("IPsec tunnels: each one's IKE SA, peer, SAs and last failure",
               {"pki": ("the certificates and CAs this box holds; never a "
@@ -3362,6 +3375,25 @@ INTERFACE_BLOCK = {
                                 "unset is everything", ARG_PREFIX46)}),
         "protection": ("protect a GRE tunnel with IPsec (transport mode)", {
             "ipsec": ("negotiated by IKEv2 as 'tunnel ipsec' says", None)})}),
+    # A tunnel's path quality (#630): how it is measured, and when the
+    # routes over it lose preference.
+    "quality": ("measure this tunnel as a path, and demote it when it is "
+                "bad", {
+        "probe": ("how: STAMP toward a Prisma, ICMP toward anybody else", {
+            "stamp": ("STAMP (RFC 8762): round trip and each direction",
+                      "[destination <A.B.C.D | X:X::X:X>]"),
+            "icmp": ("ICMP echo: round trip only, no one-way figure",
+                     "[destination <A.B.C.D | X:X::X:X>]")}),
+        "threshold": ("past which the path is bad; unset is measured only",
+                      "[loss <1-100>] [latency <1-60000>] "
+                      "[jitter <1-60000>]"),
+        "hold": ("seconds a path must stay bad, or good, before it moves; "
+                 f"unset is {quality_mod.HOLD_DEFAULT}",
+                 f"<0-{quality_mod.HOLD_MAX}>"),
+        "hysteresis": ("percent under each threshold a demoted path must "
+                       f"be to come back; unset is "
+                       f"{quality_mod.HYSTERESIS_DEFAULT}",
+                       f"<0-{quality_mod.HYSTERESIS_MAX}>")}),
     # Any interface's (#626): the clamp a tunnel needs, and a PPPoE or a
     # VLAN might.
     "tcp-mss": ("lower the MSS of TCP handshakes crossing this interface, "
@@ -3460,6 +3492,7 @@ INTERFACE_DATAPLANE = (
     ("lacp",),
     ("load-balance",),
     ("tunnel",),
+    ("quality",),
     ("tcp-mss",),
     ("dhcp",),
     ("cgnat",),
@@ -3507,7 +3540,7 @@ INTERFACE_BLOCK["no"] = ("remove a statement from this interface",
 #: statements (#455), which are refused there.
 BUNDLE_ONLY = ("member", "lacp", "load-balance")
 #: And a tunnel's (#626), offered on `interface tun<n>` alone.
-TUNNEL_ONLY = ("tunnel",)
+TUNNEL_ONLY = ("tunnel", "quality")
 
 
 def block_without(words):
@@ -4394,6 +4427,8 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "aaa_changed",
                # IPsec (#628): strongSwan's configuration and its keys.
                "ipsec_changed",
+               # A measured path (#630): what moves routing, like BGP's.
+               "quality_changed",
                "mtu_set", "mtu_del", "urpf_set", "urpf_del",
                "desc_set", "desc_del", "admin_down", "admin_up",
                "addr_add", "addr_del", "subif_add", "subif_del", "vrf_set",
@@ -9776,6 +9811,13 @@ class Frr:
         # would fail. It goes when FRR next starts (appliance/frr-entrypoint).
         if "agentx" not in lines and self.agentx_on():
             lines = ["agentx"] + list(lines)
+        # CARRIED, the path prober's demotions (#630): PQ-IN's entries and
+        # a demoted neighbour's PQ-OUT export are the prober's, and a reload
+        # that removed them would put the traffic back on a bad path until
+        # its next tick. Only while the configuration still measures a path.
+        if f"route-map {quality_mod.MAP_IN} permit {quality_mod.SEQ_LAST}" \
+                in lines:
+            lines = quality_mod.carry(lines, self.running())
         # Carried for the same reason as `agentx`, from the other side
         # (#516): the routing half never holds `hostname`, so frr-reload
         # would send `no hostname` for each line FRR shows, on every commit.
@@ -10863,6 +10905,10 @@ class Shell:
         # interface, from what the commit kept: the dataplane holds the
         # address it resolved to.
         self.read_wan_config(cfg)
+        # The measured paths (#630), from the file the commit wrote for the
+        # prober, for the tunnels the dataplane has.
+        cfg.quality = {n: q for n, q in quality_mod.statements_of(
+            quality_mod.read_conf()).items() if n in cfg.tunnels}
         cfg.admin_down = self.device_admin_down()
         cfg.ra_enabled = self.device_ra_enabled()
         cfg.vrrp = self.device_vrrp()
@@ -13900,6 +13946,74 @@ class Shell:
                         "this release carries the engines")
         return ok
 
+    def check_quality(self, target) -> bool:
+        """
+        `commit check`'s questions about the measured paths of `target`
+        (#630); False on a refusal. Refused: quality statements with no
+        probe, or a path with no address to probe or none to probe from
+        (quality.quality_error). Warned: a BGP neighbour inside a measured
+        tunnel's subnet with no import policy - the demotion lowers the
+        preference of what it learns through the import map's call of
+        PQ-IN, and a session with no import map has none.
+        """
+        ok = True
+        for ifname in sorted(target.quality):
+            if ifname not in target.tunnels:
+                continue
+            why = quality_mod.quality_error(
+                ifname, target.quality[ifname],
+                target.addresses.get(ifname, []))
+            if why:
+                self.err_prose(*why)
+                ok = False
+        if not ok or not quality_on(target):
+            return ok
+        nets = []
+        for ifname, q in sorted(target.quality.items()):
+            if q.get("probe"):
+                nets += [str(ipaddress.ip_interface(a).network)
+                         for a in target.addresses.get(ifname, [])]
+        imported = set()
+        for line in target.routing:
+            m = re.fullmatch(r"\s*neighbor (\S+) route-map PO-\S+-IN in",
+                             line)
+            if m:
+                imported.add(m.group(1))
+        for b in quality_mod.bgp_blocks(target.routing):
+            for peer in quality_mod.peers_over(nets, b["named"]):
+                if peer in imported or b["groups"].get(peer) in imported:
+                    continue
+                print(f"warning: neighbor {peer}: no import policy")
+                print_prose("it is over a measured path, and a demoted path "
+                            "lowers the preference of what it learns "
+                            "through the import map; give it 'neighbor ... "
+                            "import <policy>'")
+        return ok
+
+    def write_quality(self, target) -> bool:
+        """
+        The measured paths of `target` and its tunnels, for the prober
+        (#630, quality.CONF_PATH), under the configuration's umask - whole,
+        every commit that changed them.
+        """
+        data = quality_mod.conf_record(target.tunnels, target.quality,
+                                       target.addresses)
+        path = quality_mod.CONF_PATH
+        if not data["paths"] and not os.path.exists(path):
+            return True
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            tmp = path + ".new"
+            with open(tmp, "w") as f:
+                json.dump(data, f, indent=1, sort_keys=True)
+            os.replace(tmp, path)
+        except OSError as e:
+            self.err(f"the measured paths could not be kept: {e}")
+            return False
+        finally:
+            os.umask(old_umask)
+        return True
+
     def write_wireguard_endpoints(self, tunnels) -> bool:
         """
         The WireGuard tunnels' configured endpoints out of `tunnels` (the
@@ -14998,6 +15112,10 @@ class Shell:
                     self.err_prose(*_why)
                     ok = False
                 self.wan_warnings(target)
+                # A measured path (#630): what it is probed with, from and
+                # to; and the import policy the demotion goes through.
+                if not self.check_quality(target):
+                    ok = False
                 # And the LINUX side of a linux_cp pair the configuration
                 # creates, which is the third name in the same sentence and was
                 # the one still missing. `pairs` above is read from `show lcp`,
@@ -16879,6 +16997,11 @@ class Shell:
                 return False
         if d.get("dhcp_changed"):
             self.wan_sync(target)
+        # The prober's file (#630): which tunnels it answers STAMP on and
+        # which paths it measures, after FRR took the PQ-IN hook.
+        if d.get("quality_changed"):
+            if not self.write_quality(target):
+                return False
         return True
 
     def relay_pool_warnings(self, pools):
@@ -19136,8 +19259,14 @@ class Shell:
         # A branch's WAN (#631), every second between the ticks: a lease
         # that changes is followed within a second, not ten.
         wanst = {}
+        prober = None
         while True:
             t0 = time.time()
+            # The path prober (#630), a child of this watcher while the box
+            # has a tunnel: started, restarted when it exits, stopped when
+            # the last tunnel goes.
+            if not once:
+                prober = self.quality_child(prober)
             new, nxt = self.watch_tick(state, t0, force=once, run=run)
             for ev in new:
                 events.record(ev)
@@ -19164,6 +19293,56 @@ class Shell:
                 wanst = self.watch_wan(wanst)
                 if left <= eventfwd.FORWARD_EVERY:
                     break
+
+    def quality_child(self, proc, devices=None, conf=None,
+                      popen=subprocess.Popen):
+        """
+        The path prober's process (#630) as it should be after this tick:
+        `proc` (a Popen or None) kept while it runs and the box has a
+        tunnel device or a measured path, started when it should run and
+        does not - or exited - and stopped when nothing is left to answer
+        or measure. A child of the host's watcher rather than a unit of
+        its own: no unit to install on a box this release upgrades, and
+        systemd stops it with the watcher (one control group).
+        """
+        import socket as _s
+        if devices is None:
+            try:
+                devices = [n for _, n in _s.if_nameindex()]
+            except OSError:
+                devices = []
+        if conf is None:
+            conf = quality_mod.read_conf()
+        want = bool(quality_mod.tunnel_devices(devices) or conf["paths"])
+        alive = proc is not None and proc.poll() is None
+        if not want:
+            if alive:
+                proc.terminate()
+            return None
+        if alive:
+            return proc
+        try:
+            return popen([sys.executable, os.path.abspath(__file__),
+                          "--watch-quality"], stdin=subprocess.DEVNULL)
+        except OSError as e:
+            print(f"watch-events: the path prober did not start: {e}",
+                  file=sys.stderr)
+            return None
+
+    def watch_quality(self, once=False):
+        """
+        `prismash --watch-quality`: the path prober (#630,
+        quality.Prober), with vtysh as this VTY reaches it and the box's
+        record of events. At the default priority, not the watcher's
+        Nice=10: its send times are its own clock's.
+        """
+        try:
+            os.setpriority(os.PRIO_PROCESS, 0, 0)
+        except (OSError, AttributeError):
+            pass
+        prober = quality_mod.Prober(self.frr._exec, record=events.record)
+        prober.run(once=once)
+        return prober
 
     def watch_traps(self, before, after, now, send=None):
         """
@@ -21165,6 +21344,21 @@ class Shell:
                 self.candidate.tunnels.setdefault(iface, new_tunnel()), w)
             if why:
                 self.err_prose("tunnel: not taken", why)
+            return True
+        # A tunnel's path quality (#630): quality.quality_statement(), the
+        # reader a saved file goes through.
+        if iface and dp == "quality":
+            if not _is_tunnel(iface):
+                self.err("only a tun<n> tunnel takes quality statements")
+                return True
+            q = self.candidate.quality.setdefault(iface,
+                                                  quality_mod.new_quality())
+            why = quality_mod.quality_statement(q, w[1:] if neg else w,
+                                                neg=neg)
+            if why:
+                self.err_prose("quality: not taken", why)
+            if not quality_mod.said(q):
+                self.candidate.quality.pop(iface, None)
             return True
         if iface and dp == "tcp-mss":
             if neg:
@@ -24655,6 +24849,9 @@ class Shell:
         if line.split()[:2] == ["show", "tunnel"]:
             self.show_tunnels(line.split()[2:])
             return
+        if line.split()[:2] == ["show", "quality"]:
+            self.show_quality()
+            return
         if line.split()[:2] == ["show", "ipsec"]:
             self.show_ipsec(line.split()[2:])
             return
@@ -27187,6 +27384,10 @@ class Shell:
         ike = (ipsec.read_state() if any(ipsec.protected(t)
                                          for t in tunnels.values())
                else ({}, ""))
+        # The path prober's (#630): what is measured, and what it measured.
+        qconf = quality_mod.read_conf()
+        qstate, qwhy = (quality_mod.read_state() if qconf["paths"]
+                        else ({}, ""))
         rows = []
         for n in sorted(tunnels):
             t, st = tunnels[n], state.get(n)
@@ -27209,7 +27410,9 @@ class Shell:
                    if t["mode"] == "wireguard" else {}),
                 **(self.ipsec_fields(n, *ike)
                    if ipsec.protected(t) else {}),
-                "_tunnel": t, "_state": st, "_wg": w, "_ike": ike})
+                **quality_mod.api_fields(n, qconf, qstate, qwhy),
+                "_tunnel": t, "_state": st, "_wg": w, "_ike": ike,
+                "_quality": (qconf, qstate, qwhy)})
         return rows
 
     @staticmethod
@@ -27303,8 +27506,18 @@ class Shell:
                 out[name]["why"] = why
         return out
 
+    def show_quality(self):
+        """`show quality` (#630): one row per measured path - what probed
+        it, its loss, latency and jitter, and whether it is demoted and
+        why - from the prober's own state."""
+        state, why = quality_mod.read_state()
+        for line in quality_mod.summary_rows(quality_mod.read_conf(), state,
+                                             why):
+            print(line)
+
     def show_tunnels(self, args):
-        """`show tunnel [<name>]` (#626): tunnels_data(), by tunnel_rows()."""
+        """`show tunnel [<name>]` (#626): tunnels_data(), by tunnel_rows(),
+        with each one's measured path (#630, quality.path_rows)."""
         rows = self.tunnels_data(args[0] if args else "")
         if not rows:
             print("  no tunnel" + (f" named {args[0]}" if args else "")
@@ -27316,6 +27529,8 @@ class Shell:
             for row in tunnel_rows(r["name"], r["_tunnel"], r["_state"],
                                    r["tcp_mss"], r["cgnat_translates"],
                                    r["_wg"], r["_ike"]):
+                print(row)
+            for row in quality_mod.path_rows(r["name"], *r["_quality"]):
                 print(row)
 
     def dhcp_data(self, name=""):
@@ -31468,6 +31683,12 @@ def main():
         new = sh.watch_events(once=once)
         if once:
             print(f"watch-events: {len(new)} event(s)")
+        return 0
+
+    # The path prober (#630): the host's watcher runs it as its child, and a
+    # lab runs it per box.
+    if args and args[0] == "--watch-quality":
+        sh.watch_quality(once=args[1:2] == ["once"])
         return 0
 
     # Not a command an operator types: it is the one thing a unit file needs
