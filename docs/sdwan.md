@@ -22,7 +22,7 @@ WANs take their addresses by DHCP, ranked by a distance, and its tunnels
 follow an address that changes (0.156.14,
 [#631](https://github.com/andrediashexa/hexarouting/issues/631), section
 2.3); a PPPoE client was measured and refused. **Path
-selection by measured quality** followed in 0.156.15
+selection by measured quality** followed in 0.156.16
 ([#630](https://github.com/andrediashexa/hexarouting/issues/630), section 6):
 STAMP between Prisma boxes and ICMP toward third parties, a path past its
 thresholds for the hold time demoted by local preference, AS-path prepend
@@ -793,7 +793,7 @@ flowchart LR
   application is **out of scope**: it needs the deep packet inspection that
   [roadmap.md](roadmap.md) section 4 refuses.
 
-### 6.1 As built in 0.156.15 ([#630](https://github.com/andrediashexa/hexarouting/issues/630))
+### 6.1 As built in 0.156.16 ([#630](https://github.com/andrediashexa/hexarouting/issues/630))
 
 docs/routing.md, *A path chosen by its measured quality*, has the statements,
 the screens and the lab's table; this is the design and why.
@@ -856,7 +856,7 @@ These bind each sub-issue and are not a phase of their own.
 | 3 | [#627](https://github.com/andrediashexa/hexarouting/issues/627) | WireGuard - **delivered in 0.156.11** (`tunnel mode wireguard`, one peer per tunnel, keys made on the box and masked everywhere, the handshake on `show tunnel`, SNMP and the API; `vpp-crypto-engines` in the dataplane image; docs/routing.md, *WireGuard*) | 2 |
 | 4 | [#628](https://github.com/andrediashexa/hexarouting/issues/628) | IPsec IKEv2 - **delivered in 0.156.12** (`tunnel mode ipsec`, and `tunnel protection ipsec` on GRE; strongSwan in the `prisma-ike` container, its SAs mirrored into the dataplane by `src/ike/ikesync.py`, section 2.2; PSK made on the box or certificates imported into a store outside the configuration; weak suites refused; `show tunnel`, `show ipsec`, `show log`, `prIpsecTunnelTable` and `ListTunnels`; docs/routing.md, *IPsec*) | 2 |
 | 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs - **delivered in 0.156.13** (`bgp listen range` and `bgp listen limit` on the hub; the design, the anti-leak policy and the failover times in section 5.1; `lab/sdwan-hubs.sh`) | 3 or 4 |
-| 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality - **delivered in 0.156.15** (`quality probe stamp\|icmp`, thresholds, hold and hysteresis under `interface tun<n>`; a STAMP reflector on every tunnel; demotion by local preference, prepend and `65535:0` through `PQ-` route-maps; `show quality`, `show tunnel`, `show log`, `prPathQualityTable`, `ListTunnels`; section 6.1, `lab/sdwan-quality.sh`) | 5 |
+| 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality - **delivered in 0.156.16** (`quality probe stamp\|icmp`, thresholds, hold and hysteresis under `interface tun<n>`; a STAMP reflector on every tunnel; demotion by local preference, prepend and `65535:0` through `PQ-` route-maps; `show quality`, `show tunnel`, `show log`, `prPathQualityTable`, `ListTunnels`; section 6.1, `lab/sdwan-quality.sh`) | 5 |
 | 7 | [#631](https://github.com/andrediashexa/hexarouting/issues/631) | DHCP client; PPPoE client study - **delivered in 0.156.14** (`ipv4 address dhcp` with `dhcp default-route distance`, `tunnel source <interface>` followed by the host's watcher, `show dhcp client`; a PPPoE client measured and refused, section 2.3; docs/routing.md, *A branch's WAN*) | 1 |
 
 ```mermaid
