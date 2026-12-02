@@ -61,7 +61,7 @@ interface tun0
  exit
 ```
 
-Cuando la concesión cambia la dirección, el equipo rehace el túnel a partir de la nueva, solo, en un segundo y medio aproximadamente. Un túnel configurado antes de que llegue la concesión se crea sin origen, no envía nada, y se rehace cuando aparece la dirección. Mientras la interfaz no tiene dirección, el túnel queda como está. `show tunnel` muestra el origen y de quién es: `192.0.2.106, enp3s0's, followed`.
+Cuando la concesión cambia la dirección, el equipo rehace el túnel a partir de la nueva, solo, en 1,4 a 2 segundos. Un túnel configurado antes de que llegue la concesión se crea sin origen, no envía nada, y se rehace cuando aparece la dirección. Mientras la interfaz no tiene dirección, el túnel queda como está. `show tunnel` muestra el origen y de quién es: `192.0.2.106, enp3s0's, followed`.
 
 **El otro extremo de un GRE o IPIP no se entera.** Identifica el túnel por los dos extremos, y los paquetes de la dirección nueva no coinciden con nada allí hasta que se cambie su `tunnel destination`. El `commit check` avisa:
 

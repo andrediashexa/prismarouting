@@ -407,7 +407,7 @@ across a hub reached through a third network:
 | IPsec | 9.5-11.0 s | nothing, with no destination at the hub: the branch's IKE daemon ends the old IKE SA when its configuration changes and initiates from the new address |
 
 The branch's own re-point (the GRE tunnel's source in the dataplane) came
-1.4-1.6 s after the change: the watcher reads the leases every second and the
+1.4-2.0 s after the change: the watcher reads the leases every second and the
 follow is a process of its own. So the modes for a WAN whose address moves
 are WireGuard and IPsec, and `commit check` says so for GRE and IPIP.
 

@@ -2391,18 +2391,18 @@ statement on both boxes typed at their VTYs.
 | What | Measured |
 |---|---|
 | Both leases taken after the commit | 4.4-4.6 s |
-| All four tunnels forwarding after the commit that preceded the lease | 14.7-15.5 s |
+| All four tunnels forwarding after the commit that preceded the lease | 14.7-16.9 s |
 | FRR's default routes | `[10/0] via 192.0.2.1, ens19` selected, `[20/0]` standing by; the FIB's default leaves by WAN1 |
 | WAN1's server restarted with another range: the address changed at the next renewal | 41-43 s after, 3.1 s with no address between |
-| Box a's GRE tunnel re-pointed to the new address | 1.4-1.6 s after the change |
+| Box a's GRE tunnel re-pointed to the new address | 1.4-2.0 s after the change |
 | Traffic again across GRE / IPIP, the hub's destination changed 1.2 s after | 3.5-5.0 s each |
 | Traffic again across WireGuard, nothing done at the hub | 5.0 s |
 | Traffic again across IPsec, nothing done at the hub | 9.5-11.0 s |
 | WAN1's server gone: its lease expired, the default moved to WAN2, the hub reached over it, the resolvers WAN2's | 107-113 s after (the lease's remaining time) |
 | WAN1's server back: leased again, the default back on WAN1 | 4.4-6.1 s |
-| `save`, both boxes stopped and started empty, `--load`: all four tunnels forwarding | 13.0-14.5 s after the load began |
+| `save`, both boxes stopped and started empty, `--load`: all four tunnels forwarding | 13.0-14.8 s after the load began |
 
-The ranges are three runs on 2026-12-01. Times are from the moment box a's dataplane held the new address to the
+The ranges are four runs on 2026-12-01. Times are from the moment box a's dataplane held the new address to the
 first of one-second pings answered across each tunnel, probed every half
 second, so each is good to about a second. The off run starts no watcher
 on box a: the lease's routes never reach FRR, nothing follows the changed

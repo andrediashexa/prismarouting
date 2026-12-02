@@ -61,7 +61,7 @@ interface tun0
  exit
 ```
 
-Quando a concessão muda o endereço, a caixa refaz o túnel a partir do novo, sozinha, em cerca de um segundo e meio. Um túnel configurado antes de a concessão chegar é criado sem origem, não envia nada, e é refeito quando o endereço aparece. Enquanto a interface está sem endereço, o túnel fica como está. `show tunnel` mostra a origem e de quem ela é: `192.0.2.106, enp3s0's, followed`.
+Quando a concessão muda o endereço, a caixa refaz o túnel a partir do novo, sozinha, em 1,4 a 2 segundos. Um túnel configurado antes de a concessão chegar é criado sem origem, não envia nada, e é refeito quando o endereço aparece. Enquanto a interface está sem endereço, o túnel fica como está. `show tunnel` mostra a origem e de quem ela é: `192.0.2.106, enp3s0's, followed`.
 
 **A outra ponta de um GRE ou IPIP não é avisada.** Ela identifica o túnel pelas duas pontas, e os pacotes do endereço novo não batem com nada lá até o `tunnel destination` dela ser trocado. O `commit check` avisa:
 
