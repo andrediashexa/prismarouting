@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.156.17 - Two labs red on master
+
+### Fixed
+
 - **Two labs red on master**
   ([#636](https://github.com/andrediashexa/hexarouting/issues/636)). Neither
   is a product change. `lab/nat64.sh` (and its `LAB_WORKERS=2` run) asked
