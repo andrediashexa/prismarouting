@@ -11525,15 +11525,15 @@ class Shell:
             iface = t.get("source_if")
             if not iface:
                 continue
+            # The names in the prose, which folds (#631): a verdict row
+            # with an interface's name in it has no widest to fit 79 to.
             if is_unresolved_source(t.get("source") or ""):
-                print(f"warning: interface {name}: no address on its "
-                      "source yet")
-                print_prose(f"{iface} holds none now; {name} is made, sends "
-                            "nothing, and is made again from the address "
-                            f"{iface} takes")
+                print("warning: a tunnel waits for its source's address")
+                print_prose(f"{name}: {iface} holds none now; the tunnel is "
+                            "made, sends nothing, and is made again from "
+                            f"the address {iface} takes")
             if iface in target.dhcp and t.get("mode") in ("gre", "ipip"):
-                print(f"warning: interface {name}: the far end is not told "
-                      "a new lease")
+                print("warning: a tunnel's far end is not told a new lease")
                 kind = "a GRE" if t["mode"] == "gre" else "an IPIP"
                 print_prose(f"{name} follows {iface}'s lease on this end; "
                             f"{kind} far end has no way to learn the new "

@@ -304,11 +304,11 @@ CFG_A=$(hx a -c configure \
 echo "$CFG_A" | sed 's/^/  a: /'
 expect_in "box a commits" "commit complete" "$CFG_A"
 expect_said "commit check says a tunnel waits for its source's address" \
-  "interface tun0: no address on its source yet" "$CFG_A"
+  "a tunnel waits for its source's address tun0: host-a-w1 holds none now" "$CFG_A"
 expect_said "and that a GRE far end is not told a new lease" \
-  "interface tun0: the far end is not told a new lease" "$CFG_A"
+  "a tunnel's far end is not told a new lease tun0 follows host-a-w1's lease" "$CFG_A"
 expect_not_in "and no IPsec or WireGuard far end needs telling" \
-  "interface tun2: the far end is not told" "$CFG_A"
+  "tun2 follows host-a-w1's lease" "$CFG_A"
 
 # A PPPoE client is refused, with the reason (docs/sdwan.md 2.3).
 PP=$(hx a -c configure -c "interface host-a-w2" -c "no ipv4 address dhcp" \
