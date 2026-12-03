@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **0.157.0's entry did not name the issue that carried SD-WAN onto the
+  medium**, [#635](https://github.com/andrediashexa/hexarouting/issues/635):
+  `vpp-crypto-engines` among the host's packages, `prisma-ike` among the
+  medium's images and the IKE directories made by `install.sh`. That was
+  0.157.0's work; this line is its record, written here because a shipped
+  section is not edited.
 - **The lab suite's time limit ends a lab's container, and `lab/pppoe` fits
   in it** ([#637](https://github.com/andrediashexa/hexarouting/issues/637)).
   The lab's shell was the container's PID 1, which ignores SIGTERM, so a lab
