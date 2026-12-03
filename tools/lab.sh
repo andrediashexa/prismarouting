@@ -49,6 +49,7 @@ if ! docker ps >/dev/null 2>&1; then
   # was never tested. That is the shape of #199 and it is not going to be
   # reintroduced by the runner.
   exec sg docker -c "IMAGE='$IMAGE' LAB_WORKERS='${LAB_WORKERS:-}' \
+                     LAB_CONTAINER='${LAB_CONTAINER:-}' \
                      LAB_WORKER_COUNT='${LAB_WORKER_COUNT:-}' \
                      PRISMA_VERSION_STAMP='${PRISMA_VERSION_STAMP:-}' \
                      ISO='${ISO:-}' BENCH_CACHE='${BENCH_CACHE:-}' \
@@ -124,7 +125,18 @@ esac
 # and the suite classifies it; a lab that hangs takes a slot out of the suite
 # for as long as nobody is looking, and the release it was run for waits on it.
 # This box's own IPv6 reachability is not something a lab is testing.
-exec docker run --rm --privileged $KVM --memory="${LAB_MEM:-5g}" \
+#
+# --init, AND A NAME (#637). The lab's `sh -c` is the container's PID 1, and
+# the kernel gives PID 1 no default action for SIGTERM: run-all-labs.sh's
+# `timeout 900` killed this script's docker client, the client passed the
+# signal in, the shell ignored it, and `lab/pppoe.sh off` held a runner for
+# over an hour after its suite had given up on it. Measured with
+# `timeout 5 docker run ... sh -c "sleep 300"`: without --init the client
+# returned after 300 s; with it, after 5. docker-init is PID 1 instead and
+# passes the signal to a shell that dies of it. LAB_CONTAINER names the
+# container, so a runner that has to can still remove it by that name.
+exec docker run --rm --init ${LAB_CONTAINER:+--name=$LAB_CONTAINER} \
+  --privileged $KVM --memory="${LAB_MEM:-5g}" \
   -e BPA_RTSP_OFF="${BPA_RTSP_OFF:-}" \
   -e LAB_WORKERS="${LAB_WORKERS:-}" \
   -e LAB_WORKER_COUNT="${LAB_WORKER_COUNT:-}" \

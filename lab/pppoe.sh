@@ -498,10 +498,17 @@ active() {
   $HX -c 'show pppoe sessions' 2>/dev/null \
     | awk '/^[0-9a-f]+  / && length($1) == 16 && $NF ~ /:/ {n++} END {print n + 0}'
 }
+# PATIENCE (#637): how long a wait for a session may last. With the block
+# off no session can come up - nothing was committed for accel-ppp to serve -
+# so a wait for one measures nothing and only spends its whole limit: the off
+# run took over an hour, most of it waits of 60 to 90 s for subscribers that
+# were never going to dial, and it outlived the suite's limit that way. Off,
+# each such wait looks once; a session that came up anyway is still seen.
+patience() { if [ "$MODE" = off ]; then echo 1; else echo "$1"; fi; }
 # sessions <n> - wait until the VTY lists n sessions up, at most 60 s
 sessions() {
-  _n=0
-  while [ "$_n" -lt 60 ]; do
+  _n=0; _max=$(patience 60)
+  while [ "$_n" -lt "$_max" ]; do
     [ "$(active < /dev/null)" -ge "$1" ] && return 0
     sleep 1; _n=$((_n + 1))
   done
@@ -617,7 +624,7 @@ SEEN=$(interims)
 ip netns exec s1 python3 /tmp/send.py 12346 20 0.05
 echo "  waiting for sub1's next interim update, after 2 kB it sent"
 n=0
-until [ "$(interims)" -gt "$SEEN" ] || [ "$n" -ge 75 ]; do
+until [ "$(interims)" -gt "$SEEN" ] || [ "$n" -ge "$(patience 75)" ]; do
   sleep 1; n=$((n + 1)); done
 ACCT=$(cat /var/log/freeradius/radacct/127.0.0.1/detail-* 2>/dev/null)
 INTERIM_IN=$(echo "$ACCT" | awk 'BEGIN { RS = "" }
@@ -713,8 +720,8 @@ sid_of() {
 }
 # wait_user <user> [<seconds>] - seconds until it has an active session
 wait_user() {
-  _n=0
-  while [ "$_n" -lt "${2:-60}" ]; do
+  _n=0; _max=$(patience "${2:-60}")
+  while [ "$_n" -lt "$_max" ]; do
     [ -n "$(sid_of "$1" < /dev/null)" ] && { echo "$_n"; return 0; }
     sleep 1; _n=$((_n + 1))
   done
@@ -1187,7 +1194,7 @@ AD0=$(date +%s.%N)
 ACCT1_0=$(heard 1 Accounting-Request sub3); ACCT2_0=$(heard 2 Accounting-Request sub3)
 $HX -c "clear pppoe session user sub3" > /dev/null 2>&1
 n=0
-until [ -n "$(since_t "$AD0" sub3 stop | grep ' cause NAS-Error ')" ] || [ "$n" -ge 60 ]; do
+until [ -n "$(since_t "$AD0" sub3 stop | grep ' cause NAS-Error ')" ] || [ "$n" -ge "$(patience 60)" ]; do
   sleep 1; n=$((n + 1)); done
 AD_START=$(since_t "$AD0" sub3 start | head -1)
 AD_STOP=$(since_t "$AD0" sub3 stop | grep ' cause NAS-Error ' | head -1)
@@ -1837,8 +1844,8 @@ under() {
   wait "$_ip" 2>/dev/null
   kill "$_isp" 2>/dev/null; wait "$_isp" 2>/dev/null
 }
-set -- $(bwr 7 -R); DOWN7S=$1; RETX7S=$2
-set -- $(bwr 7); UP7S=$1
+set -- $(bwr 7 -R); DOWN7S=${1:-}; RETX7S=${2:-}
+set -- $(bwr 7); UP7S=${1:-}
 echo "  sub7, 20M down by the shaper, 10M up by the policer: ${DOWN7S} down (${RETX7S} retransmits), ${UP7S} up"
 LAT_TCP=$(under 7 tcp)
 echo "  sub7's ping to the internet under its own TCP download: ${LAT_TCP:-?} ms"
@@ -1880,7 +1887,10 @@ ip netns exec inet python3 /tmp/burst-srv.py &
 _bs=$!
 sleep 1
 BEFORE7=$(vppctl show bpa pppoe-shaper sw-if-index "$SIF7" | tr -d '\r' | sed -n 's/.* delayed \([0-9]*\) .*/\1/p')
-set -- $(ip netns exec s7 python3 /tmp/burst-cli.py); BURST_GOT=$1; BURST_MS=$2
+# ${1:-}: off, sub7 has no session and the client prints nothing but its
+# "Network is unreachable", and a bare $1 under set -u ended the off run at
+# this line with exit 2 and no verdict (#637).
+set -- $(ip netns exec s7 python3 /tmp/burst-cli.py); BURST_GOT=${1:-}; BURST_MS=${2:-}
 wait "$_bs" 2>/dev/null
 AFTER7=$(vppctl show bpa pppoe-shaper sw-if-index "$SIF7" | tr -d '\r' | sed -n 's/.* delayed \([0-9]*\) .*/\1/p')
 echo "  a burst of 120 datagrams: ${BURST_GOT:-?} arrived, over ${BURST_MS:-?} ms; delayed ${BEFORE7:-?} -> ${AFTER7:-?}"
