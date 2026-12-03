@@ -568,7 +568,7 @@ lab_no_vpp() {
 #                         the only marker there can be.
 #
 # Neither is a third answer and not a gap: nothing printed a log, so the lab
-# was killed - the 900 s cap, the cgroup - before it could. Saying that is the
+# was killed - its time limit, the cgroup - before it could. Saying that is the
 # honest report of it, and it points at a different place again.
 #
 # Twenty-one lines because that is what the labs write: "VPP did not start"
@@ -630,6 +630,11 @@ report() {
   elif printf '%s' "$_out" | grep -q "LAB FAILED"; then
     printf '  %-18s FAIL\n' "$_n"
     printf '%s' "$_out" | grep -E "\[FAIL\]" | head -3 | sed 's/^/     /'
+    fail=$((fail+1))
+  elif [ "$_rc" -eq 124 ] || [ "$_rc" -eq 137 ]; then
+    # Said as what it is (#637): "exit 124" was read as the lab's own
+    # status, about a lab that had printed LAB PASSED before the limit.
+    printf '  %-18s FAIL (exit %s: ran past its time limit)\n' "$_n" "$_rc"
     fail=$((fail+1))
   elif [ "$_rc" -ne 0 ]; then
     printf '  %-18s FAIL (exit %s)\n' "$_n" "$_rc"; fail=$((fail+1))
@@ -769,8 +774,22 @@ for n in $LABS; do
 	;;
       *)	 lab=$n; workers=0 ;;
     esac
-    out=$(env LAB_WORKERS=$workers $env_set \
-	    timeout 900 sh "$REPO/tools/lab.sh" "$lab" $argv 2>&1); rc=$?
+    # A LIMIT OF ITS OWN FOR pppoe (#637), measured rather than raised: its
+    # 24 sections - a container restarted four times, RADIUS failed over,
+    # shaping and the policer each measured with iperf - took 1096 s alone,
+    # LAB PASSED with every one of its 277 checks, and 900 killed it after
+    # its last check and reported exit 124. Splitting it would restart the
+    # control plane the sections share; 1800 is that measurement with the
+    # room the 900 gives the others. Everything else keeps 900.
+    limit=900
+    [ "$lab" = pppoe ] && limit=1800
+    # The container by NAME, so the runner can remove one the limit ended
+    # (#637): lab.sh's --init lets the signal reach the lab, and this is for
+    # a container that outlives it anyway.
+    cname=prisma-lab-$$-$(printf '%s' "$n" | tr -c 'a-zA-Z0-9_.-' '-')
+    out=$(env LAB_WORKERS=$workers LAB_CONTAINER=$cname $env_set \
+	    timeout -k 30 "$limit" sh "$REPO/tools/lab.sh" "$lab" $argv 2>&1); rc=$?
+    case "$rc" in 124|137) docker rm -f "$cname" > /dev/null 2>&1 ;; esac
     printf '%s\n' "$out" > "$OUT/$n.out"
     echo "$rc" > "$OUT/$n.rc"
   ) &
