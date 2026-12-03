@@ -79,6 +79,30 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **0.157.0's entry did not name the issue that carried SD-WAN onto the
+  medium**, [#635](https://github.com/andrediashexa/hexarouting/issues/635):
+  `vpp-crypto-engines` among the host's packages, `prisma-ike` among the
+  medium's images and the IKE directories made by `install.sh`. That was
+  0.157.0's work; this line is its record, written here because a shipped
+  section is not edited.
+- **The lab suite's time limit ends a lab's container, and `lab/pppoe` fits
+  in it** ([#637](https://github.com/andrediashexa/hexarouting/issues/637)).
+  The lab's shell was the container's PID 1, which ignores SIGTERM, so a lab
+  past the limit kept running for as long as it liked: `tools/lab.sh` now
+  runs it under `--init` (measured: a `timeout 5` returned after 300 s
+  without it, after 5 with it) and names the container, and
+  `tools/run-all-labs.sh` removes a container its limit ended and says
+  "ran past its time limit" instead of a bare `exit 124`. `lab/pppoe` passes
+  all 277 checks in 1096 s alone and gets a limit of 1800 s; everything else
+  keeps 900. Its off run, which waited 60 to 90 s at a time for subscribers
+  that cannot dial with the block off, looks once.
+- **`lab/upgrade` measures again**
+  ([#638](https://github.com/andrediashexa/hexarouting/issues/638)). It typed
+  `prefix-inside`/`prefix-outside` (#531) into v0.79.0's VTY, which knows
+  only `inside`/`outside`, so the old box got no pool and every suite since
+  #531 reported the lab NOT MEASURED. The spelling is read off the old
+  tree's source; the lab passes again.
+
 ## 0.157.0 - SD-WAN on the medium
 
 ### Added

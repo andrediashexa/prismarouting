@@ -530,6 +530,17 @@ phase "2. an operator configures the box"
 OLD_NAT_BLOCK=$(grep -c "def nat_rewrite" "$OLD/src/prismash/prismash.py" \
                 2>/dev/null || true)
 echo "  the old VTY takes the nat > cgnat block: ${OLD_NAT_BLOCK:-0}"
+# And a pool's prefixes in the words the old VTY takes (#638): `inside` and
+# `outside` until #531, `prefix-inside` and `prefix-outside` since. Typed in
+# today's words, v0.79.0 answered "unknown statement in pool mode", the pool
+# was never made, and every release suite from #531 on reported this lab NOT
+# MEASURED. Read off the old tree's source, as the block above.
+if grep -q '"prefix-inside"' "$OLD/src/prismash/prismash.py" 2>/dev/null; then
+  PIN=prefix-inside; POUT=prefix-outside
+else
+  PIN=inside; POUT=outside
+fi
+echo "  the old VTY spells a pool's prefixes: $PIN / $POUT"
 $HX -c "configure" \
     -c "interface pg0" \
     -c "description subscribers, south side" \
@@ -544,8 +555,8 @@ $HX -c "configure" \
 if [ "${OLD_NAT_BLOCK:-0}" -gt 0 ]; then
   $HX -c "configure" -c "nat" -c "cgnat" \
       -c "pool minas" \
-      -c "prefix-inside 100.64.0.0/22" \
-      -c "prefix-outside 200.150.0.16/30" \
+      -c "$PIN 100.64.0.0/22" \
+      -c "$POUT 200.150.0.16/30" \
       -c "block-size 512" \
       -c "timeout udp 300" \
       -c "exit" \
@@ -555,8 +566,8 @@ if [ "${OLD_NAT_BLOCK:-0}" -gt 0 ]; then
 else
   $HX -c "configure" \
       -c "cgnat pool minas" \
-      -c "prefix-inside 100.64.0.0/22" \
-      -c "prefix-outside 200.150.0.16/30" \
+      -c "$PIN 100.64.0.0/22" \
+      -c "$POUT 200.150.0.16/30" \
       -c "block-size 512" \
       -c "timeout udp 300" \
       -c "exit" \
