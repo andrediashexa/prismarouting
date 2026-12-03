@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.157.1 - The lab suite can judge pppoe and upgrade again
+
+### Fixed
+
 - **0.157.0's entry did not name the issue that carried SD-WAN onto the
   medium**, [#635](https://github.com/andrediashexa/hexarouting/issues/635):
   `vpp-crypto-engines` among the host's packages, `prisma-ike` among the
