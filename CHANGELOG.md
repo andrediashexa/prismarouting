@@ -79,6 +79,14 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **The README described SD-WAN as a plan and named neither the API nor its
+  web interface**, [#641](https://github.com/andrediashexa/hexarouting/issues/641).
+  It now gives SD-WAN, the BNG and the gRPC API their place in the TL;DR, the
+  diagram and the status table, and has a section on
+  [prisma-web](https://github.com/andrediashexa/prisma-web), the web interface
+  that manages several boxes through the API, linking to its repository. The
+  repository's description on GitHub names the same.
+
 ## 0.157.2 - VPP's API no longer locks up from a client the mgmt container started
 
 ### Fixed
