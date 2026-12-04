@@ -308,5 +308,33 @@ main (void)
   }
   printf ("  [ ok ] from the control plane\n");
 
+  printf ("\n--- a WAN dialling as a PPPoE client (#643) ---\n");
+  /* bpa_pppoe_client_verdict: the dataplane carries its session's IP; the
+   * rest is pppd's. Mutation shown red: dropping the session id check sent
+   * another session's IP into the dataplane as this one's. */
+  CHECK (bpa_pppoe_client_verdict (0, BPA_PPP_IP4, 1, 2, 2, 1) ==
+	   BPA_PPPOE_CLIENT_DATA,
+	 "its session's IPv4 from the concentrator: the dataplane's");
+  CHECK (bpa_pppoe_client_verdict (0, BPA_PPP_IP6, 1, 2, 2, 1) ==
+	   BPA_PPPOE_CLIENT_DATA,
+	 "and its IPv6");
+  CHECK (bpa_pppoe_client_verdict (1, 0, 1, 2, 2, 1) == BPA_PPPOE_TO_LINUX,
+	 "discovery is pppd's (PADO, PADS, PADT)");
+  CHECK (bpa_pppoe_client_verdict (0, LCP, 1, 2, 2, 1) == BPA_PPPOE_TO_LINUX,
+	 "LCP is pppd's, its echo included");
+  CHECK (bpa_pppoe_client_verdict (0, 0x8021, 1, 2, 2, 1) ==
+	   BPA_PPPOE_TO_LINUX,
+	 "IPCP is pppd's");
+  CHECK (bpa_pppoe_client_verdict (0, BPA_PPP_IP4, 0, 2, 2, 1) ==
+	   BPA_PPPOE_TO_LINUX,
+	 "before the dataplane has the session, its IP is pppd's");
+  CHECK (bpa_pppoe_client_verdict (0, BPA_PPP_IP4, 1, 2, 3, 1) ==
+	   BPA_PPPOE_TO_LINUX,
+	 "another session id is not the dataplane's");
+  CHECK (bpa_pppoe_client_verdict (0, BPA_PPP_IP4, 1, 2, 2, 0) ==
+	   BPA_PPPOE_TO_LINUX,
+	 "nor the right id from another MAC");
+  printf ("  [ ok ] a client's frames: data to the dataplane, the rest to pppd\n");
+
   return bpa_test_verdict (checks, failures);
 }
