@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.157.2 - VPP's API no longer locks up from a client the mgmt container started
+
+### Fixed
+
 - **VPP's main thread could block for good, leaving the CLI, the API and the
   counters dead while forwarding went on**,
   [#640](https://github.com/andrediashexa/hexarouting/issues/640). The VTY
