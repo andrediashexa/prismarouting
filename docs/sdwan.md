@@ -449,6 +449,74 @@ taken at the prompt and refused at `commit check` with the reason; a branch
 whose link is PPPoE puts a modem or a router in front of the box and takes
 its address from it by DHCP.
 
+### 2.4 Measured for #642, on 2026-12-04: steering by prefix and DSCP
+
+[#642](https://github.com/andrediashexa/hexarouting/issues/642) asked for
+traffic matched by prefix and DSCP to be sent over a named tunnel, and to
+fall back to the routing table when that tunnel cannot carry it.
+`lab/sdwan-steer-study.sh` (a measurement, not in the suite) measured VPP
+26.06's two candidates on one dataplane: a LAN (`pg0`, frames into
+`ethernet-input`), two GRE tunnels to a Linux peer, a default route over
+`tun0`, and which tunnel carried 1000 packets of each stream, read off the
+tunnels' counters. Same image and host as section 2.1.
+
+| Row | `abf` (ACL-based forwarding) | The classifier into a policy table |
+|---|---|---|
+| Matches a destination prefix | yes | as a route in the table (below) |
+| Matches DSCP | **no**: VPP 26.06's `acl_rule` has no DSCP field | yes, `set-ip4-fib-id`/`set-ip6-fib-id` from a hex mask on the frame |
+| ECN bits set on an EF packet (TOS 185) | - | missed with the `l3 ip4 tos` mask (the whole byte); **matched with a mask of `0xfc`** |
+| The steered tunnel admin down, a lower-preference path "lookup in table 0" | back to the table's tunnel | back to the table's tunnel |
+| The same with **no** fallback path | **dropped**: 0 of 1000 on either tunnel | - |
+| The far end dead, the tunnel still up | blackholed, as anything routed over it is; removing the steered path from the policy took 6 ms at the CLI | blackholed; removing its three routes took 17-20 ms |
+| Both on one interface, a packet both match | `abf` decides: it runs after `ip4-inacl` on `ip4-unicast` | - |
+| IPv6 | **the preference is ignored**: both paths became ECMP buckets (`buckets:2`), so no fallback by preference | yes, mask `0x0fc0` over bytes 14-15 |
+| A policy naming an ACL that does not exist | accepted, silently | - |
+| A "permit dst" IPv6 ACL with no `src` | an ACL of **no** rules, silently | - |
+| Cost per packet (clocks, 100-byte frames, one core) | `abf-input-ip4` 270-320, the same with 1 or 101 prefixes | `ip4-inacl` 120-160 |
+
+Measured on the way, each one a requirement on the build:
+
+* **The classifier reads the frame, not the packet.** Its `l3` masks start
+  14 bytes into the frame; a stream sent straight into `ip4-input`, with no
+  Ethernet header, missed every packet. A LAN delivers frames, so this binds
+  the lab and not the product.
+* **A policy table with a default over a tunnel takes the box's own
+  traffic.** A packet to the LAN address of the box itself, EF, went into the
+  tunnel. The box's own and connected prefixes MUST be routes in every policy
+  table that look up table 0; with them, it was delivered locally.
+* **An interface holds one input classifier table per family**: attaching a
+  second left the first in place.
+* **A mask of nothing is refused** (`-7`), so "any DSCP" is a second table
+  chained on a miss, matching the IP version nibble.
+
+**Chosen: one mechanism, the classifier and the FIB.** Table A matches the
+DSCP bits (`0xfc`), one session per DSCP a rule names, each sending to that
+DSCP's policy table; a miss chains to table B, which matches every packet of
+the family and sends it to the "any DSCP" policy table. A rule's prefix is a
+route in the policy table of its DSCP (and a rule for any DSCP is a route in
+all of them), so **the most specific prefix decides between rules**, as it
+does everywhere else on a router. Every steered path is followed by the same
+prefix "lookup in table 0" at preference 1, and every table ends in a
+default that looks up table 0 - so a tunnel that goes down falls back to the
+routing table, and a demotion or a BFD failure removes the steered paths.
+Measured with three overlapping rules:
+
+| Stream | Rule | Tunnel |
+|---|---|---|
+| plain to 198.51.100.10 | none | tun0, the table's |
+| plain to 203.0.113.10 | R1: 203.0.113.0/24, any DSCP, via tun1 | tun1 |
+| EF to 198.51.100.10 | R2: EF, any destination, via tun1 | tun1 |
+| EF to 198.51.100.200 | R3: 198.51.100.128/25 and EF, via tun0 (more specific than R2) | tun0 |
+| EF with ECT(1) to 198.51.100.10 | R2 | tun1 |
+| AF41 to 203.0.113.10 | R1 | tun1 |
+| EF to the box's own address | none: a connected route in the table | delivered locally |
+| tun1 admin down: EF, and plain to 203.0.113.10 | fallback | tun0 |
+| IPv6: EF, and EF with ECT(1) | R2's IPv6 twin | tun1 |
+
+`abf` was rejected: it cannot match DSCP, it overrides the classifier on any
+packet both match, its preference does not hold for IPv6, and with no fallback
+path it drops.
+
 ## 3. Topology
 
 Hub-and-spoke with up to two hubs. Each site has one or more WAN links, and a
