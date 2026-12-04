@@ -79,6 +79,22 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **VPP's main thread could block for good, leaving the CLI, the API and the
+  counters dead while forwarding went on**,
+  [#640](https://github.com/andrediashexa/hexarouting/issues/640). The VTY
+  in the mgmt container fell back to vat2, a shared-memory client, whenever
+  its socket to the dataplane failed once - and from there vat2 is a stranger
+  to VPP, which checks a client's pid in its own PID namespace. Measured on a
+  production box on 0.157.1: VPP reaped a live vat2 as a "ghost" and aborted
+  out of memory less than two hours later; after the restart its main thread
+  waited on the API region's mutex, held by a thread id only the mgmt
+  container had, until it was aborted twenty hours later. Now no vat2 is
+  started where VPP is not in the VTY's PID namespace: the socket is tried
+  three times and a message that cannot be sent is refused, saying why. And a
+  vat2 is no longer killed at its timeout anywhere, since one killed while it
+  holds that mutex leaves it held. `lab/shm-stranger.sh` reproduces the
+  reaping with vat2 alone and holds the VTY to both.
+
 ## 0.157.1 - The lab suite can judge pppoe and upgrade again
 
 ### Fixed
