@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.157.3 - The README describes SD-WAN, the API and prisma-web
+
+### Fixed
+
 - **The README described SD-WAN as a plan and named neither the API nor its
   web interface**, [#641](https://github.com/andrediashexa/hexarouting/issues/641).
   It now gives SD-WAN, the BNG and the gRPC API their place in the TL;DR, the
