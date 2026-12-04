@@ -10664,6 +10664,21 @@ class Shell:
         print(f"error: {msg}")
         self.failed += 1
 
+    def missing_interface(self, ifname):
+        """
+        Refuse a statement whose interface the dataplane gave no index for -
+        saying why when the lookup itself could not be made (#640). Before,
+        every such refusal said "the dataplane does not have it", which a
+        dump refused before it was sent made a statement about an interface
+        that was right there.
+        """
+        why = getattr(self.api, "index_failure", None)
+        if why:
+            self.err_prose(f"interface {ifname}: the dataplane could not be "
+                           "asked", why)
+        else:
+            self.err(f"interface {ifname}: the dataplane does not have it")
+
     def err_prose(self, headline, *rest):
         """
         A refusal whose reason is a paragraph: the verdict, then the prose.
@@ -12042,7 +12057,7 @@ class Shell:
         """
         idx = self.api.interface_index(ifname)
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         for verdict, prose in vrrp_problems(vrid, vr):
             self.err_prose(f"interface {ifname}: {verdict}", prose)
@@ -12161,7 +12176,7 @@ class Shell:
         if idx is None:
             if quiet:
                 return True
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         r = self.api.dump("vrrp_vr_dump", {"sw_if_index": idx})
         held = sorted({vrrp_row_family(row) == 6
@@ -12341,7 +12356,7 @@ class Shell:
             # Distinct from "the dataplane refused it": the interface is not
             # there at all, and saying "refused" would send somebody looking at
             # the CGNAT configuration for a name that was mistyped.
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         r = self.api_call("bpa_interface_add_del_feature",
                           {"is_add": bool(is_add),
@@ -12397,7 +12412,7 @@ class Shell:
         """
         idx = self.api.interface_index(ifname)
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         # Admin down is the ABSENCE of IF_STATUS_API_FLAG_ADMIN_UP, and the
         # natural way to say that - flags: 0 - makes vat2 SEGFAULT: the
@@ -12457,7 +12472,7 @@ class Shell:
         """The MAC on the dataplane interface. The TAP keeps its own."""
         idx = self.api.interface_index(ifname)
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         r = self.api_call("sw_interface_set_mac_address",
                           {"sw_if_index": idx, "mac_address": mac})
@@ -12481,7 +12496,7 @@ class Shell:
         """
         idx = self.api.interface_index(ifname)
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         r = self.api_call("sw_interface_ip6nd_ra_config",
                           {"sw_if_index": idx, "suppress": 1,
@@ -13115,7 +13130,7 @@ class Shell:
         """
         idx = self.api.interface_index(ifname)
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         # BOTH FAMILIES (#580). IPv4 alone was moved, and an interface's
         # IPv6 stayed in the dataplane's table 0 while its Linux end was in
@@ -14064,7 +14079,7 @@ class Shell:
 
     def _missing(self, ifname):
         """Say the dataplane has no `ifname`, and answer False."""
-        self.err(f"interface {ifname}: the dataplane does not have it")
+        self.missing_interface(ifname)
         return False
 
     def device_tcp_mss(self) -> dict:
@@ -14163,7 +14178,7 @@ class Shell:
             # (lab/vty.sh, #474).
             return True
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         r = self.api_call("lcp_itf_pair_add_del",
                           {"is_add": is_add, "sw_if_index": idx,
@@ -14672,7 +14687,7 @@ class Shell:
         """
         idx = self.api.interface_index(ifname)
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         r = self.api_call("sw_interface_add_del_address",
                           {"sw_if_index": idx, "is_add": bool(is_add),
@@ -14713,7 +14728,7 @@ class Shell:
         """
         idx = self.api.interface_index(ifname)
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         r = self.api_call("sw_interface_tag_add_del",
                           {"is_add": bool(text), "sw_if_index": idx,
@@ -14744,7 +14759,7 @@ class Shell:
         """
         idx = self.api.interface_index(ifname)
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         r = self.api_call("urpf_update",
                           {"is_input": True, "sw_if_index": idx,
@@ -17146,7 +17161,7 @@ class Shell:
         # which one is meant without depending on a keyword.
         idx = self.api.interface_index(ifname)
         if idx is None:
-            self.err(f"interface {ifname}: the dataplane does not have it")
+            self.missing_interface(ifname)
             return False
         r = self.api_call("sw_interface_set_mtu",
                           {"sw_if_index": idx, "mtu": [mtu, 0, 0, 0]})

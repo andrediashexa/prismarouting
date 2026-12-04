@@ -7944,6 +7944,26 @@ check(r is False and "needs vpp_papi" in o.getvalue()
       f"over vat2 an IPv6 router is refused, not sent: {o.getvalue()!r}")
 ok("the IPv6 gateway with the IPv4 router's priority and tracking")
 
+print("\n=== Shell.missing_interface: why the index could not be had (#640) ===")
+# Mutation shown red: the reason dropped, which says "the dataplane does not
+# have it" of pg0 when the lookup was refused before it was sent.
+api = Api(have={})
+sh = shell(dp=Dp({"show interface": IFACES}), api=api)
+with spoken() as o:
+    sh.missing_interface("pg9")
+check(o.getvalue().strip() == "error: interface pg9: the dataplane does not have it",
+      f"a lookup that answered: the interface is not there: {o.getvalue()!r}")
+api.index_failure = ("not sent: the dataplane runs in another PID namespace, "
+                     "where a vat2 that dies can lock its API")
+with spoken() as o:
+    sh.missing_interface("pg0")
+_said = o.getvalue()
+check("could not be asked" in _said and "another PID namespace" in _said
+      and "does not have it" not in _said
+      and max(len(x) for x in _said.splitlines()) <= 79,
+      f"a lookup that could not be made says why, in 79 columns: {_said!r}")
+ok("a refused lookup is not an absent interface")
+
 print("\n=== Shell.vrrp_track_ip6: IPv6 on what an IPv6 router tracks ===")
 # Mutation shown red: the enable dropped, which leaves VPP counting an
 # IPv4-only uplink as down for the IPv6 gateway - lab/ha-nat64.sh measured

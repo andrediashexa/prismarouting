@@ -28,7 +28,9 @@ import contextlib
 import json
 import logging
 import os
+import re
 import subprocess
+import time
 
 VAT2 = os.environ.get("VAT2", "vat2")
 VPPCTL = os.environ.get("VPPCTL", "vppctl")
@@ -219,6 +221,7 @@ class Vat2:
         # three failure paths are the ones that matter and the hardest to
         # produce on demand.
         self._run = runner or self._subprocess
+        self.index_failure = None
         # Injected for the same reason the runner is: a test asserting what
         # goes on the wire must not depend on which account runs it.
         self._identity = identity
@@ -291,23 +294,81 @@ class Vat2:
             return None
         return None
 
+    #: This process's own PID namespace, as dataplane_is_elsewhere() reads
+    #: it; a test points it at a directory of its own.
+    PROC = os.environ.get("PRISMA_PROC", "/proc")
+
+    #: What a vat2 that would run where the dataplane cannot see it says.
+    ELSEWHERE = ("not sent: the dataplane runs in another PID namespace, "
+                 "where a vat2 that dies can lock its API")
+
+    @classmethod
+    def dataplane_is_elsewhere(cls):
+        """
+        ELSEWHERE when VPP runs and is not in this PID namespace, or None.
+
+        WHY A vat2 THERE IS REFUSED (#640). vat2 is a shared-memory client:
+        it takes the mutex of VPP's API region in its own process. One that
+        dies inside that section leaves the mutex held, and VPP's main thread
+        blocks on it at its next allocation - for good. Workers forward on,
+        and the CLI, the API and the counters answer nothing. Measured on a
+        production CGNAT box on 0.157.1, twice in a day: the futex VPP's main
+        thread waited on was in /dev/shm/vpe-api, and its owner was TID
+        617221, which no process on the host had - a number from the mgmt
+        container's own namespace, where vat2 ran. The first time it ended in
+        an out-of-memory abort instead, after VPP's reaper had freed a LIVE
+        client as a 'ghost': it checks a client's pid with kill(pid, 0) in
+        its own namespace, where that pid is somebody else or nobody.
+
+        Asked of the namespace itself rather than of a setting: VPP's main
+        thread is visible here exactly when VPP shares this namespace (a lab,
+        an installed box's host) and not from a container that does not
+        (mgmt). No segment means no dataplane, which vat2 says itself without
+        attaching to anything.
+        """
+        if not os.path.exists(cls.API_SEGMENT):
+            return None
+        try:
+            pids = [n for n in os.listdir(cls.PROC)
+                    if re.fullmatch("[0-9]+", n)]
+        except OSError:
+            return None
+        for pid in pids:
+            try:
+                with open(os.path.join(cls.PROC, pid, "comm")) as f:
+                    if f.read().strip() == "vpp_main":
+                        return None
+            except OSError:
+                continue
+        return cls.ELSEWHERE
+
     @classmethod
     def _subprocess(cls, argv, timeout=10):
         # The one place every vat2 goes through, so an account that cannot
         # reach the segment is answered at once instead of after a timeout
         # per dump (#561). vppctl is not affected: its socket refuses at once.
-        if os.path.basename(argv[0]).startswith("vat2") and \
-                argv[1:2] != ["--dump-apis"]:
-            why = cls.segment_denied()
+        vat2 = os.path.basename(argv[0]).startswith("vat2")
+        if vat2 and argv[1:2] != ["--dump-apis"]:
+            why = cls.segment_denied() or cls.dataplane_is_elsewhere()
             if why:
                 return 126, "", why
         try:
-            p = subprocess.run(argv, capture_output=True, text=True,
-                               timeout=timeout)
-            return p.returncode, p.stdout, p.stderr
+            p = subprocess.Popen(argv, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
         except FileNotFoundError:
             return 127, "", f"{argv[0]}: not found"
+        try:
+            out, err = p.communicate(timeout=timeout)
+            return p.returncode, out, err
         except subprocess.TimeoutExpired:
+            # A vat2 is NOT killed at its timeout (#640): one waiting on VPP
+            # may hold the API region's mutex, and SIGKILL there leaves it
+            # held and VPP's main thread blocked on it for good. It is left
+            # to finish - it ends when VPP answers or goes - and the caller
+            # hears 124 as before. Anything else is killed, as it always was.
+            if not vat2:
+                p.kill()
+                p.communicate()
             return 124, "", f"{argv[0]}: timed out"
         finally:
             cls._keep_segment_reachable()
@@ -419,8 +480,10 @@ class Vat2:
             return Reply(CANNOT_SEND, reason=(
                 f"the client crashed (signal {sig}) encoding '{message}'; "
                 "the dataplane never saw it"))
-        if rc == 126 and text.startswith("this account cannot reach"):
-            # segment_denied(), answered before any client ran (#561).
+        if rc == 126 and (text.startswith("this account cannot reach")
+                          or text.startswith(Vat2.ELSEWHERE)):
+            # segment_denied() or dataplane_is_elsewhere(), answered before
+            # any client ran (#561, #640).
             return Reply(CANNOT_SEND, reason=text.strip())
         if "Failed converting JSON to API" in text:
             return Reply(CANNOT_SEND, reason=(
@@ -566,6 +629,10 @@ class Vat2:
         r = self.dump("sw_interface_dump",
                       {"sw_if_index": 0xFFFFFFFF,
                        "name_filter_valid": False, "name_filter": ""})
+        # Why the last lookup could not be made, for the caller to say rather
+        # than "the dataplane does not have it" (#640: a dump refused before
+        # it was sent read as an interface that is not there).
+        self.index_failure = None if r.state == OK else r.reason
         if r.state != OK:
             return None
         for row in r.fields.get("rows", []):
@@ -757,6 +824,9 @@ class Papi(Vat2):
         self._conn = None
         self.why_vat2 = "PRISMA_API=vat2" if FORCE_VAT2 else ""
 
+    #: Seconds between two connects where vat2 is not allowed (#640).
+    RETRY_PAUSE = 1.0
+
     # not a unit: a property is read and never called; test/test_vppapi.py
     # reads it on a connection, a missing library and PRISMA_API=vat2.
     @property
@@ -796,17 +866,27 @@ class Papi(Vat2):
         # they are when that cannot be had.
         pruned = definitions_file(files)
         quiet_papi_teardown()
-        try:
-            conn = papi.VPPApiClient(apifiles=[pruned] if pruned else files,
-                                     use_socket=True,
-                                     server_address=self._socket,
-                                     read_timeout=15)
-            conn.connect(f"prismash-{os.getpid()}")
-        except Exception as e:  # noqa: BLE001 - every failure means vat2
-            self.why_vat2 = f"{self._socket}: {str(e)[:80] or type(e).__name__}"
-            return None
-        self._conn = conn
-        return conn
+        # TRIED AGAIN where vat2 is not allowed (#640): there, a socket that
+        # failed once is the only way to the dataplane, and on the box that
+        # found it the failures were VPP's main thread busy for a moment -
+        # reapplying a configuration while a manager polled - not VPP gone.
+        tries = 3 if self.dataplane_is_elsewhere() else 1
+        for attempt in range(tries):
+            if attempt:
+                time.sleep(self.RETRY_PAUSE)
+            try:
+                conn = papi.VPPApiClient(
+                    apifiles=[pruned] if pruned else files, use_socket=True,
+                    server_address=self._socket, read_timeout=15)
+                conn.connect(f"prismash-{os.getpid()}")
+            except Exception as e:  # noqa: BLE001 - every failure means vat2
+                self.why_vat2 = (f"{self._socket}: "
+                                 f"{str(e)[:80] or type(e).__name__}")
+                continue
+            self.why_vat2 = ""
+            self._conn = conn
+            return conn
+        return None
 
     def close(self):
         """Disconnect; the next message connects again."""
