@@ -13,7 +13,13 @@ Software router with built-in CGNAT by **port block**: deterministic (the block
 is a formula, and no log is needed) or **BPA** (*bulk port allocation*, blocks
 allocated on demand in steps, and logged). VPP/DPDK dataplane, FRR control plane, IPFIX logging
 per RFC 8158, single VTY. PPPoE subscribers can be terminated on the box
-itself, against RADIUS ([docs/bng.md](docs/bng.md)). Targets 100 Gbps+ and 200k+ subscribers, shipped as
+itself, against RADIUS ([docs/bng.md](docs/bng.md)), and headquarters and
+branches joined over encrypted tunnels - IPsec IKEv2, WireGuard, GRE and IPIP -
+with eBGP and BFD inside them and paths chosen by measured loss, latency and
+jitter ([docs/sdwan.md](docs/sdwan.md)). A gRPC API over mutual TLS
+([docs/api.md](docs/api.md)) is what
+[prisma-web](https://github.com/andrediashexa/prisma-web), the web interface,
+manages several boxes through. Targets 100 Gbps+ and 200k+ subscribers, shipped as
 an installable Debian appliance. Called HexaRouting until 0.76.1; the rename
 was a clean break, so the paths, the units and the `prismash` command carry
 the new name and nothing migrates from the old one
@@ -68,6 +74,8 @@ flowchart LR
 
     VPP -->|WAN| NET["Internet"]
     VPP -->|IPFIX RFC 8158| COL["Collector"]
+    VPP <-->|"IPsec / WireGuard / GRE<br/>eBGP + BFD"| BR["Branches and<br/>headquarters"]
+    WEB["prisma-web"] -->|"gRPC prisma.v1, mTLS"| VTY
 ```
 
 ## Layout
@@ -84,13 +92,17 @@ docs/appliance.md      boot tuning, systemd, install, ISO
 docs/roadmap.md        what a CGNAT still needs, and why each item matters
 docs/ha.md             high availability: what is built and measured, and what is still a plan
 docs/bng.md            BNG: PPPoE subscribers on the box (phase 1 shipped) and the study behind it
-docs/sdwan.md          SD-WAN between headquarters and branches: a plan, nothing built yet
+docs/sdwan.md          SD-WAN between headquarters and branches: the design and every measurement
+docs/api.md            the gRPC API (prisma.v1) a management client such as prisma-web uses
+docs/clients.md        per-release notes for the API's clients
 docs/wiki-audit.md     the brief for auditing the wiki against this repository
 PADRAO-DOCUMENTACAO.md how a wiki page is written (not the same as CONTRIBUTING)
 wiki/                  mirror of the wiki; tools/wiki-status.sh says what is unpublished
 ref/                   executable reference model of BPA, in Python
 src/plugins/bpa/       the VPP CGNAT plugin
 src/prismash/          the VTY
+src/ike/               the IKE daemon's glue: strongSwan's SAs into the dataplane
+api/prisma/v1/         the gRPC contract (prisma.proto)
 test/                  core tests: no VPP, no root
 lab/                   executable labs, from packet injection to real traffic
 appliance/             boot tuning, systemd units, installer, ISO builder
@@ -109,6 +121,24 @@ The wiki is public and still being written. It is **not** a source: where a page
 disagrees with `docs/`, the page is a defect. `wiki/` here is a read-only mirror
 so its pages can be read and diffed without leaving the repository;
 [docs/wiki-audit.md](docs/wiki-audit.md) is the brief for correcting it.
+
+## Web interface: prisma-web
+
+[**prisma-web**](https://github.com/andrediashexa/prisma-web) is the web
+interface for Prisma Routing, in a repository of its own. It manages several
+boxes at once: dashboards and telemetry, forms for interfaces, the CGNAT,
+routing and policies, a console, local accounts with roles, and a log of who
+changed what. It runs in Docker, with a Rust backend that talks to each box
+through this repository's gRPC contract,
+[`api/prisma/v1/prisma.proto`](api/prisma/v1/prisma.proto), over mutual TLS.
+
+It is not a second configuration system. Every change it makes is the VTY's
+own candidate, `commit check` and `commit confirmed`, run as the account its
+client certificate names. A refusal is therefore the VTY's refusal, and the
+change appears in `show running-config` at the prompt. The API is off by
+default: [docs/api.md](docs/api.md) says how a box enables it, and
+[docs/clients.md](docs/clients.md) how prisma-web's account is given a role,
+with the notes each release leaves for the API's clients.
 
 ## Getting started
 
@@ -152,6 +182,9 @@ stays on `0.x.x` until it is declared ready for production; see
 | Appliance (ISO, tuning, systemd) | ISO boots clean, self-test reports ready; **since v0.28.0** every release is built from its tag, booted, installed to a disk and booted again from that disk before publishing, by `tools/release-gate.sh`. The 26 releases before it, v0.2.0 to v0.27.0, were published without that gate |
 | Connection records | On their own filesystem, so a full log cannot stop the box working |
 | **HA / failover** | **Active/standby, and the acceptance test is green**: a virtual router on the dataplane interface (RFC 5798, VPP's own plugin) carries a service address and its virtual MAC to the peer, so a CPE that never flushed its ARP cache follows. Measured on a pair, in `lab/ha-failover.sh`: a pulled uplink, a stopped dataplane and a killed one are all survived, with every subscriber keeping the same public address and the same port block, and a commit that would map subscribers differently from the peer is refused. **Sessions are not synchronised** - connections drop and re-establish, which is what this design claims. **Not measured here**: whether a real NIC's driver reports a pulled cable, which needs hardware ([#28](https://github.com/andrediashexa/hexarouting/issues/28)). See [docs/ha.md](docs/ha.md) |
+| **SD-WAN** | Delivered in 0.156.9 to 0.157.0: tunnel interfaces (GRE, IPIP, WireGuard, route-based IPsec IKEv2 through strongSwan), eBGP with BFD over them and hubs that accept branches from a range, a branch's WAN by DHCP with tunnels that follow its address, and paths demoted by measured loss, latency and jitter. Held by six labs run with the feature on and off. In the lab, BFD moved traffic off a cut tunnel or a dead hub in 819-960 ms. **Not measured**: real sites, and Cisco IOS-XE and FortiOS peers. See [docs/sdwan.md](docs/sdwan.md) |
+| **BNG (PPPoE)** | Phase 1 shipped: PPPoE subscribers terminated on the box against RADIUS, IPv4 and IPv6, per-subscriber shaping, each session attached to a CGNAT pool. See [docs/bng.md](docs/bng.md) |
+| **Management API** | gRPC `prisma.v1` over mutual TLS, off by default; every configuration call is the VTY's own commit model. Used by [prisma-web](https://github.com/andrediashexa/prisma-web). See [docs/api.md](docs/api.md) |
 | **Throughput** | **Bits per second NOT measured** - that needs a NIC DPDK drives natively; see [#28](https://github.com/andrediashexa/hexarouting/issues/28). What a packet costs the translation nodes in CPU clocks IS measured, by `lab/throughput.sh` against VPP's own counters, and [docs/roadmap.md](docs/roadmap.md) section 3.5 carries the figure |
 
 What is planned, in which release, and why in that order:
