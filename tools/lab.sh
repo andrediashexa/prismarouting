@@ -109,7 +109,7 @@ fi
 # in /var/cache/prisma/sdwan so a rerun does not fetch them again. The branch
 # WAN's (#631) too: dnsmasq for its ISPs, rp-pppoe and pppd for its study.
 case "$LAB" in
-  sdwan-*|wireguard|ipsec|ipsec-chr|branch-wan|wan-pppoe-study)
+  sdwan-*|wireguard|ipsec|ipsec-chr|branch-wan|wan-pppoe-study|wan-pppoe-client-study)
     mkdir -p /var/cache/prisma/sdwan
     LAB_CACHE="-v /var/cache/prisma/sdwan:/cache" ;;
 esac

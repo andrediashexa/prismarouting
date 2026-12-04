@@ -48,13 +48,17 @@
 
 #include "bpa.h"
 #include "bpa_pppoe_guard.h"
+#include "bpa_pppoe_client.h"
 
 #define foreach_bpa_pppoe_guard_error                                        \
   _ (PASSED, "PPPoE frames passed to the pppoe plugin")                      \
   _ (NOT_ACCESS, "PPPoE frames from an interface that is not access")        \
   _ (HELD, "PPPoE frames for a MAC held by another access interface")        \
   _ (PUNTED, "IPv6 RS and DHCPv6 sent to the PPPoE control plane")           \
-  _ (FROM_CP, "IPv6 from the PPPoE control plane sent to the subscriber")
+  _ (FROM_CP, "IPv6 from the PPPoE control plane sent to the subscriber")   \
+  _ (CLIENT_DATA, "PPPoE client: session frames to the dataplane")          \
+  _ (TO_LINUX, "PPPoE client: frames to pppd on the WAN's pair")             \
+  _ (TO_WIRE, "PPPoE client: frames from pppd out of the WAN")
 
 typedef enum
 {
@@ -87,6 +91,17 @@ typedef struct
 
 static bpa_pppoe_guard_main_t bpa_pppoe_guard_main;
 
+/* The guard nodes' fixed next nodes; the pppoe plugin's are added when the
+ * guard is hooked. */
+enum
+{
+  BPA_PPPOE_GUARD_NEXT_DROP = 0,
+  BPA_PPPOE_GUARD_NEXT_OUTPUT, /* a PPPoE client's frame, whole (#643) */
+  BPA_PPPOE_GUARD_NEXT_IP4,    /* a PPPoE client's session data */
+  BPA_PPPOE_GUARD_NEXT_IP6,
+  BPA_PPPOE_GUARD_N_FIXED_NEXT,
+};
+
 typedef struct
 {
   u32 sw_if_index;
@@ -102,12 +117,16 @@ format_bpa_pppoe_guard_trace (u8 *s, va_list *args)
   CLIB_UNUSED (vlib_main_t * vm) = va_arg (*args, vlib_main_t *);
   CLIB_UNUSED (vlib_node_t * node) = va_arg (*args, vlib_node_t *);
   bpa_pppoe_guard_trace_t *t = va_arg (*args, bpa_pppoe_guard_trace_t *);
-  static const char *v[] = { "pass", "not an access interface",
+  static const char *v[] = { "pass",
+			     "not an access interface",
 			     "MAC held by another access interface",
-			     "IPv6 control, to the control plane" };
+			     "IPv6 control, to the control plane",
+			     "client session data, to the dataplane",
+			     "client control, to pppd on the WAN's pair",
+			     "from pppd, out of the WAN" };
   return format (s, "bpa-pppoe-guard: sw_if_index %u code 0x%x proto 0x%x %s",
 		 t->sw_if_index, t->code, t->ppp_proto,
-		 v[t->verdict < 4 ? t->verdict : 0]);
+		 v[t->verdict < ARRAY_LEN (v) ? t->verdict : 0]);
 }
 
 /* not a unit: one frame's verdict, with the table taken under its lock
@@ -115,7 +134,8 @@ format_bpa_pppoe_guard_trace (u8 *s, va_list *args)
  * test/test_bpa_pppoe_guard.c drives it */
 static_always_inline bpa_pppoe_verdict_t
 bpa_pppoe_guard_one (bpa_pppoe_guard_main_t *gm, vlib_buffer_t *b,
-		     int is_discovery, u32 now, u8 *code, u16 *proto)
+		     int is_discovery, u32 now, u8 *code, u16 *proto,
+		     bpa_pppoe_client_t **client)
 {
   /* ethernet-input left current_data at the PPPoE header: ver_type, code,
    * session id, length, and - session stage - the PPP protocol. */
@@ -126,6 +146,26 @@ bpa_pppoe_guard_one (bpa_pppoe_guard_main_t *gm, vlib_buffer_t *b,
 
   *code = p[1];
   *proto = is_discovery ? 0 : clib_net_to_host_u16 (*(u16 *) (p + 6));
+  /* A WAN that dials (#643): checked first, and only on a box that has one -
+   * two loads of a vector that is empty everywhere else. */
+  if (PREDICT_FALSE (vec_len (bpa_pppoe_client_main.by_wan) != 0))
+    {
+      bpa_pppoe_client_t *c;
+      if ((c = bpa_pppoe_client_by (bpa_pppoe_client_main.by_tap, rx)))
+	{
+	  *client = c;
+	  return BPA_PPPOE_TO_WIRE;
+	}
+      if ((c = bpa_pppoe_client_by (bpa_pppoe_client_main.by_wan, rx)))
+	{
+	  ethernet_header_t *eh = ethernet_buffer_get_header (b);
+	  *client = c;
+	  return bpa_pppoe_client_verdict (
+	    is_discovery, *proto, c->up, c->session_id,
+	    clib_net_to_host_u16 (*(u16 *) (p + 2)),
+	    clib_memcmp (eh->src_address, c->peer, 6) == 0);
+	}
+    }
   if (!clib_bitmap_get (gm->access, rx))
     return BPA_PPPOE_NOT_ACCESS;
   /* A session's IPv6: its RS and DHCPv6 go to the control plane (#609).
@@ -161,7 +201,9 @@ bpa_pppoe_guard_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
   u16 nexts[VLIB_FRAME_SIZE];
   u32 pass_next = is_discovery ? gm->next_discovery : gm->next_session;
   u32 now = (u32) vlib_time_now (vm);
-  u32 i, n_pass = 0, n_punt = 0;
+  u32 i, n_pass = 0, n_punt = 0, n_data = 0, n_linux = 0, n_wire = 0;
+  u32 thread = vm->thread_index;
+  vnet_interface_main_t *im = &vnet_get_main ()->interface_main;
 
   vlib_get_buffers (vm, from, bufs, n);
   for (i = 0; i < n; i++)
@@ -169,13 +211,42 @@ bpa_pppoe_guard_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
       vlib_buffer_t *b = bufs[i];
       u8 code;
       u16 proto;
+      bpa_pppoe_client_t *c = 0;
       bpa_pppoe_verdict_t v =
-	bpa_pppoe_guard_one (gm, b, is_discovery, now, &code, &proto);
+	bpa_pppoe_guard_one (gm, b, is_discovery, now, &code, &proto, &c);
 
       if (PREDICT_TRUE (v == BPA_PPPOE_PASS))
 	{
 	  nexts[i] = pass_next;
 	  n_pass++;
+	}
+      else if (v == BPA_PPPOE_CLIENT_DATA)
+	{
+	  /* The PPPoE header and the PPP protocol off; in as the session's
+	   * interface, counted there as pppoe-input counts a session's. */
+	  vlib_buffer_advance (b, 8);
+	  vnet_buffer (b)->sw_if_index[VLIB_RX] = c->sw_if_index;
+	  vlib_increment_combined_counter (
+	    im->combined_sw_if_counters + VNET_INTERFACE_COUNTER_RX, thread,
+	    c->sw_if_index, 1, vlib_buffer_length_in_chain (vm, b));
+	  nexts[i] = proto == BPA_PPP_IP6 ? BPA_PPPOE_GUARD_NEXT_IP6 :
+					    BPA_PPPOE_GUARD_NEXT_IP4;
+	  n_data++;
+	}
+      else if (v == BPA_PPPOE_TO_LINUX || v == BPA_PPPOE_TO_WIRE)
+	{
+	  /* The whole frame, its VLAN tag included, out of the hardware
+	   * interface: the tag is the one the frame came with, which is the
+	   * one the far side needs - the WAN's, or the Linux VLAN device's. */
+	  u8 *eh = (u8 *) ethernet_buffer_get_header (b);
+	  vlib_buffer_advance (b, eh - (u8 *) vlib_buffer_get_current (b));
+	  vnet_buffer (b)->sw_if_index[VLIB_TX] =
+	    v == BPA_PPPOE_TO_LINUX ? c->tap_sup : c->wan_sup;
+	  nexts[i] = BPA_PPPOE_GUARD_NEXT_OUTPUT;
+	  if (v == BPA_PPPOE_TO_LINUX)
+	    n_linux++;
+	  else
+	    n_wire++;
 	}
       else if (v == BPA_PPPOE_PUNT)
 	{
@@ -205,6 +276,15 @@ bpa_pppoe_guard_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
   if (n_punt)
     vlib_node_increment_counter (vm, node->node_index,
 				 BPA_PPPOE_GUARD_ERROR_PUNTED, n_punt);
+  if (PREDICT_FALSE (n_data + n_linux + n_wire))
+    {
+      vlib_node_increment_counter (vm, node->node_index,
+				   BPA_PPPOE_GUARD_ERROR_CLIENT_DATA, n_data);
+      vlib_node_increment_counter (vm, node->node_index,
+				   BPA_PPPOE_GUARD_ERROR_TO_LINUX, n_linux);
+      vlib_node_increment_counter (vm, node->node_index,
+				   BPA_PPPOE_GUARD_ERROR_TO_WIRE, n_wire);
+    }
   if (PREDICT_TRUE (n_pass == n))
     vlib_buffer_enqueue_to_single_next (vm, node, from, pass_next, n);
   else
@@ -231,8 +311,13 @@ VLIB_REGISTER_NODE (bpa_pppoe_discovery_guard_node) = {
   .type = VLIB_NODE_TYPE_INTERNAL,
   .n_errors = BPA_PPPOE_GUARD_N_ERROR,
   .error_strings = bpa_pppoe_guard_error_strings,
-  .n_next_nodes = 1,
-  .next_nodes = { [0] = "error-drop" },
+  .n_next_nodes = BPA_PPPOE_GUARD_N_FIXED_NEXT,
+  .next_nodes = {
+    [BPA_PPPOE_GUARD_NEXT_DROP] = "error-drop",
+    [BPA_PPPOE_GUARD_NEXT_OUTPUT] = "interface-output",
+    [BPA_PPPOE_GUARD_NEXT_IP4] = "ip4-input",
+    [BPA_PPPOE_GUARD_NEXT_IP6] = "ip6-input",
+  },
 };
 
 VLIB_REGISTER_NODE (bpa_pppoe_session_guard_node) = {
@@ -242,8 +327,13 @@ VLIB_REGISTER_NODE (bpa_pppoe_session_guard_node) = {
   .type = VLIB_NODE_TYPE_INTERNAL,
   .n_errors = BPA_PPPOE_GUARD_N_ERROR,
   .error_strings = bpa_pppoe_guard_error_strings,
-  .n_next_nodes = 1,
-  .next_nodes = { [0] = "error-drop" },
+  .n_next_nodes = BPA_PPPOE_GUARD_N_FIXED_NEXT,
+  .next_nodes = {
+    [BPA_PPPOE_GUARD_NEXT_DROP] = "error-drop",
+    [BPA_PPPOE_GUARD_NEXT_OUTPUT] = "interface-output",
+    [BPA_PPPOE_GUARD_NEXT_IP4] = "ip4-input",
+    [BPA_PPPOE_GUARD_NEXT_IP6] = "ip6-input",
+  },
 };
 
 /*
@@ -335,8 +425,9 @@ VNET_FEATURE_INIT (bpa_pppoe_cp_ip6_feature, static) = {
 
 /* not a unit: puts the guard's nodes in front of the pppoe plugin's, once;
  * needs the graph and runs under the worker barrier (a CLI command that is
- * not mp-safe), lab/pppoe.sh section 18 drives it */
-static clib_error_t *
+ * not mp-safe), lab/pppoe.sh section 18 drives it, and a WAN set to dial
+ * hooks it too (bpa_pppoe_client.c, #643) */
+clib_error_t *
 bpa_pppoe_guard_hook (vlib_main_t *vm)
 {
   bpa_pppoe_guard_main_t *gm = &bpa_pppoe_guard_main;

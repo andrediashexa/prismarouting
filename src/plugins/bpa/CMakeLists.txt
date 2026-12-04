@@ -31,6 +31,7 @@ add_vpp_plugin(bpa
   bpa_ipsec.c
   bpa_linkcount.c
   bpa_pppoe_guard.c
+  bpa_pppoe_client.c
   bpa_pppoe_shaper.c
 
   API_FILES
