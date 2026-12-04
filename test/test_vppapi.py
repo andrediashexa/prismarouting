@@ -10,6 +10,7 @@ so testing only the happy path would miss the entire point.
 """
 import json
 import os
+import shutil
 import tempfile
 import sys
 
@@ -1018,6 +1019,100 @@ try:
 finally:
     vppapi.Vat2.API_SEGMENT = _saved
     os.unlink(_seg.name)
+
+print("\n=== a dataplane in another PID namespace gets no vat2 (#640) ===")
+# Vat2.dataplane_is_elsewhere over a /proc and a segment of this suite's own:
+# VPP's main thread listed is a dataplane vat2 may attach to; not listed, with
+# its segment there, is one in another namespace; no segment is no dataplane.
+_ns = tempfile.mkdtemp(prefix="prismash-640-")
+for _pid, _comm in (("1", "tini"), ("7", "vpp_main"), ("self", "x")):
+    os.makedirs(os.path.join(_ns, "proc", _pid))
+    with open(os.path.join(_ns, "proc", _pid, "comm"), "w") as _f:
+        _f.write(_comm + "\n")
+_vm = os.path.join(_ns, "global_vm")
+open(_vm, "w").close()
+
+
+class Here(vppapi.Vat2):
+    PROC = os.path.join(_ns, "proc")
+    API_SEGMENT = _vm
+
+
+check(Here.dataplane_is_elsewhere() is None,
+      "VPP's main thread in this namespace: vat2 may run")
+os.unlink(os.path.join(_ns, "proc", "7", "comm"))
+check(Here.dataplane_is_elsewhere() == vppapi.Vat2.ELSEWHERE,
+      "the segment there and VPP not in this namespace: refused")
+Here.API_SEGMENT = _vm + ".absent"
+check(Here.dataplane_is_elsewhere() is None,
+      "no segment, no dataplane: left to vat2 to say")
+Here.API_SEGMENT = _vm
+Here.PROC = os.path.join(_ns, "absent")
+check(Here.dataplane_is_elsewhere() is None,
+      "a /proc that cannot be read is not taken for another namespace")
+Here.PROC = os.path.join(_ns, "proc")
+
+# Vat2._subprocess answers it at once, before any client runs, and the reply
+# says the message was never sent; --dump-apis reads files and still runs.
+_t0 = _time.monotonic()
+rc, out, err = Here._subprocess(["vat2", "sw_interface_dump", "{}"], timeout=30)
+check(rc == 126 and err == vppapi.Vat2.ELSEWHERE
+      and _time.monotonic() - _t0 < 1,
+      f"no vat2 started where VPP cannot see it: {(rc, err)}")
+r = vppapi.Vat2._client_failure("sw_interface_dump", rc, err)
+check(r is not None and r.state == vppapi.CANNOT_SEND and "PID" in r.reason,
+      f"and the reply says it was not sent, and why: {r}")
+rc, _, err = Here._subprocess(["vat2", "--dump-apis"], timeout=5)
+check(err != vppapi.Vat2.ELSEWHERE, "--dump-apis attaches to nothing and runs")
+
+# A vat2 is not killed at its timeout: one waiting on VPP may hold the API
+# region's mutex. A stand-in named vat2 sleeps past it and then leaves a mark.
+_mark = os.path.join(_ns, "finished")
+_fake_vat2 = os.path.join(_ns, "vat2-640")
+with open(_fake_vat2, "w") as _f:
+    _f.write(f"#!/bin/sh\nsleep 1\ntouch {_mark}\n")
+os.chmod(_fake_vat2, 0o755)
+rc, _, err = Here._subprocess([_fake_vat2, "--dump-apis"], timeout=0.2)
+check(rc == 124 and "timed out" in err, f"the caller still hears 124: {rc}")
+_deadline = _time.monotonic() + 10
+while not os.path.exists(_mark) and _time.monotonic() < _deadline:
+    _time.sleep(0.1)
+check(os.path.exists(_mark), "and the vat2 itself ran to its end, unkilled")
+
+# Papi: where vat2 is refused, a socket that fails is tried again before the
+# process gives it up - and once, as before, where vat2 is the way back.
+_apid = os.path.join(_ns, "api")
+os.makedirs(os.path.join(_apid, "core"))
+os.makedirs(os.path.join(_apid, "plugins"))
+for _f in ("core/interface.api.json", "plugins/bpa.api.json"):
+    open(os.path.join(_apid, _f), "w").close()
+
+
+class ElsewherePapi(vppapi.Papi):
+    RETRY_PAUSE = 0
+    PROC = os.path.join(_ns, "proc")
+    API_SEGMENT = _vm
+
+
+_Conn.fail_connect = True
+_Conn.connects = 0
+q = ElsewherePapi(papi=_fake, apidir=_apid)
+check(q._connect() is None and _Conn.connects == 3,
+      f"elsewhere: three connects before giving up: {_Conn.connects}")
+r = q.dump("sw_interface_dump", {})
+check(r.state == vppapi.CANNOT_SEND and r.reason == vppapi.Vat2.ELSEWHERE,
+      f"and the dump that follows starts no vat2, and says why: {r}")
+_Conn.connects = 0
+q = vppapi.Papi(papi=_fake, apidir=_apid, runner=lambda a, timeout=10: (1, "", ""))
+q.API_SEGMENT = _vm + ".absent"
+check(q._connect() is None and _Conn.connects == 1,
+      f"here: one connect, then vat2 as before: {_Conn.connects}")
+_Conn.fail_connect = False
+_Conn.connects = 0
+q = ElsewherePapi(papi=_fake, apidir=_apid)
+check(q._connect() is not None and q.why_vat2 == "" and _Conn.connects == 1,
+      "a socket that answers is used at the first try")
+shutil.rmtree(_ns, ignore_errors=True)
 
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
