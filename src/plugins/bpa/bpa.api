@@ -156,10 +156,18 @@
  * so nothing saved it and a dataplane restart turned it off unsaid. A new
  * message, so no existing layout moves.
  */
-option version = "0.21.0";
+/*
+ * 0.22.0 adds bpa_pppoe_client_add_del, bpa_pppoe_client_session_set and
+ * bpa_pppoe_client_dump: a WAN that dials its address by PPPoE (#643,
+ * 2026-12-04). The interface and the session were reachable by the CLI only
+ * (`set bpa pppoe-client`, bpa_pppoe_client.c), whose answer is text. New
+ * messages, so no existing layout moves and no client has to be rebuilt.
+ */
+option version = "0.22.0";
 
 import "vnet/interface_types.api";
 import "vnet/ip/ip_types.api";
+import "vnet/ethernet/ethernet_types.api";
 
 enum bpa_policy : u8
 {
@@ -773,4 +781,83 @@ define bpa_pool_details
    */
   u32 guaranteed;
   u32 n_workers;
+};
+
+/** \brief A WAN that dials its address by PPPoE (#643): its session's
+    interface, pppoe-client<n>, made or removed.
+
+    pppd dials on the WAN's Linux pair (`tap`); the PPPoE guard hands it the
+    discovery and the control frames and carries the session's IP in the
+    dataplane once bpa_pppoe_client_session_set gives it the session
+    (bpa_pppoe_client.c). The interface outlives every redial: it is made
+    when the WAN is set to dial and removed when it no longer is.
+
+    @param is_add - make it, or remove it (and the session with it)
+    @param wan - the WAN: a port, a bundle or a VLAN sub-interface
+    @param tap - the WAN's Linux pair, where pppd runs; ignored on removal
+*/
+define bpa_pppoe_client_add_del
+{
+  u32 client_index;
+  u32 context;
+
+  bool is_add;
+  vl_api_interface_index_t wan;
+  vl_api_interface_index_t tap;
+  /* Who asked. Not proof - see the 0.10.0 note above. */
+  string audit_user[64];
+  u32 audit_uid;
+};
+
+/** \brief The answer: the session's interface, made or found again; ~0
+    when it was removed or refused. */
+define bpa_pppoe_client_add_del_reply
+{
+  u32 context;
+  i32 retval;
+  vl_api_interface_index_t sw_if_index;
+};
+
+/** \brief A PPPoE client's session given to the dataplane, after pppd's
+    IPCP agreed one, or taken from it when the session ends (#643).
+
+    @param sw_if_index - the session's interface (pppoe-client<n>)
+    @param up - the dataplane carries the session's IP; false takes it away
+                and the interface's link goes down with it
+    @param session_id - the PPPoE session id (RFC 2516: neither 0 nor
+                        0xffff); ignored when down
+    @param peer - the concentrator's MAC; ignored when down
+*/
+autoreply define bpa_pppoe_client_session_set
+{
+  u32 client_index;
+  u32 context;
+
+  vl_api_interface_index_t sw_if_index;
+  bool up;
+  u16 session_id;
+  vl_api_mac_address_t peer;
+  /* Who asked. Not proof - see the 0.10.0 note above. */
+  string audit_user[64];
+  u32 audit_uid;
+};
+
+/** \brief Lists the WANs that dial by PPPoE (#643). */
+define bpa_pppoe_client_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief One WAN that dials: its interface, its pair, its session. */
+define bpa_pppoe_client_details
+{
+  u32 context;
+
+  vl_api_interface_index_t sw_if_index;
+  vl_api_interface_index_t wan;
+  vl_api_interface_index_t tap;
+  bool up;
+  u16 session_id;
+  vl_api_mac_address_t peer;
 };

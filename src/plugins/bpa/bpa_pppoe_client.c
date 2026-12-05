@@ -30,6 +30,11 @@
 #include <vnet/ethernet/ethernet.h>
 #include <vnet/adj/adj_midchain.h>
 #include <vnet/adj/adj_nbr.h>
+#include <vnet/fib/fib_table.h>
+#include <vnet/fib/fib_entry.h>
+#include <vnet/fib/fib_source.h>
+#include <vnet/ip/ip4.h>
+#include <vnet/ip/ip6.h>
 
 /* libvnet exports it, and VPP 26.06's packages do not ship the header that
  * declares it (vnet/dpo/interface_tx_dpo.h): the pppoe plugin, built in
@@ -269,6 +274,102 @@ bpa_pppoe_client_adj_walk (adj_index_t ai, void *ctx)
   return ADJ_WALK_RC_CONTINUE;
 }
 
+/*
+ * THE ROUTES LINUX TOOK AWAY WITHOUT SAYING SO. When the session ends the
+ * host's watcher takes the interface's Linux end down, and Linux deletes
+ * every route through it with no netlink message - so linux_nl kept the
+ * default's path through pppoe-client<n> beside the one zebra installed
+ * next (WAN2's, as an add), and the entry kept the ATTACHED flag the
+ * session's interface route gave it: a tunnel's destination then resolved
+ * as on-link on WAN2, ARP for the hub on WAN2, never answered (measured in
+ * lab/pppoe-client.sh, `show ip fib 0.0.0.0/0` with both paths). So the
+ * session's end removes the linux_cp sources' paths through the interface
+ * here, first - the entry left with none loses the source, and its flags
+ * with it - which is what Linux did to its own table.
+ */
+typedef struct
+{
+  u32 sw_if_index;
+  fib_source_t *srcs;	    /* linux_cp's: lcp-rt, lcp-rt-dynamic */
+  fib_node_index_t *feis; /* entries sourced by one of them */
+} bpa_pppoe_client_flush_t;
+
+/* not a unit: a fib_source_walk() callback over VPP's registered sources */
+static walk_rc_t
+bpa_pppoe_client_src_cb (fib_source_t id, const char *name,
+			 fib_source_priority_t prio, fib_source_behaviour_t bh,
+			 void *ctx)
+{
+  bpa_pppoe_client_flush_t *f = ctx;
+  if (name && strncmp (name, "lcp-rt", 6) == 0)
+    vec_add1 (f->srcs, id);
+  return WALK_CONTINUE;
+}
+
+/* not a unit: a fib_table_walk() callback over a running FIB */
+static fib_table_walk_rc_t
+bpa_pppoe_client_fei_cb (fib_node_index_t fei, void *ctx)
+{
+  bpa_pppoe_client_flush_t *f = ctx;
+  fib_source_t *src;
+  vec_foreach (src, f->srcs)
+    if (fib_entry_is_sourced (fei, *src))
+      {
+	vec_add1 (f->feis, fei);
+	break;
+      }
+  return FIB_TABLE_WALK_CONTINUE;
+}
+
+/* not a unit: it edits the running FIB; driven by lab/pppoe-client.sh's
+ * concentrator gone, the hub reached over WAN2 */
+static void
+bpa_pppoe_client_flush_routes (u32 sw_if_index)
+{
+  bpa_pppoe_client_flush_t f = { .sw_if_index = sw_if_index };
+  fib_protocol_t fproto;
+  fib_table_t *ft;
+  fib_node_index_t *fei;
+
+  fib_source_walk (bpa_pppoe_client_src_cb, &f);
+  if (!vec_len (f.srcs))
+    return;
+  for (fproto = FIB_PROTOCOL_IP4; fproto <= FIB_PROTOCOL_IP6; fproto++)
+    {
+      u32 *tables = 0, *ti;
+      if (fproto == FIB_PROTOCOL_IP4)
+	pool_foreach (ft, ip4_main.fibs)
+	  vec_add1 (tables, ft->ft_index);
+      else
+	pool_foreach (ft, ip6_main.fibs)
+	  vec_add1 (tables, ft->ft_index);
+      vec_foreach (ti, tables)
+	{
+	  vec_reset_length (f.feis);
+	  fib_table_walk (*ti, fproto, bpa_pppoe_client_fei_cb, &f);
+	  vec_foreach (fei, f.feis)
+	    {
+	      fib_route_path_t *rpaths = fib_entry_encode (*fei), *rp,
+			       *mine = 0;
+	      fib_prefix_t pfx = *fib_entry_get_prefix (*fei);
+	      fib_source_t *src;
+	      vec_foreach (rp, rpaths)
+		if (rp->frp_sw_if_index == sw_if_index)
+		  vec_add1 (mine, *rp);
+	      if (vec_len (mine))
+		vec_foreach (src, f.srcs)
+		  if (fib_entry_is_sourced (*fei, *src))
+		    fib_table_entry_path_remove2 (*ti, &pfx, *src, mine);
+	      vec_free (mine);
+	      vec_free (rpaths);
+	    }
+	}
+      vec_free (tables);
+    }
+  vec_free (f.feis);
+  vec_free (f.srcs);
+}
+
 /* not a unit: a session given to (or taken from) the dataplane, after
  * pppd's IPCP; needs the adjacency table, driven by lab/pppoe-client.sh */
 int
@@ -283,6 +384,8 @@ bpa_pppoe_client_session_set (u32 sw_if_index, int up, u16 session_id,
     return VNET_API_ERROR_INVALID_SW_IF_INDEX;
   if (up && (session_id == 0 || session_id == 0xffff))
     return VNET_API_ERROR_INVALID_VALUE; /* RFC 2516 reserves both */
+  if (!up && c->up)
+    bpa_pppoe_client_flush_routes (sw_if_index);
   c->up = up != 0;
   if (up)
     {
