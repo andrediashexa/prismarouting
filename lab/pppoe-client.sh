@@ -96,6 +96,12 @@ ln -sf /src/lab/pppoe-shim /opt/shim/docker
 ln -sf /src/lab/pppoe-shim /opt/shim/docker-compose
 cp /src/appliance/compose.yaml /etc/prisma-routing/compose.yaml
 mkdir -p /run/prisma-routing
+# /run AS A BOX HAS IT (#645): Debian mounts /run noexec, and pppoed first
+# wrote pppd's ip-up under /run/prisma-routing/pppoe - which this lab's /run
+# ran and an installed box's refused, so no session ever reached the
+# dataplane there and this lab stayed green. Mounted before anything is
+# written under it.
+mount -t tmpfs -o noexec,nosuid,nodev tmpfs /run/prisma-routing
 printf 'PRISMA_VERSION=%s\nPRISMA_VPP_GID=%s\n' "$(cat /src/VERSION)" \
   "$(getent group vpp | cut -d: -f3)" > /run/prisma-routing/compose.env
 unset PRISMA_VERSION
@@ -149,7 +155,10 @@ start_vpp() {  # <box>
     _m=1
     for w in w1 w2 acc; do
       vb a create host-interface name "a-$w" hw-addr "02:00:00:00:0e:0$_m" >/dev/null
-      vb a set interface state "host-a-$w" up
+      # The WANs are NOT brought up here (#645): the operator's `no
+      # shutdown` at the VTY does it, as on a box, where a WAN left shut
+      # never dials. The access port is the BNG's, out of this lab's way.
+      [ "$w" = acc ] && vb a set interface state "host-a-$w" up
       _m=$((_m + 1))
     done
   else
@@ -370,9 +379,9 @@ echo "=========== box a, the branch: WAN1 by PPPoE, WAN2 by DHCP, the BNG, a tun
 watch_start
 T_COMMIT=$(now)
 CFG_A=$(hx a -c configure \
-  -c "interface host-a-w1" -c "ipv4 address pppoe" -c "pppoe username branch1" \
+  -c "interface host-a-w1" -c "no shutdown" -c "ipv4 address pppoe" -c "pppoe username branch1" \
   -c "pppoe password $SECRET" -c "pppoe default-route distance 10" -c exit \
-  -c "interface host-a-w2" -c "ipv4 address dhcp" -c "dhcp default-route distance 20" -c exit \
+  -c "interface host-a-w2" -c "no shutdown" -c "ipv4 address dhcp" -c "dhcp default-route distance 20" -c exit \
   -c "interface loop0" -c "ipv4 address 10.1.0.1/24" -c "no shutdown" -c exit \
   -c "interface tun0" -c "tunnel mode wireguard" -c "tunnel source host-a-w1" \
   -c "tunnel destination 203.0.113.2" -c "tunnel wireguard private-key $KA" \
@@ -431,9 +440,17 @@ T_ROUTE=$(now)
 [ -n "$IPCP" ] && echo "  FRR's default through the session in the FIB $(awk -v a="$IPCP" -v b="$T_ROUTE" 'BEGIN{printf "%.1f", b - a}') s after pppd's ip-up"
 FD=$(frr_default); echo "$FD" | sed 's/^/  frr: /'
 vb a show ip fib 0.0.0.0/0 | sed -n '1,12p' | sed 's/^/  fib: /'
-expect_in "FRR has the session's default at distance 10" "[10/0] is directly connected, pppoe-client0" "$FD"
+# Through the concentrator, onlink (#645): an interface route made VPP's
+# default ATTACHED, with a drop beside its path on an installed box.
+expect_in "FRR has the session's default at distance 10, through the concentrator" "[10/0] via 100.64.0.1, pppoe-client0 onlink" "$FD"
 expect_in "and WAN2's lease at 20, standing by" "[20/0] via 198.51.100.1, host-a-w2" "$FD"
 expect "the dataplane's default leaves by pppoe-client0" via_pppoe
+# AND FORWARDS (#645): on an installed box the path was in the list with a
+# drop beside it that won, and every transit packet was dropped - a check
+# for the path alone stayed green.
+FWD=$(vb a show ip fib 0.0.0.0/0 | sed -n '/forwarding:/,$p')
+expect "and the dataplane's default forwards, not a drop" \
+  sh -c "! printf '%s' \"\$1\" | grep -q 'dpo-drop'" _ "$FWD"
 RC=$(hx a -c "show running-config" 2>&1)
 echo "$RC" | sed -n '/^interface host-a-w1/,/exit/p' | sed 's/^/  /'
 expect_in "the running configuration says ipv4 address pppoe" " ipv4 address pppoe" "$RC"
