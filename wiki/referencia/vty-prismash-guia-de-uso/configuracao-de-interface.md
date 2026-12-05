@@ -146,6 +146,7 @@ Quando o provedor entrega o link em PPPoE - uma ONT ou um modem em modo bridge n
 
 ```
 interface enp3s0
+ no shutdown
  ipv4 address pppoe
  pppoe username branch1
  pppoe password <a senha que o provedor deu>

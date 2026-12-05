@@ -251,20 +251,45 @@ check(P.sync_actions(["w1"], {"w1": dict(link, phase="dialling")}, dp,
 check(P.sync_actions(["w2"], {"w2": link}, dp, {}) == [],
       "a WAN with no interface yet is the commit's")
 
+print("\n=== config_names, files_disagree (#645) ===")
+import tempfile as _tf
+_cd = _tf.mkdtemp()
+for _n in ("ens3.options", ".hidden.options", "pap-secrets"):
+    open(os.path.join(_cd, _n), "w").close()
+check(P.config_names(_cd) == [".hidden.options", "ens3.options",
+                              "pap-secrets"], "the directory, listed")
+check(P.config_names(_cd + "/absent") == [], "no directory: nothing")
+# Mutation shown red: comparing names with the .options suffix on.
+check(P.files_disagree(P.config_names(_cd), {"ens3": {}}) is False,
+      "the files are the configuration's: nothing to do at boot")
+check(P.files_disagree(P.config_names(_cd), {}) is True,
+      "a commit never saved left files behind: reconciled at boot")
+check(P.files_disagree([], {"ens3": {}}) is True,
+      "a configuration that dials with no files: written at boot")
+check(P.files_disagree([], {}) is False, "neither: nothing")
+
 print("\n=== route_lines, resolvers ===")
+PEER = {"w1": "100.64.0.1"}
 r = P.route_lines(dp, {"pppoe-client0": ["100.64.0.10/32"]}, {"w1": 10},
-                  {"pppoe-client0": "pppoe-client0"}, 3631631631, 254)
-check(r == {"": ["ip route 0.0.0.0/0 pppoe-client0 tag 3631631631 10"]},
-      "an interface route, at the distance, tagged")
+                  {"pppoe-client0": "pppoe-client0"}, 3631631631, 254, PEER)
+# #645: through the peer, onlink. Mutation shown red: the interface route
+# 0.157.5 gave, which VPP made an ATTACHED default with a drop beside it.
+check(r == {"": ["ip route 0.0.0.0/0 100.64.0.1 pppoe-client0 "
+                 "tag 3631631631 10 onlink"]},
+      f"a route through the concentrator, onlink, at the distance: {r}")
 check(P.route_lines(dp, {}, {"w1": 0}, {"pppoe-client0": "pppoe-client0"},
-                    1, 254) == {}, "no address: no route")
+                    1, 254, PEER) == {}, "no address: no route")
 check(P.route_lines(dict(w1=dict(dp["w1"], up=False)),
                     {"pppoe-client0": ["100.64.0.10/32"]}, {"w1": 0},
-                    {"pppoe-client0": "pppoe-client0"}, 1, 254) == {},
+                    {"pppoe-client0": "pppoe-client0"}, 1, 254, PEER) == {},
       "no session: no route")
 check(P.route_lines(dp, {"pppoe-client0": ["100.64.0.10/32"]}, {"w1": 0},
-                    {"pppoe-client0": "x0"}, 1, 254)
-      == {"": ["ip route 0.0.0.0/0 x0 tag 1 254"]}, "the default distance")
+                    {"pppoe-client0": "x0"}, 1, 254, PEER)
+      == {"": ["ip route 0.0.0.0/0 100.64.0.1 x0 tag 1 254 onlink"]},
+      "the default distance")
+check(P.route_lines(dp, {"pppoe-client0": ["100.64.0.10/32"]}, {"w1": 0},
+                    {"pppoe-client0": "x0"}, 1, 254, {}) == {},
+      "no concentrator address from IPCP: no route, rather than a guess")
 check(P._host("100.64.0.1") and not P._host("0.0.0.0")
       and not P._host("2001:db8::1") and not P._host(None), "_host")
 check(P.resolvers({"w1": link}, {"w1": 0}, 254)

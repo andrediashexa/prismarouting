@@ -79,6 +79,28 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A WAN that dials by PPPoE did not work on an installed box**,
+  [#645](https://github.com/andrediashexa/hexarouting/issues/645) - found by
+  running 0.157.5 on a box installed from the medium, against MikroTik
+  RouterOS 7.24.5 as the concentrator, where pppd dialled and authenticated
+  (CHAP) and IPCP gave the address and the resolvers, and:
+  * **the session never reached the dataplane**: pppoed wrote pppd's ip-up
+    under the host's /run, which Debian mounts noexec - pppd's hook was
+    refused, silently. The hooks now live in the container's own
+    filesystem, carry their own PATH, and pppoed says so if they cannot run;
+    lab/pppoe-client.sh mounts /run noexec as a box does;
+  * **the default forwarded nothing**: the session's interface route reached
+    VPP as an ATTACHED default with an exclusive drop beside its path. The
+    default now goes through the concentrator's address, onlink, and the lab
+    checks the dataplane's default forwards, not only that the path is there;
+  * **`show bpa pppoe-access` aborted the dataplane** on a box with a PPPoE
+    client and no BNG (a C string printed as a vector);
+  * **a commit never saved left the client's files behind** a reboot, and its
+    container redialled an interface the box no longer had: the boot now
+    reconciles them with the loaded configuration;
+  * **a WAN needs `no shutdown`** like any interface: the documentation's
+    example said nothing of it and the lab brought the WAN up behind the VTY.
+
 ## 0.157.5 - A PPPoE client on a branch's WAN
 
 ### Added

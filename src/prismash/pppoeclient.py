@@ -115,6 +115,28 @@ def options_text(wan: str, linux_dev: str, held: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def config_names(path=None) -> list:
+    """The client's configuration directory's listing, [] when it is not
+    there - a box that never dialled has none."""
+    try:
+        return sorted(os.listdir(path or CONF_DIR))
+    except OSError:
+        return []
+
+
+def files_disagree(names, wans) -> bool:
+    """
+    Do the client's files (`names`, the configuration directory's listing)
+    disagree with the WANs the loaded configuration dials (`wans`) (#645)?
+    Read at boot: the files are the last commit's, and a commit never saved
+    left them behind a box that rebooted without it - its container
+    redialling an interface the box no longer had, every 5 s.
+    """
+    have = {n[:-len(".options")] for n in names or []
+            if n.endswith(".options") and not n.startswith(".")}
+    return have != set(wans or ())
+
+
 def secrets_text(clients: dict) -> str:
     """The secrets pppd authenticates with (pap-secrets' and chap-secrets'
     shape, one line per WAN's username): quoted, as config.pppoe_value_error
@@ -311,25 +333,27 @@ def sync_actions(wans, links: dict, dp: dict, addrs: dict) -> list:
 
 
 def route_lines(dp: dict, addrs: dict, distances: dict, linux_names: dict,
-                tag: int, default_distance: int) -> dict:
+                tag: int, default_distance: int, peers: dict) -> dict:
     """
     The default routes the sessions give, as FRR's statements in
-    wan.route_lines()' shape: {"": [`ip route 0.0.0.0/0 <the session
-    interface's Linux end> tag <tag> <distance>`]}. Only for a WAN still
-    configured to dial (`distances`, {wan: distance, 0 for the default})
-    whose session the dataplane carries and whose interface holds the
-    session's address: an interface route, as a point-to-point link takes
-    one - the peer's address is no neighbour to resolve.
+    wan.route_lines()' shape: {"": [`ip route 0.0.0.0/0 <the concentrator's
+    address> <the session interface's Linux end> tag <tag> <distance>
+    onlink`]}. Only for a WAN still configured to dial (`distances`,
+    {wan: distance, 0 for the default}) whose session the dataplane carries,
+    whose interface holds the session's address, and whose concentrator's
+    address IPCP gave (`peers`, {wan: address}).
 
-    NOT THROUGH THE PEER, ONLINK, which was tried (lab/pppoe-client.sh,
-    2026-12-04): zebra installs it in Linux as `via <peer> dev ... onlink`,
-    and when the session ended linux_nl left that path in the dataplane's
-    default beside WAN2's - two paths, one unresolved, the hub reached over
-    neither. The interface route's own trap - the dataplane's default kept
-    the session's ATTACHED path after the session ended, and a tunnel's
-    destination resolved through it ARPing for the hub on WAN2 - is the
-    plugin's to answer, and it does: bpa_pppoe_client_flush_routes() as the
-    session ends.
+    THROUGH THE PEER, ONLINK (#645). An interface route - `ip route 0.0.0.0/0
+    <interface>`, which 0.157.5 installed - reaches the dataplane as an
+    ATTACHED default, and on an installed box VPP 26.06 put an exclusive
+    drop at preference 0 beside its path: the default forwarded nothing
+    (measured against RouterOS 7.24.5, `show ip fib 0.0.0.0/0`), while the
+    box's own pings, which leave by the Linux pair, went through. The same
+    interface route to any other prefix, and the default through the peer
+    onlink, forwarded. The peer form was set aside once because a session's
+    end left its path beside WAN2's; the plugin now takes every linux_cp
+    path through the interface out as the session ends
+    (bpa_pppoe_client_flush_routes), gateway paths with the rest.
     """
     lines = []
     for wan in sorted(distances):
@@ -337,12 +361,16 @@ def route_lines(dp: dict, addrs: dict, distances: dict, linux_names: dict,
         if not d or not d["up"]:
             continue
         ifname = d["ifname"]
+        peer = (peers or {}).get(wan)
         if not [a for a in addrs.get(ifname, []) if ":" not in a] \
-                or ifname not in linux_names:
+                or ifname not in linux_names or not _host(peer):
             continue
         dist = int(distances.get(wan) or default_distance)
-        lines.append(f"ip route 0.0.0.0/0 {linux_names[ifname]} tag {tag} "
-                     f"{dist}")
+        # In FRR's own order, `onlink` last: the watcher compares these
+        # lines with the running configuration's, and FRR 10.7 prints
+        # `ip route 0.0.0.0/0 <peer> <dev> tag <tag> <distance> onlink`.
+        lines.append(f"ip route 0.0.0.0/0 {peer} {linux_names[ifname]} "
+                     f"tag {tag} {dist} onlink")
     return {"": lines} if lines else {}
 
 
