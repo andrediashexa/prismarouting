@@ -141,6 +141,9 @@ ALLOWED = {
     "transito-primario": "a BGP neighbour description in a docs/routing.md "
                          "transcript. Same case as TRANSITO above: the box "
                          "must carry it back verbatim",
+    "ipparam": "pppd's own option name (pppd(8)): the word it hands its "
+               "ip-up and ip-down scripts the WAN by (#643) - an identifier, "
+               "whose 'param' ending reads as Portuguese",
     "PL-MEUS-BLOCOS": "a prefix-list name in a docs/routing.md transcript. A "
                       "name an operator chose, which this product stores and "
                       "reads back and does not translate",

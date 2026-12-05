@@ -4480,42 +4480,197 @@ def dhcp_errors(cfg) -> list:
     return out
 
 
+# ------------------------------------------------------------ PPPoE (#643)
+#
+# A WAN that dials its address by PPPoE. Measured first (lab/wan-pppoe-
+# client-study.sh, docs/sdwan.md 2.5): pppd on the WAN's Linux pair dials
+# through the dataplane's PPPoE guard, which hands it the discovery and the
+# control frames and carries the session's IP itself on pppoe-client<n>, an
+# interface of the bpa plugin's (bpa_pppoe_client.c). The VTY makes that
+# interface at commit, pppd runs in the pppoe-client container, and the
+# host's watcher hands the dataplane each session pppd agrees and FRR the
+# default route through it - at the distance the interface says, as a DHCP
+# lease's (#631).
+
+#: The distance a session's default route gets when nothing says
+#: otherwise: a DHCP lease's, for the same reason.
+PPPOE_DISTANCE_DEFAULT = DHCP_DISTANCE_DEFAULT
+PPPOE_USAGE = ("ipv4 address pppoe | pppoe username <name> | pppoe password "
+               "<password> | pppoe service-name <name> | pppoe default-route "
+               f"distance <{DHCP_DISTANCE_MIN}-{DHCP_DISTANCE_MAX}>")
+#: The words under `pppoe` on an interface, and the key each is kept under.
+PPPOE_WORDS = {"username": "user", "password": "password",
+               "service-name": "service"}
+#: What a username or a password may hold: printable ASCII with no space,
+#: quote or backslash - pppd reads them out of a secrets file between
+#: quotes - and at most what pppd keeps (MAXNAMELEN 256, MAXSECRETLEN 256;
+#: bounded lower here, as a screen bounds them).
+PPPOE_NAME_MAX = 64
+PPPOE_PASSWORD_MAX = 128
+_SERVICE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def new_pppoe_client() -> dict:
+    """What `ipv4 address pppoe` alone says: nothing yet but that it dials."""
+    return {"user": "", "password": "", "service": "", "distance": 0}
+
+
 def is_pppoe_client_statement(w) -> bool:
-    """Is `w` `ipv4 address pppoe`, or its `no` (#631)?"""
-    return (w[1:] if w[:1] == ["no"] else w) == ["ipv4", "address", "pppoe"]
+    """Is `w` (`no` and all) `ipv4 address pppoe` or an interface's
+    `pppoe ...` (#643)?"""
+    v = w[1:] if w[:1] == ["no"] else w
+    return v[:3] == ["ipv4", "address", "pppoe"] or v[:1] == ["pppoe"]
 
 
-def pppoe_client_statement(clients: set, iface: str, w) -> str:
-    """`ipv4 address pppoe` on `iface` into `clients`, or out with `no`.
-    Taken so that `commit check` can say why it is refused."""
-    if w[:1] == ["no"]:
-        clients.discard(iface)
-    else:
-        clients.add(iface)
+def pppoe_value_error(word: str, value: str):
+    """Why `value` cannot be `pppoe <word>`'s, or None (#643)."""
+    if word == "service-name":
+        if not _SERVICE.match(value):
+            return ("a service name is 1 to 64 letters, digits, '.', '_' "
+                    "or '-'")
+        return None
+    top = PPPOE_NAME_MAX if word == "username" else PPPOE_PASSWORD_MAX
+    what = "a username" if word == "username" else "a password"
+    if not 1 <= len(value) <= top or any(
+            c in " \"\\" or not 33 <= ord(c) <= 126 for c in value):
+        return (f"{what} is 1 to {top} printable characters with no space, "
+                "quote or backslash")
+    return None
+
+
+def pppoe_client_statement(clients: dict, iface: str, w) -> str:
+    """
+    One PPPoE statement of interface `iface` (#643) into `clients`
+    ({interface: new_pppoe_client()'s shape}); why it cannot be taken, or
+    "". The same reader for a file and for the prompt, as DHCP's is.
+
+    `pppoe ...` means nothing on an interface that does not dial, and is
+    refused there; `no ipv4 address pppoe` takes every one of them.
+    """
+    neg = w[:1] == ["no"]
+    v = w[1:] if neg else w
+    if v[:3] == ["ipv4", "address", "pppoe"]:
+        if len(v) != 3:
+            return f"expected: {PPPOE_USAGE}"
+        if neg:
+            clients.pop(iface, None)
+        else:
+            clients.setdefault(iface, new_pppoe_client())
+        return ""
+    word = v[1] if len(v) > 1 else ""
+    if word not in PPPOE_WORDS and word != "default-route":
+        return f"expected: {PPPOE_USAGE}"
+    if iface not in clients:
+        return (f"pppoe {word}: this interface does not dial; 'ipv4 address "
+                "pppoe' comes first")
+    held = clients[iface]
+    if word == "default-route":
+        if neg and (len(v) == 2 or v[2:] == ["distance"]
+                    or (v[2:3] == ["distance"] and len(v) == 4)):
+            held["distance"] = 0
+            return ""
+        if v[2:3] != ["distance"] or len(v) != 4 or not is_number(v[3]) \
+                or not DHCP_DISTANCE_MIN <= int(v[3]) <= DHCP_DISTANCE_MAX:
+            return f"expected: {PPPOE_USAGE}"
+        n = int(v[3])
+        held["distance"] = 0 if n == PPPOE_DISTANCE_DEFAULT else n
+        return ""
+    if neg:
+        if len(v) > 3:
+            return f"expected: {PPPOE_USAGE}"
+        held[PPPOE_WORDS[word]] = ""
+        return ""
+    if len(v) != 3:
+        return f"expected: {PPPOE_USAGE}"
+    why = pppoe_value_error(word, v[2])
+    if why:
+        return why
+    held[PPPOE_WORDS[word]] = v[2]
     return ""
 
 
-#: Why the box has no PPPoE client (#631), measured by
-#: lab/wan-pppoe-study.sh (docs/sdwan.md 2.3): pppd with rp-pppoe on the
-#: Linux end of a WAN's pair sent 3 PADIs and the server received none
-#: with the dataplane's `pppoe` plugin loaded - every box loads it, for the
-#: PPPoE server of #597 - in four arrangements; linux_cp refused the two
-#: ethertypes beside the plugin (-31); and with the plugin removed and
-#: linux_cp cross-connecting them, the session came up in Linux, ppp0 was
-#: no dataplane interface, and a route through it never reached the FIB.
-PPPOE_CLIENT_WHY = ("the dataplane has no PPPoE client: its pppoe plugin is "
-                    "the server's and takes PPPoE on every interface, and a "
-                    "client in Linux would carry none of the dataplane's "
-                    "traffic; put a modem or a router in front, and take "
-                    "the address by DHCP")
+def pppoe_client_lines(clients: dict, iface: str) -> list:
+    """The PPPoE statements of `iface`'s block (#643), in the order a file
+    carries them; a distance at its default is not written."""
+    held = clients.get(iface)
+    if held is None:
+        return []
+    out = [" ipv4 address pppoe"]
+    for word, key in PPPOE_WORDS.items():
+        if held.get(key):
+            out.append(f" pppoe {word} {held[key]}")
+    if held.get("distance"):
+        out.append(f" pppoe default-route distance {held['distance']}")
+    return out
+
+
+def pppoe_distance(clients: dict, iface: str) -> int:
+    """The distance `iface`'s session's default route is given (#643)."""
+    return int((clients.get(iface) or {}).get("distance")
+               or PPPOE_DISTANCE_DEFAULT)
 
 
 def pppoe_client_errors(cfg) -> list:
-    """[(verdict, prose)] for each `ipv4 address pppoe` in `cfg` (#631),
-    for `commit check`: refused, with PPPOE_CLIENT_WHY."""
-    return [("ipv4 address pppoe is refused",
-             f"interface {name}: {PPPOE_CLIENT_WHY}")
-            for name in sorted(cfg.pppoe_client)]
+    """
+    [(verdict, prose)] for each interface of `cfg` that cannot dial as
+    configured (#643), for `commit check`:
+
+    * a loopback or a tunnel: there is no link to dial on;
+    * its IPv4 address typed or leased too: the session gives one, and an
+      interface's IPv4 address comes from one place;
+    * no username or no password: the concentrator asks for both;
+    * a BNG access interface (`pppoe` > `interface`): the guard hands that
+      interface's PPPoE to the subscribers' control plane, and the box would
+      answer its own WAN's discovery as a server (docs/bng.md);
+    * no Linux pair: pppd dials on it, and there is nothing else to dial on;
+    * in a VRF: the session's interface is made in the main table, and the
+      WAN's table is not followed in this release.
+    """
+    out = []
+    access = set((getattr(cfg, "pppoe", None) or {}).get("interfaces") or [])
+    for name in sorted(cfg.pppoe_client):
+        held = cfg.pppoe_client[name]
+        if name in cfg.loopbacks or _is_tunnel(name) or _is_loopback(name):
+            what = "tunnel" if _is_tunnel(name) else "loopback"
+            out.append((f"ipv4 address pppoe on a {what}",
+                        f"interface {name}: a session is dialled on a link, "
+                        f"and a {what} has none to dial on"))
+            continue
+        typed = [a for a in cfg.addresses.get(name, []) if ":" not in a]
+        if typed or name in cfg.dhcp:
+            other = f"ipv4 address {typed[0]}" if typed \
+                else "ipv4 address dhcp"
+            out.append(("two ways to the same IPv4 address",
+                        f"{name}: ipv4 address pppoe and {other}; the "
+                        "session gives the interface its address, and an "
+                        "interface's IPv4 address comes from one place"))
+        # Each verdict a literal: a screen quoting it is then one a reader
+        # can find in this file (test/test_wiki_screens.py).
+        for verdict, word, key in (("no pppoe username", "username", "user"),
+                                   ("no pppoe password", "password",
+                                    "password")):
+            if not held.get(key):
+                out.append((verdict,
+                            f"interface {name}: the concentrator asks for a "
+                            f"username and a password; 'pppoe {word} <...>' "
+                            "gives it"))
+        if name in access:
+            out.append(("a WAN that is also a PPPoE access interface",
+                        f"{name} dials as a client and is named under "
+                        "'pppoe' > 'interface' too: the BNG would take its "
+                        "concentrator's frames as a subscriber's; give the "
+                        "BNG another interface"))
+        if name not in cfg.linux_names:
+            out.append(("a WAN with no Linux pair",
+                        f"interface {name}: pppd dials on the interface's "
+                        "Linux end, and it has none; its name may be one "
+                        "Linux cannot take, which 'linux-name' changes"))
+        if int(cfg.vrfs.get(name, 0) or 0):
+            out.append(("a PPPoE WAN in a VRF",
+                        f"interface {name} is in table {cfg.vrfs[name]}; the "
+                        "session's interface is made in the main table, and "
+                        "a WAN in a VRF does not dial in this release"))
+    return out
 
 
 def unresolved_source(name: str, v6=False) -> str:
@@ -4615,7 +4770,7 @@ def tunnel_source_errors(cfg) -> list:
     [(verdict, prose)] for each tunnel of `cfg` whose source names an
     interface it cannot follow (#631), for `commit check`: one the
     configuration has no block for, or one with no address to follow -
-    neither typed nor leased.
+    neither typed, leased nor dialled (#643).
     """
     out = []
     names = cfg.interface_names()
@@ -4629,11 +4784,12 @@ def tunnel_source_errors(cfg) -> list:
                         f"{src}: a tunnel's source follows an interface "
                         "this configuration gives an address, typed or by "
                         "DHCP"))
-        elif src not in cfg.dhcp and not cfg.addresses.get(src):
+        elif src not in cfg.dhcp and src not in cfg.pppoe_client \
+                and not cfg.addresses.get(src):
             out.append((f"interface {tname}: its source has no address",
-                        f"{src} has none to follow: give it one, typed or "
-                        "'ipv4 address dhcp', or name an address as the "
-                        "source"))
+                        f"{src} has none to follow: give it one, typed, "
+                        "'ipv4 address dhcp' or 'ipv4 address pppoe', or "
+                        "name an address as the source"))
     return out
 
 
@@ -4895,11 +5051,13 @@ class Config:
         # Read back from the dataplane's DHCP clients and, for the distance,
         # from WAN_PATH: VPP's client has no distance.
         self.dhcp: dict[str, int] = {}
-        # `ipv4 address pppoe` (#631): a PPPoE client asked for, which this
-        # box refuses at `commit check` with the measurement - kept so the
-        # candidate shows what was typed, and never in a running
-        # configuration (pppoe_client_errors).
-        self.pppoe_client: set = set()
+        # `ipv4 address pppoe` and `pppoe ...` on an interface (#643): the
+        # WANs that dial their address by PPPoE, {interface:
+        # new_pppoe_client()'s shape}. Read back from the dataplane's
+        # clients (bpa_pppoe_client_dump) and, for what it does not hold -
+        # the credentials, the service and the distance - from what the
+        # commit kept (pppoeclient.CONF_PATH).
+        self.pppoe_client: dict[str, dict] = {}
         # A tunnel's quality statements (#630), {tun<n>:
         # quality.new_quality()'s shape}: how the path is probed and when
         # it is demoted. Not the dataplane's: written for the prober at
@@ -5141,8 +5299,7 @@ class Config:
         # address itself: that is the lease's, read back off the box, and
         # saved it would pin one lease's answer into the file.
         out += dhcp_lines(self.dhcp, ifname)
-        if ifname in self.pppoe_client:
-            out.append(" ipv4 address pppoe")
+        out += pppoe_client_lines(self.pppoe_client, ifname)
         if ifname in self.admin_down:
             out.append(" shutdown")
         if ifname in self.mtus:
@@ -5329,7 +5486,7 @@ class Config:
                 | set(self.vrfs) | set(self.macs) | set(self.linux_names)
                 | set(self.loopbacks) | set(self.bundles)
                 | set(self.tunnels) | set(self.tcp_mss) | set(self.dhcp) | set(self.quality)
-                | self.pppoe_client
+                | set(self.pppoe_client)
                 | set(self.ra_enabled) | set(self.pref64)
                 | set(self.vrrp) | set(self.interfaces) | self.declared)
 
@@ -5563,7 +5720,7 @@ class Config:
         for d in (out.mtus, out.urpf, out.descriptions, out.addresses,
                   out.vlans, out.vrfs, out.macs, out.linux_names, out.pref64,
                   out.vrrp, out.interfaces, out.tcp_mss, out.dhcp,
-                  out.quality):
+                  out.quality, out.pppoe_client):
             for name in [n for n in d if n in dep]:
                 del d[name]
         out.admin_down -= dep
@@ -5945,7 +6102,11 @@ class Config:
                 if why:
                     cfg.unknown.append((lineno, s, why))
                 continue
-            if s.startswith(f"{pppoe_mod.PPPOE_HIERARCHY} radius "):
+            # An interface's own `pppoe ...` (#643) is the PPPoE client's,
+            # read with the interface's statements below - not the BNG's.
+            in_iface = iface is not None and line.startswith(" ")
+            if s.startswith(f"{pppoe_mod.PPPOE_HIERARCHY} radius ") \
+                    and not in_iface:
                 # 0.154.0's RADIUS, inside `pppoe` (#597): the same
                 # statement under `aaa radius` now (#607), secret and all.
                 # Read, never refused - a box replays its file at boot where
@@ -5958,8 +6119,9 @@ class Config:
                     cfg.unknown.append((lineno, s, "not a statement 0.154.0 "
                                         "wrote: " + aaa_mod.MOVED_SAYS))
                 continue
-            if s.startswith(f"{pppoe_mod.PPPOE_HIERARCHY} ") or \
-                    s.startswith(f"no {pppoe_mod.PPPOE_HIERARCHY}"):
+            if (s.startswith(f"{pppoe_mod.PPPOE_HIERARCHY} ") or
+                    s.startswith(f"no {pppoe_mod.PPPOE_HIERARCHY}")) \
+                    and not in_iface:
                 # The `pppoe` block (#597), by the prompt's rule.
                 why = pppoe_mod.stage(cfg.pppoe, s.split())
                 if why:
@@ -6273,8 +6435,10 @@ class Config:
                     else:
                         cfg.vlans[iface] = tag
                 elif is_pppoe_client_statement(w):
-                    # #631: taken, and refused at commit check.
-                    pppoe_client_statement(cfg.pppoe_client, iface, w)
+                    # #643: the prompt's reader too (Shell.do_config).
+                    why = pppoe_client_statement(cfg.pppoe_client, iface, w)
+                    if why:
+                        cfg.unknown.append((lineno, s, why))
                 elif is_dhcp_statement(w):
                     # #631: the prompt's reader too (Shell.do_config).
                     why = dhcp_statement(cfg.dhcp, iface, w)
@@ -7022,10 +7186,10 @@ class Config:
         for d in (self.addresses, self.mtus, self.urpf, self.descriptions,
                   self.interfaces, self.linux_names, self.tcp_mss, self.macs,
                   self.vrfs, self.pref64, self.vrrp, self.dhcp,
-                  self.quality):
+                  self.quality, self.pppoe_client):
             d.pop(name, None)
         for st in (self.admin_down, self.ra_enabled, self.declared,
-                   self.soft_pairs, self.pppoe_client):
+                   self.soft_pairs):
             st.discard(name)
 
     def tunnels_rebuilt(self, other: "Config") -> list:
@@ -7208,6 +7372,13 @@ class Config:
         # and the lease's is one.
         dhcp_add = {k: v for k, v in other.dhcp.items()
                     if k not in self.dhcp or k in vrf_set}
+        # PPPoE clients (#643): the session's interface made or removed; a
+        # changed username, password or service is pppd's alone, and the
+        # interface stays. A distance is FRR's route, as a lease's is.
+        pppoe_add = sorted(k for k in other.pppoe_client
+                           if k not in self.pppoe_client)
+        pppoe_del = sorted(k for k in self.pppoe_client
+                           if k not in other.pppoe_client)
         dhcp_del = sorted(k for k in self.dhcp
                           if k not in other.dhcp or k in vrf_set)
         mss_set = {k: v for k, v in other.tcp_mss.items()
@@ -7356,6 +7527,9 @@ class Config:
             # A distance is FRR's route, not the client: one flag, and the
             # routes are handed over again (Shell.wan_sync).
             "dhcp_changed": self.dhcp != other.dhcp,
+            "pppoe_client_add": pppoe_add,
+            "pppoe_client_del": pppoe_del,
+            "pppoe_client_changed": self.pppoe_client != other.pppoe_client,
             # Where each tunnel's source follows (#631), written whole.
             "tunnel_sources_changed": tunnel_sources(self.tunnels)
             != tunnel_sources(other.tunnels),

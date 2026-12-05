@@ -90,6 +90,10 @@ typedef enum
   /* An IPv6 control frame (bpa_pppoe_ip6_is_control): to the control
    * plane, as an LCP frame goes, and not to ip6-input (#609). */
   BPA_PPPOE_PUNT,
+  /* A WAN that dials as a PPPoE client (#643, bpa_pppoe_client.c): */
+  BPA_PPPOE_CLIENT_DATA, /* its session's IP, to the dataplane's interface */
+  BPA_PPPOE_TO_LINUX,	 /* the rest, to the WAN's Linux pair, where pppd is */
+  BPA_PPPOE_TO_WIRE,	 /* what pppd sends on that pair, out of the WAN */
 } bpa_pppoe_verdict_t;
 
 /* One way of a set. `key` 0 is an empty way. */
@@ -308,6 +312,27 @@ bpa_pppoe_held_count (bpa_pppoe_held_t *tbl, u32 sets_log2, u32 now,
     if (tbl[i].key && now - tbl[i].seen < hold)
       n++;
   return n;
+}
+
+/*
+ * A frame that arrived on a WAN dialling as a PPPoE client (#643): where it
+ * goes. The dataplane carries the session's IP itself - measured with VPP's
+ * own session object in lab/wan-pppoe-client-study.sh: 5 of 5 pings sent and
+ * answered by VPP through a session pppd had dialled, the frames correct on
+ * the wire - and everything else is pppd's: discovery, LCP and its echo,
+ * PAP, CHAP, IPCP and IPV6CP, which reach it on the WAN's Linux pair. A data
+ * frame of another session, or from another MAC, is pppd's too: it is not
+ * the dataplane's session, and Linux's PPPoE drops what it does not know.
+ */
+static_always_inline bpa_pppoe_verdict_t
+bpa_pppoe_client_verdict (int is_discovery, u16 ppp_proto, int session_up,
+			  u16 session_id, u16 frame_session_id, int from_peer)
+{
+  if (!is_discovery && session_up && from_peer &&
+      session_id == frame_session_id &&
+      (ppp_proto == BPA_PPP_IP4 || ppp_proto == BPA_PPP_IP6))
+    return BPA_PPPOE_CLIENT_DATA;
+  return BPA_PPPOE_TO_LINUX;
 }
 
 #endif /* __included_bpa_pppoe_guard_h__ */

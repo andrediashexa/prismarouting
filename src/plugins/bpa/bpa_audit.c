@@ -538,6 +538,20 @@ bpa_audit_interface (const char *op, u8 *ifname, int is_inside)
 }
 
 /*
+ * A WAN set to dial by PPPoE, or no longer (#643): the session's interface
+ * made or removed. Recorded beside an interface's CGNAT attachment for the
+ * same reason that one is - the box's way out changed - and not the session
+ * itself, which redials on its own and is nobody's change.
+ */
+/* not a unit: the same write for a PPPoE client; not compiled under
+ * BPA_STANDALONE. */
+void
+bpa_audit_pppoe_client (const char *op, u8 *wan)
+{
+  bpa_audit_entry (op, "pppoe-client", wan, 0, 0);
+}
+
+/*
  * Walk the trail and report the FIRST place the chain breaks.
  *
  * "The trail has been tampered with" is not an actionable sentence. Which

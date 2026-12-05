@@ -11374,6 +11374,240 @@ check(prismash.tunnel_source_row({"source": "192.0.2.1"}) == "192.0.2.1"
 os.unlink(_wan.WAN_PATH)
 ok("a branch's WAN: lease, route, resolvers, events, follow")
 
+# ------------------------------------------------- a WAN by PPPoE (#643)
+print("\n=== a WAN by PPPoE: the session's interface, the files, the sync ===")
+import pppoeclient as _pc  # noqa: E402
+_pcd = tempfile.mkdtemp(prefix="pppoe-client-")
+_pc.CONF_DIR = os.path.join(_pcd, "conf")
+_pc.RECORD_PATH = os.path.join(_pcd, "record.json")
+_pc.STATE_DIR = os.path.join(_pcd, "state")
+os.makedirs(_pc.STATE_DIR)
+_wan.WAN_PATH = os.path.join(_root, "wan.json")
+_SHOWPC = ("pppoe-client0 wan w1 pair tap1 up\n"
+           "  session 7 peer 02:fe:4c:1a:2b:3c\n")
+_sh = shell(dp=RecDp({"show bpa pppoe-client": (0, _SHOWPC)}))
+check(_sh.device_pppoe_clients()["w1"]["session"] == 7,
+      "device_pppoe_clients: the plugin's screen, read")
+check(shell(dp=RecDp({"show bpa pppoe-client": (1, "")}))
+      .device_pppoe_clients() == {}, "and nothing when it cannot be asked")
+_sh.device_addresses = lambda: {"pppoe-client0": ["100.64.0.10/32"],
+                                "w1": [], "w2": ["198.51.100.5/24"]}
+check(_sh.wan_addresses() == {"pppoe-client0": ["100.64.0.10/32"],
+                              "w1": ["100.64.0.10/32"],
+                              "w2": ["198.51.100.5/24"]},
+      "wan_addresses: a dialling WAN's address is its session interface's")
+
+# pppoe_links: the container's two files, merged.
+_now = time.time()
+with open(os.path.join(_pc.STATE_DIR, "w1.state"), "w") as f:
+    json.dump({"pid": 40, "phase": "dialling", "session": 7,
+               "concentrator": "02:fe:4c:1a:2b:3c", "written": _now}, f)
+with open(os.path.join(_pc.STATE_DIR, "w1.ipcp"), "w") as f:
+    json.dump({"up": True, "pid": 40, "local": "100.64.0.10",
+               "remote": "100.64.0.1", "dns": ["192.0.2.53"],
+               "ifname": "ppp0", "at": _now - 30}, f)
+_lk = _sh.pppoe_links(["w1", "w9"], _now)
+check(_lk["w1"]["phase"] == "up" and _lk["w9"]["phase"] == "unknown",
+      f"pppoe_links: up from both files, unknown with none: {_lk}")
+
+# set_pppoe_client: made, paired, up, IPv6, clamped; removed pair first.
+# Mutation shown red: the pair made a TAP (linux_cp refuses a TAP for a
+# point-to-point interface, as for a tunnel).
+_idx = {"w1": 5, "tap1": 6, "pppoe-client0": 9}
+_api = RecApi()
+_api.interface_index = lambda n: _idx.get(n)
+_dpa = RecDp({"show lcp": (0, "itf-pair: [0] w1 tap1 w1 5 type tap\n"),
+              "show bpa pppoe-client": (0, "pppoe-client0 wan w1 pair tap1 "
+                                        "down\n")})
+_sh = shell(api=_api, dp=_dpa)
+rv, text = driven(lambda: _sh.set_pppoe_client("w1", Config(), True))
+_msgs = [m for m, _ in _api.calls]
+_add = dict(_api.calls)["bpa_pppoe_client_add_del"]
+_pair = dict(_api.calls)["lcp_itf_pair_add_del"]
+check(rv and _add == {"is_add": True, "wan": 5, "tap": 6}
+      and "sw_interface_set_flags" in _msgs
+      and "sw_interface_ip6_enable_disable" in _msgs
+      and dict(_api.calls)["mss_clamp_enable_disable"]["ipv4_mss"] == 1452
+      and _pair["host_if_type"] == "LCP_API_ITF_HOST_TUN"
+      and _pair["host_if_name"] == "pppoe-client0",
+      f"set_pppoe_client: made on the WAN's pair, up, IPv6, clamped, paired "
+      f"as a TUN: {_api.calls} {text!r}")
+_api.calls.clear()
+rv, text = driven(lambda: _sh.set_pppoe_client("w1", Config(), False))
+check(rv and [m for m, _ in _api.calls] == ["lcp_itf_pair_add_del",
+                                             "bpa_pppoe_client_add_del"]
+      and not _api.calls[1][1]["is_add"],
+      f"and removed: its pair first: {_api.calls}")
+_dpa.answers["show lcp"] = (0, "")
+rv, text = driven(lambda: _sh.set_pppoe_client("w1", Config(), True))
+check(not rv and "no Linux pair to dial on" in text,
+      f"set_pppoe_client: no pair, said: {text!r}")
+_api.refuse = {"bpa_pppoe_client_add_del"}
+_dpa.answers["show lcp"] = (0, "itf-pair: [0] w1 tap1 w1 5 type tap\n")
+rv, text = driven(lambda: _sh.set_pppoe_client("w1", Config(), True))
+check(not rv and "interface w1: PPPoE:" in text,
+      f"set_pppoe_client: a refusal said: {text!r}")
+_dpa.answers["show bpa pppoe-client"] = (0, "")
+rv, text = driven(lambda: _sh.set_pppoe_client("w1", Config(), False))
+check(rv, "set_pppoe_client: already gone is what was asked")
+# The refusals on the way, each said. Mutation shown red: the IPv6 refusal
+# swallowed, which left a concentrator's IPv6 dropped as ip6-not-enabled.
+_api.refuse = set()
+rv, text = driven(lambda: _sh.set_pppoe_client("w1", Config(), True))
+check(not rv and "made no PPPoE session interface" in text,
+      f"set_pppoe_client: an interface the dataplane did not make: {text!r}")
+_dpa.answers["show bpa pppoe-client"] = (0, "pppoe-client0 wan w1 pair tap1 "
+                                         "down\n")
+_api.refuse = {"sw_interface_ip6_enable_disable"}
+rv, text = driven(lambda: _sh.set_pppoe_client("w1", Config(), True))
+check(not rv and "refused IPv6" in text and "pppoe-client0:" in text,
+      f"set_pppoe_client: IPv6 refused, said: {text!r}")
+_api.refuse = {"bpa_pppoe_client_add_del"}
+rv, text = driven(lambda: _sh.set_pppoe_client("w1", Config(), False))
+check(not rv and "interface w1: PPPoE:" in text,
+      f"set_pppoe_client: a removal refused, said: {text!r}")
+
+# write_pppoe_client and apply_pppoe_client: the files, mode 0600 for the
+# credentials, a WAN that no longer dials taken away; the host asked.
+_wc = Config.parse("interface w1\n ipv4 address pppoe\n pppoe username bob\n"
+                   " pppoe password pw\n exit\n")
+_wc.linux_names = {"w1": "ens19"}
+_sh = shell()
+check(_sh.write_pppoe_client(_wc), "write_pppoe_client: written")
+_sec = os.path.join(_pc.CONF_DIR, "secrets")
+check(os.stat(_sec).st_mode & 0o777 == 0o600
+      and '"bob" * "pw" *' in open(_sec).read()
+      and "nic-ens19" in open(os.path.join(_pc.CONF_DIR,
+                                           "w1.options")).read()
+      and _pc.read_record()["w1"]["password"] == "pw",
+      "the options on the WAN's Linux end, the secrets 0600, the record")
+with open(os.path.join(_pc.CONF_DIR, "old.options"), "w") as f:
+    f.write("x")
+_sh.write_pppoe_client(_wc)
+check(not os.path.exists(os.path.join(_pc.CONF_DIR, "old.options")),
+      "a WAN that no longer dials has its options taken away")
+_pcsaved = _pc.CONF_DIR
+_pc.CONF_DIR = os.path.join(_pcd, "ro", "conf")
+os.makedirs(os.path.join(_pcd, "ro"))
+os.chmod(os.path.join(_pcd, "ro"), 0o500)
+rv, text = driven(lambda: _sh.write_pppoe_client(_wc))
+os.chmod(os.path.join(_pcd, "ro"), 0o700)
+_pc.CONF_DIR = _pcsaved
+check((not rv and "could not be written" in text) or os.geteuid() == 0,
+      f"write_pppoe_client: a directory it cannot write is said: {text!r}")
+_asked = []
+_sh.host_run = lambda argv: _asked.append(argv) or (0, "started\n")
+rv, text = driven(lambda: _sh.apply_pppoe_client(_wc))
+check(rv and _asked[-1] == [_pc.CTL, "apply"] and "started" in text,
+      f"apply_pppoe_client: the host asked to start it: {text!r}")
+rv, text = driven(lambda: _sh.apply_pppoe_client(Config()))
+check(rv and _asked[-1] == [_pc.CTL, "stop"], "and to stop it with none")
+_sh.host_run = lambda argv: (4, "this box runs the units\n")
+rv, text = driven(lambda: _sh.apply_pppoe_client(_wc))
+check(not rv and "did not start" in text and "runs the units" in text,
+      f"apply_pppoe_client: a refusal said with the host's words: {text!r}")
+_sh.booting = True
+rv, text = driven(lambda: _sh.apply_pppoe_client(_wc))
+check(rv and "warning: pppoe client" in text, "at boot, a warning")
+_sh.booting = False
+
+# read_pppoe_client_config: the WANs from the dataplane, the rest from the
+# record, the session interfaces out of the interfaces.
+_rc = Config()
+_rc.addresses = {"pppoe-client0": ["100.64.0.10/32"], "w1": []}
+_rc.linux_names = {"pppoe-client0": "pppoe-client0", "w1": "ens19"}
+_sh = shell()
+_sh.read_pppoe_client_config(_rc, {"w1": {"ifname": "pppoe-client0"}})
+check(_rc.pppoe_client["w1"]["user"] == "bob"
+      and "pppoe-client0" not in _rc.interface_names()
+      and _rc.linux_names == {"w1": "ens19"},
+      f"read_pppoe_client_config: {_rc.pppoe_client} {_rc.linux_names}")
+
+# pppoe_sync: the session given, the address put on, the routes and the
+# resolvers asked for, the follow run - each once.
+with open(_wan.WAN_PATH, "w") as f:
+    f.write(_wan.wan_text({}, {"tun0": "w1"}, pppoe={"w1": 10}))
+_api = RecApi()
+_api.interface_index = lambda n: _idx.get(n)
+_sh = shell(api=_api, dp=RecDp({"show bpa pppoe-client": (
+    0, "pppoe-client0 wan w1 pair tap1 down\n")}))
+_sh.device_addresses = lambda: {}
+_did = []
+_sh.wan_sync = lambda cfg=None, leases=None: _did.append("sync")
+_sh.wan_dns = lambda leases, dhcp: _did.append("dns")
+_sh.follow_wan = lambda: _did.append("follow") or 0
+check(_sh.pppoe_sync() == 0, "pppoe_sync: done")
+_ss = dict(_api.calls)["bpa_pppoe_client_session_set"]
+check(_ss == {"sw_if_index": 9, "up": True, "session_id": 7,
+              "peer": "02:fe:4c:1a:2b:3c"}
+      and dict(_api.calls)["sw_interface_add_del_address"]["prefix"]
+      == "100.64.0.10/32" and _did == ["sync", "dns", "follow"],
+      f"pppoe_sync: the session, the address, routes, resolvers, follow: "
+      f"{_api.calls} {_did}")
+_api.refuse = {"bpa_pppoe_client_session_set"}
+rv, text = driven(lambda: _sh.pppoe_sync())
+check(rv == 1, "pppoe_sync: a refusal is a failure")
+
+# pppoe_client_data and show_pppoe_client.
+_sh = shell(dp=RecDp({"show bpa pppoe-client": (0, _SHOWPC)}))
+_rows = _sh.pppoe_client_data()
+check(len(_rows) == 1 and _rows[0]["state"] == "up"
+      and _rows[0]["preferred"] and _rows[0]["address"] == "100.64.0.10"
+      and _rows[0]["username"] == "bob" and _rows[0]["followed_by"]
+      == ["tun0"] and _rows[0]["uptime_seconds"] >= 30,
+      f"pppoe_client_data: {_rows}")
+rv, text = driven(lambda: _sh.show_pppoe_client([]))
+check("  w1  up" in text and "session       7, concentrator "
+      "02:fe:4c:1a:2b:3c" in text and "pw" not in text,
+      f"show_pppoe_client: {text!r}")
+rv, text = driven(lambda: _sh.show_pppoe_client(["w9"]))
+check("no interface dials by PPPoE: w9 does not" in text,
+      f"show_pppoe_client w9: {text!r}")
+
+# pppoe_tick: the events, and the sync run when the dataplane does not
+# hold the session. Mutation shown red: the sync run at every pass.
+_sh = shell(dp=RecDp({"show bpa pppoe-client": (
+    0, "pppoe-client0 wan w1 pair tap1 down\n")}))
+_sh.device_addresses = lambda: {}
+_syncs = []
+_kept = _wan.read_wan()
+_st = _sh.pppoe_tick({}, _kept, _now, sync=lambda: _syncs.append(1) or 0)
+check(_syncs == [1] and _st["links"]["w1"]["phase"] == "up",
+      "pppoe_tick: the first pass finds the dataplane behind, and syncs")
+_sh.dp.answers["show bpa pppoe-client"] = (0, _SHOWPC)
+_sh.device_addresses = lambda: {"pppoe-client0": ["100.64.0.10/32"]}
+_st = _sh.pppoe_tick(_st, _kept, _now + 1, sync=lambda: _syncs.append(1))
+check(_syncs == [1], "pppoe_tick: nothing moved, nothing run")
+_ev0 = len(prismash.events.read_events())
+os.unlink(os.path.join(_pc.STATE_DIR, "w1.ipcp"))
+_st = _sh.pppoe_tick(_st, _kept, _now + 2, sync=lambda: _syncs.append(1))
+_evs = prismash.events.read_events()[_ev0:]
+check(_syncs == [1, 1] and any("w1 lost its session" in e["text"]
+                               and e.get("kind") == "pppoe-client"
+                               for e in _evs),
+      f"pppoe_tick: a session down said, and the sync run: {_evs}")
+os.unlink(_wan.WAN_PATH)
+# At the prompt, inside an interface: the WAN's client, not the BNG's
+# `pppoe` level. Mutation shown red: the BNG's staging asked first, which
+# refused `pppoe username` as "under 'pppoe': interface, gateway, ...".
+_sh = shell()
+_sh.mode = "config"
+_sh.candidate = Config()
+_sh.frr_ctx = ["interface w1"]
+for _l in ("ipv4 address pppoe", "pppoe username bob",
+           "pppoe password pw", "pppoe default-route distance 10"):
+    rv, text = driven(lambda: _sh.do_config(_l))
+check(_sh.candidate.pppoe_client.get("w1", {}).get("user") == "bob"
+      and _sh.candidate.pppoe_client["w1"]["distance"] == 10
+      and _sh.candidate.pppoe["interfaces"] == [],
+      f"do_config: `pppoe ...` in an interface is its client's: "
+      f"{_sh.candidate.pppoe_client} {text!r}")
+_sh.frr_ctx = ["interface w2"]
+rv, text = driven(lambda: _sh.do_config("pppoe username x"))
+check("this interface does not dial" in text,
+      f"do_config: before ipv4 address pppoe, said: {text!r}")
+ok("a WAN by PPPoE: interface, files, sync, screens, watcher")
+
 print("\n=== a measured path (#630): commit check, the prober's file, the child ===")
 import quality as _q  # noqa: E402
 _qtmp = tempfile.mkdtemp()

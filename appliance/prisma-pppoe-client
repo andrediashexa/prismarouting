@@ -1,0 +1,138 @@
+#!/bin/sh
+# The pppoe-client container's lifecycle, on the host (#643).
+#
+#   prisma-pppoe-client apply    start it, when a WAN dials and it is not running
+#   prisma-pppoe-client stop     stop and remove it (no WAN dials)
+#   prisma-pppoe-client boot     start it when a WAN dials; nothing otherwise
+#   prisma-pppoe-client status   running | stopped | not-configured | no-containers
+#
+# THE VTY ASKS THROUGH THE DOORS (src/prismash/doors.py), as it asks
+# prisma-bng: it writes pppd's options and the credentials into
+# /etc/prisma-routing/pppoe-client from the candidate, and this script is the
+# only thing that starts or stops the container. A change of options or of
+# a password needs no restart here: the daemon in the container
+# (src/ike/pppoed.py) reads the directory every second and starts again the
+# one pppd whose files changed, so the other WANs keep their sessions.
+#
+# NOT STARTED BY THE STACK. compose.yaml gives the service a profile, as it
+# gives bng's (docker-compose 1.29.2 leaves a profiled service out of a
+# plain `up` and starts it when named, measured on 2026-10-12), so a box
+# whose WANs do not dial never runs it; prisma-routing-containers.service
+# calls `boot` after `up`.
+#
+# THE KERNEL'S PPP. pppd opens /dev/ppp and rp-pppoe a PPPoE socket: both are
+# modules (ppp_generic, pppoe) the box's kernel has and loads on no demand
+# the container can make, and Compose refuses to start a service whose
+# device is missing - /dev/ppp exists once ppp_generic is loaded.
+#
+# Every external is a variable, so lab/pppoe-client.sh can drive this with a
+# stub docker and docker-compose (lab/pppoe-shim).
+set -u
+
+COMPOSE=${PRISMA_COMPOSE:-/usr/bin/docker-compose}
+DOCKER=${PRISMA_DOCKER:-docker}
+MODPROBE=${PRISMA_MODPROBE:-modprobe}
+ETC=${PRISMA_ETC:-/etc/prisma-routing}
+RUN=${PRISMA_RUN:-/run/prisma-routing}
+CONF_DIR=${PRISMA_PPPOE_CLIENT_DIR:-$ETC/pppoe-client}
+LOG=${PRISMA_LOG:-/var/log/prisma-routing}
+SERVICE=pppoe-client
+CONTAINER=${PRISMA_PPPOE_CLIENT_CONTAINER:-prisma-routing_pppoe-client_1}
+
+say() { echo "prisma-pppoe-client: $*" >&2; }
+
+# stack_env - the images' tag and the vpp group from compose.env, as
+# appliance/prisma-bng reads them (and for the reason it gives: without the
+# tag compose asks for :latest, which no installed box has).
+stack_env() {
+  [ -f "$RUN/compose.env" ] || return 0
+  for _k in PRISMA_VERSION PRISMA_VPP_GID; do
+    eval "_have=\${$_k:-}"
+    [ -n "$_have" ] && continue
+    _v=$(sed -n "s/^$_k=//p" "$RUN/compose.env" | tail -1)
+    [ -n "$_v" ] && eval "export $_k=\$_v"
+  done
+  return 0
+}
+
+# compose <args...> - docker-compose on the stack's files, this profile on
+compose() {
+  stack_env
+  _dev=""
+  [ -f "$RUN/compose-devices.yaml" ] && _dev="-f $RUN/compose-devices.yaml"
+  # shellcheck disable=SC2086
+  (cd "$ETC" && "$COMPOSE" -f "$ETC/compose.yaml" $_dev --profile "$SERVICE" "$@")
+}
+
+# configured - does any WAN dial?
+configured() {
+  for _f in "$CONF_DIR"/*.options; do
+    [ -f "$_f" ] && return 0
+  done
+  return 1
+}
+
+# containers - does this box run the stack at all?
+containers() {
+  [ -f "$ETC/compose.yaml" ] && command -v "$COMPOSE" > /dev/null 2>&1
+}
+
+# running - is the container up?
+running() {
+  [ "$("$DOCKER" inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" = true ]
+}
+
+# kernel - the two modules pppd needs, loaded; 0 when /dev/ppp is there
+kernel() {
+  "$MODPROBE" ppp_generic > /dev/null 2>&1
+  "$MODPROBE" pppoe > /dev/null 2>&1
+  [ -c "${PRISMA_DEV_PPP:-/dev/ppp}" ]
+}
+
+# not a unit: the dispatcher, each branch driven by lab/pppoe-client.sh
+main() {
+  verb=${1:-}
+  case "$verb" in
+    apply)
+      containers || {
+        say "a PPPoE WAN dials in the pppoe-client container, and this box"
+        say "runs the dataplane as systemd units; move it to the containers first"
+        exit 4; }
+      configured || { say "no WAN dials: nothing in $CONF_DIR"; exit 3; }
+      kernel || { say "the kernel gave no /dev/ppp: ppp_generic did not load"; exit 5; }
+      install -d -m 0750 "$LOG/pppoe-client" 2>/dev/null
+      install -d -m 0755 "$RUN/pppoe" 2>/dev/null
+      if running; then
+        echo "running"
+      else
+        compose up -d --no-deps "$SERVICE" > /dev/null 2>&1 \
+          || { say "could not start $SERVICE"; exit 1; }
+        echo "started"
+      fi ;;
+    stop)
+      containers || { echo "stopped"; exit 0; }
+      compose stop -t 10 "$SERVICE" > /dev/null 2>&1
+      compose rm -f "$SERVICE" > /dev/null 2>&1
+      echo "stopped" ;;
+    boot)
+      containers || exit 0
+      configured || exit 0
+      kernel || { say "the kernel gave no /dev/ppp"; exit 5; }
+      install -d -m 0750 "$LOG/pppoe-client" 2>/dev/null
+      install -d -m 0755 "$RUN/pppoe" 2>/dev/null
+      compose up -d --no-deps "$SERVICE" > /dev/null 2>&1 \
+        || { say "could not start $SERVICE"; exit 1; }
+      echo "started" ;;
+    status)
+      if ! containers; then echo "no-containers"
+      elif running; then echo "running"
+      elif configured; then echo "stopped"
+      else echo "not-configured"
+      fi ;;
+    *)
+      say "usage: prisma-pppoe-client apply|stop|boot|status"
+      exit 2 ;;
+  esac
+}
+
+[ "${PRISMA_PPPOE_CLIENT_SOURCE_ONLY:-0}" = 1 ] || main "$@"

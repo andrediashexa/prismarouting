@@ -48,6 +48,7 @@ from system import (LOGIN_SHELL, MANAGED_GROUPS, GROUP_OPERATOR, GROUP_ADMIN,
                     hostname_error, is_number)
 import events
 import pppoe
+import pppoeclient
 import pppoetrail
 import transceiver
 from config import (LINUX_IFNAME_MAX, PROBE_COUNT_MAX, PROBE_DEADLINE,
@@ -395,6 +396,10 @@ FIXED = {
     (pppoe.BNG_CTL_HOST, "stop"): "stop the PPPoE container",
     # #607: a RADIUS change, read again by accel-ppp with no session lost.
     (pppoe.BNG_CTL_HOST, "reload"): "reload the PPPoE container's RADIUS",
+    # A WAN that dials by PPPoE (#643): the pppoe-client container started
+    # when a WAN dials, stopped when none does - by the host's script.
+    (pppoeclient.CTL_HOST, "apply"): "start the PPPoE client's container",
+    (pppoeclient.CTL_HOST, "stop"): "stop the PPPoE client's container",
 }
 
 #: What any account may ask of the host from the management plane (#448):
@@ -462,6 +467,9 @@ QUERIES = {
     # holds the RADIUS secret and is not Debian-snmp's to read; the two
     # words are what `show pppoe summary` prints to any account.
     (pppoe.BNG_CTL_HOST, "limiters"): "ask what enforces the PPPoE plans",
+    # Whether the PPPoE client's container runs (#643): `show pppoe client`.
+    (pppoeclient.CTL_HOST, "status"):
+        "ask whether the PPPoE client's container runs",
 }
 
 def query_of(argv):

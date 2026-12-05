@@ -616,6 +616,11 @@ def redact(lines):
         elif (w[w[:1] == ["no"]:][:3] == ["tunnel", "ipsec", "preshared-key"]
               and len(w) >= 4 + (w[:1] == ["no"])):
             secret = 3 + (w[:1] == ["no"])
+        # A WAN's PPPoE password (#643): with it anybody is this box to the
+        # concentrator, and the subscriber the ISP bills.
+        elif (w[w[:1] == ["no"]:][:2] == ["pppoe", "password"]
+              and len(w) >= 3 + (w[:1] == ["no"])):
+            secret = 2 + (w[:1] == ["no"])
         # RIP's own inline form. `ip rip authentication key-chain KC-CORE`
         # names a chain and must survive; only `string` carries the secret,
         # which is why the fourth word is named rather than assumed.

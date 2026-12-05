@@ -140,21 +140,57 @@ prisma> show dhcp client
 
 `show interface <name>` shows the lease on a `dhcp` row, and `show log kind dhcp` records a lease taken, an address changed, a lease lost and the tunnels that followed the change.
 
+## Address by PPPoE
 
-:::info
-**There is no PPPoE client.** The dataplane carries only the server side of PPPoE, and it takes PPPoE from every port of the box. Measured: no request from a PPPoE client in Linux left the box while the server was loaded, and even without it the session stayed in Linux alone, off the path traffic takes. `ipv4 address pppoe` is refused at `commit check`, with that reason:
+When the provider delivers the link as PPPoE - an ONT or a modem in bridge mode in front of the box - the box itself dials the session on that interface:
 
 ```
-error: ipv4 address pppoe is refused
-    interface enp3s0: the dataplane has no PPPoE client: its pppoe plugin is
-    the server's and takes PPPoE on every interface, and a client in Linux
-    would carry none of the dataplane's traffic; put a modem or a router in
-    front, and take the address by DHCP
+interface enp3s0
+ ipv4 address pppoe
+ pppoe username branch1
+ pppoe password <the password the provider gave>
+ pppoe default-route distance 10
+ exit
 ```
 
-On a PPPoE link, put a modem or a router in front of the box and take the address from it by DHCP.
+| Command | What it does | Default |
+|---------|--------------|---------|
+| `ipv4 address pppoe` | the interface's IPv4 address, its default route and the box's DNS servers come from a PPPoE session the box dials on it | none    |
+| `pppoe username <name>` | the name the concentrator authenticates (PAP or CHAP, whichever it asks) | none; required |
+| `pppoe password <password>` | its password; never shown again, on any screen | none; required |
+| `pppoe service-name <name>` | dial only a concentrator that offers this service | any     |
+| `pppoe default-route distance <1-255>` | the distance of the default route the session gives, against every other route to 0.0.0.0/0 | 254: any route configured wins |
+| `no ipv4 address pppoe` | stops dialling and removes every `pppoe` line of the interface |         |
 
-:::
+The session brings the same three things a DHCP lease brings: **the address**, on a session interface of the box's own (`pppoe-client0`, and its pair in Linux, so routing sees it); **the default route** through it, at `pppoe default-route distance` - with a second link by DHCP or PPPoE at a higher distance, traffic moves to it by itself while the session is down and comes back when it returns; and **the DNS servers** the concentrator gave, when that route is the preferred one and `dns server` is not configured. The box redials by itself: after the concentrator restarts, when the session drops, and at every boot.
+
+The password is kept like an IPsec key: `show running-config` prints `pppoe password <set, not shown>`, and the saved file has it, so the box dials again after a reboot. The session's address is not configuration and is not saved. A tunnel can follow it: `tunnel source enp3s0` takes the address the session gave.
+
+`commit check` refuses an interface that dials and also has an IPv4 address typed or by DHCP, one with no username or no password, one that is also an access interface of the PPPoE server (`pppoe` > `interface`), and one in a VRF:
+
+```
+error: no pppoe password
+    interface enp3s0: the concentrator asks for a username and a password;
+    'pppoe password <...>' gives it
+```
+
+Measured in a lab against a PPPoE concentrator, PAP and CHAP: the session carried traffic 9 to 11 seconds after the `commit`; with the concentrator restarted, the box dialled again by itself and traffic flowed again 9 to 12 seconds after it went; with the concentrator gone, the default route moved to the DHCP link within 2 seconds, and came back on the session when the concentrator returned - within 4 seconds, or up to about 20 when the box was between two attempts. The PPPoE server can run on the same box, on another interface.
+
+Each interface that dials:
+
+```
+prisma> show pppoe client
+  enp3s0  up
+    session       1, concentrator 2a:1f:b6:65:8b:b9
+    address       100.64.0.10, peer 100.64.0.1
+    interface     pppoe-client0, default route at distance 10, preferred
+    resolvers     192.0.2.53, 192.0.2.54
+    up for        4 s
+    username      branch1
+    followed by   tun0
+```
+
+When the session does not come up, the screen says why, in the words of the protocol: a wrong password reads `last failure  PAP authentication failed`, a concentrator that does not answer `Timeout waiting for PADO packets`. `show interface <name>` has a `pppoe` row, and `show log kind pppoe-client` records each session up, each one lost and each refusal.
 
 ## The name by which routing sees the port
 

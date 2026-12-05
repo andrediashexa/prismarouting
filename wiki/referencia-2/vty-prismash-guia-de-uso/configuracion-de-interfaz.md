@@ -140,21 +140,57 @@ prisma> show dhcp client
 
 `show interface <nombre>` muestra la concesión en una línea `dhcp`, y `show log kind dhcp` registra una concesión obtenida, una dirección cambiada, una concesión perdida y los túneles que siguieron el cambio.
 
+## Dirección por PPPoE
 
-:::info
-**No hay cliente PPPoE.** El dataplane trae solo el lado servidor de PPPoE, y este toma el PPPoE de todos los puertos del equipo. Medido: ninguna petición de un cliente PPPoE en Linux salió del equipo mientras el servidor estaba cargado, y aun sin él la sesión quedó solo en Linux, fuera del camino por donde pasa el tráfico. `ipv4 address pppoe` se rechaza en el `commit check`, con ese motivo:
+Cuando el proveedor entrega el enlace en PPPoE - una ONT o un módem en modo bridge delante del equipo - el propio equipo marca la sesión en esa interfaz:
 
 ```
-error: ipv4 address pppoe is refused
-    interface enp3s0: the dataplane has no PPPoE client: its pppoe plugin is
-    the server's and takes PPPoE on every interface, and a client in Linux
-    would carry none of the dataplane's traffic; put a modem or a router in
-    front, and take the address by DHCP
+interface enp3s0
+ ipv4 address pppoe
+ pppoe username branch1
+ pppoe password <la contraseña que dio el proveedor>
+ pppoe default-route distance 10
+ exit
 ```
 
-En un enlace PPPoE, ponga un módem o un router delante del equipo y tome la dirección de él por DHCP.
+| Comando | Qué hace | Por defecto |
+|---------|----------|-------------|
+| `ipv4 address pppoe` | la IPv4 de la interfaz, la ruta por defecto y los servidores DNS del equipo vienen de una sesión PPPoE que el equipo marca en ella | ninguno     |
+| `pppoe username <nombre>` | el nombre que autentica el concentrador (PAP o CHAP, el que pida) | ninguno; obligatorio |
+| `pppoe password <contraseña>` | la contraseña; no vuelve a aparecer en ninguna pantalla | ninguno; obligatorio |
+| `pppoe service-name <nombre>` | marca solo con un concentrador que ofrezca ese servicio | cualquiera  |
+| `pppoe default-route distance <1-255>` | la distancia de la ruta por defecto que da la sesión, frente a cualquier otra ruta a 0.0.0.0/0 | 254: cualquier ruta configurada gana |
+| `no ipv4 address pppoe` | deja de marcar y quita todas las líneas `pppoe` de la interfaz |             |
 
-:::
+La sesión trae las mismas tres cosas que una concesión DHCP: **la dirección**, en una interfaz de sesión del propio equipo (`pppoe-client0`, y su par en Linux, para que el enrutamiento la vea); **la ruta por defecto** por ella, con la distancia de `pppoe default-route distance` - con un segundo enlace por DHCP o PPPoE a una distancia mayor, el tráfico pasa a él solo mientras la sesión está caída y vuelve cuando ella vuelve; y **los servidores DNS** que dio el concentrador, cuando esa ruta es la preferida y `dns server` no está configurado. El equipo vuelve a marcar solo: después de que el concentrador reinicia, cuando la sesión cae y en cada arranque.
+
+La contraseña se guarda como una clave IPsec: `show running-config` muestra `pppoe password <set, not shown>`, y el archivo guardado la tiene, para que el equipo vuelva a marcar tras un reinicio. La dirección de la sesión no es configuración y no se guarda. Un túnel puede seguirla: `tunnel source enp3s0` toma la dirección que dio la sesión.
+
+El `commit check` rechaza una interfaz que marca y además tiene IPv4 escrita o por DHCP, una sin usuario o sin contraseña, una que es también interfaz de acceso del servidor PPPoE (`pppoe` > `interface`), y una en una VRF:
+
+```
+error: no pppoe password
+    interface enp3s0: the concentrator asks for a username and a password;
+    'pppoe password <...>' gives it
+```
+
+Medido en laboratorio contra un concentrador PPPoE, con PAP y con CHAP: la sesión llevó tráfico 9 a 11 segundos después del `commit`; con el concentrador reiniciado, el equipo volvió a marcar solo y el tráfico volvió 9 a 12 segundos después de que cayó; con el concentrador caído, la ruta por defecto pasó al enlace DHCP en menos de 2 segundos y volvió a la sesión cuando volvió el concentrador - en 4 segundos, o hasta unos 20 cuando el equipo estaba entre dos intentos. El servidor PPPoE puede correr en el mismo equipo, en otra interfaz.
+
+Cada interfaz que marca:
+
+```
+prisma> show pppoe client
+  enp3s0  up
+    session       1, concentrator 2a:1f:b6:65:8b:b9
+    address       100.64.0.10, peer 100.64.0.1
+    interface     pppoe-client0, default route at distance 10, preferred
+    resolvers     192.0.2.53, 192.0.2.54
+    up for        4 s
+    username      branch1
+    followed by   tun0
+```
+
+Cuando la sesión no sube, la pantalla dice por qué, con las palabras del protocolo: una contraseña errónea se ve como `last failure  PAP authentication failed`, un concentrador que no responde como `Timeout waiting for PADO packets`. `show interface <nombre>` tiene una línea `pppoe`, y `show log kind pppoe-client` registra cada sesión que sube, cada una perdida y cada rechazo.
 
 ## El nombre con el que el enrutamiento ve el puerto
 
