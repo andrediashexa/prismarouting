@@ -2588,7 +2588,21 @@ interface tun0
 |---|---|---|
 | `ipv4 address dhcp` | the interface's IPv4 address, its default route and the box's resolvers come from a DHCP lease | none |
 | `dhcp default-route distance <1-255>` | the distance of the default route the lease gives, against every other route to 0.0.0.0/0 | 254: any route configured wins |
-| `tunnel source <interface>` | a tunnel's source is whatever address that interface holds, and the tunnel follows it when a lease changes it | - |
+| `tunnel source <interface>` | a tunnel's source is whatever address that interface holds, and the tunnel follows it when a lease changes it; its far end is routed out of that interface (#646) | - |
+
+**A tunnel leaves by the WAN it names** (#646, since 0.157.7). A tunnel
+whose `tunnel source` is an interface with a lease or a PPPoE session gets
+the box's own route to its `tunnel destination`, a /32 through that WAN -
+the lease's router, or the session's peer onlink - tagged like the lease
+routes and followed with them. Without it a tunnel's packets carried its
+WAN's address and were routed by the default: measured in an EVE-NG lab of
+three MikroTik ISPs in eBGP, a branch with WAN1 by PPPoE and WAN2 by DHCP,
+WAN1 cut at its ISP, a 10/s ping between two branches lost 92% - WAN2's
+tunnel left by WAN1, still the default - while a branch whose static WANs
+had the same /32 lost 8 packets (BFD's 0.8 s). The operator could not add
+it: the lease's router is on no connected network at commit, and VPP's
+WireGuard has no underlay table. Two tunnels to the same far end are
+pinned to the first one's WAN.
 
 **The dataplane takes the lease.** `ipv4 address dhcp` turns on VPP's own
 `dhcp` client on the interface (`dhcp_client_config`, the box's hostname,
