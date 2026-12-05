@@ -335,10 +335,6 @@ install -D -m 0755 "$REPO/appliance/load-the-images" "$DESTDIR/usr/lib/prisma-ro
 # configured. The only thing that runs docker-compose for the prisma-bng
 # service, so its lifecycle is its own.
 install -D -m 0755 "$REPO/appliance/prisma-bng" "$DESTDIR/usr/lib/prisma-routing/prisma-bng"
-# A WAN that dials by PPPoE (#643): the pppoe-client container's lifecycle,
-# started by the VTY's commit through the doors and at boot by
-# prisma-routing-containers.service when a WAN dials - prisma-bng's shape.
-install -D -m 0755 "$REPO/appliance/prisma-pppoe-client" "$DESTDIR/usr/lib/prisma-routing/prisma-pppoe-client"
 # The containers' backplane, 128.0.0.0/8 in VRF prisma-bp (#447), brought up
 # by prisma-routing-backplane.service before them.
 install -D -m 0755 "$REPO/appliance/prisma-backplane" "$DESTDIR/usr/lib/prisma-routing/prisma-backplane"
