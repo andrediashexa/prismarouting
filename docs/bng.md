@@ -1424,6 +1424,29 @@ under the download. Then send UDP at 30 Mbit/s down for 10 s, then a CoA to
 50/20, and read `show pppoe session <id>`. Then repeat the TCP flows with
 `rate-limit download policer` for the comparison.
 
+### 0.10 A WAN that dials, on the same box (#643)
+
+A branch's WAN can now dial its own address by PPPoE (`ipv4 address pppoe`,
+docs/routing.md, *A WAN that dials by PPPoE*), and it lives beside the BNG
+through the same guard this section's 0.3 item 7 describes: the guard's
+nodes stand in front of the `pppoe` plugin's on every interface, and a
+frame arriving on a dialling WAN - or on its Linux pair, where pppd runs -
+is the client's before the guard asks whether the interface is an access
+one. The WAN's discovery and control go to pppd on the pair, its session's
+IP to the dataplane's `pppoe-client<n>`; nothing of the WAN's reaches
+`pppoe-cp-dispatch`, accel-ppp, or `show pppoe sessions`, and the BNG's
+`set bpa pppoe-access` names its access interfaces and never the WAN.
+
+The one rule is the obvious one, and `commit check` holds it: **a WAN is
+never an access interface**. An interface named under `pppoe` >
+`interface` that also has `ipv4 address pppoe` is refused ("a WAN that is
+also a PPPoE access interface") - the guard would take its concentrator's
+PADO for a subscriber's. Measured in `lab/pppoe-client.sh`: the BNG
+answering a subscriber on `host-a-acc` while WAN1's session carried VPP's
+traffic, 5 of 5, the guard's `show bpa pppoe-access` naming the access
+interface and not the WAN; and in `lab/wan-pppoe-client-study.sh` section
+6, the client's pings through the session with the BNG's guard set.
+
 ## Where every number here comes from
 
 | | |

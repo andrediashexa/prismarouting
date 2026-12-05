@@ -197,6 +197,7 @@ prisma# [edit interface GigabitEthernet0/12/0] ?
   mtu          MTU, on both the dataplane interface and its TAP; unset is 1500
   no           remove a statement from this interface
   ping         send echo requests and say what came back
+  pppoe        this interface's PPPoE session, as a client
   replace      a regular expression substituted across this level
   show         display information
   shutdown     take the interface administratively down
@@ -913,6 +914,7 @@ prisma# [edit interface GigabitEthernet0/12/0] ?
   mtu          MTU, on both the dataplane interface and its TAP; unset is 1500
   no           remove a statement from this interface
   ping         send echo requests and say what came back
+  pppoe        this interface's PPPoE session, as a client
   replace      a regular expression substituted across this level
   show         display information
   shutdown     take the interface administratively down
@@ -2751,6 +2753,174 @@ commit the new one had another index, so both paths stood in the FIB and
 routes off before it deletes a WireGuard tunnel.
 
 `lab/tunnel.sh`, `lab/wireguard.sh` and `lab/ipsec.sh` run unchanged.
+
+### A WAN that dials by PPPoE (#643)
+
+```
+interface ens19
+  ipv4 address pppoe
+  pppoe username branch1
+  pppoe password <set, not shown>
+  pppoe default-route distance 10
+  exit
+interface ens20
+  ipv4 address dhcp
+  dhcp default-route distance 20
+  exit
+```
+
+| Statement | What it is | Default |
+|---|---|---|
+| `ipv4 address pppoe` | the interface's IPv4 address, its default route and the box's resolvers come from a PPPoE session this box dials on it | none |
+| `pppoe username <name>` | what the concentrator authenticates, by PAP or CHAP as it asks | none, required |
+| `pppoe password <password>` | its password: masked on every screen, write-only in the API | none, required |
+| `pppoe service-name <name>` | dial only a concentrator offering this service | any |
+| `pppoe default-route distance <1-255>` | the distance of the session's default route, against every other route to 0.0.0.0/0 | 254, as a lease's |
+
+`pppoe ...` comes after `ipv4 address pppoe`, as `dhcp default-route
+distance` comes after `ipv4 address dhcp`, and `no ipv4 address pppoe`
+takes every one of them. Inside an interface block `pppoe` is the WAN's
+client; at the top it is still the BNG (docs/bng.md).
+
+**Who does what.** docs/sdwan.md 2.5 has the measurement this is built on.
+The commit makes the session's interface, `pppoe-client<n>`
+(`bpa_pppoe_client_add_del`), on the WAN and its Linux pair: an interface of
+the bpa plugin's whose rewrite is the session's Ethernet and PPPoE headers,
+up, IPv6 on, router advertisements suppressed, its MSS clamped to 1452, and
+paired into Linux as a TUN under its own name so that FRR and the box's own
+traffic route through it. It writes pppd's options per WAN and the
+credentials (`secrets`, mode 0600, never on a command line) into
+`/etc/prisma-routing/pppoe-client`, and asks the host to start the
+`pppoe-client` container (`appliance/prisma-pppoe-client`, through the
+doors), the prisma-ike image in a role of its own (`PRISMA_IKE_ROLE`):
+the host has no `ppp` package, and its packages are a medium's. In it `src/ike/pppoed.py`
+runs one pppd per WAN, with rp-pppoe on the WAN's Linux pair - the PPPoE
+guard hands pppd the WAN's discovery and control frames and sends what pppd
+sends out of the WAN - and writes what each says into
+`/run/prisma-routing/pppoe`: `<wan>.state` (the pppd, the session id, the
+concentrator, the last failure and when) and `<wan>.ipcp` (pppd's ip-up and
+ip-down: the addresses and the resolvers IPCP agreed). ip-up takes the
+address off Linux's own `ppp<n>`, which keeps the link (LCP) and routes
+nothing. A password or a service changed restarts that WAN's pppd and no
+other; the container is restarted by nothing a commit does.
+
+**The host's watcher hands the dataplane the session.** The process that
+follows the leases (`prismash --watch-events`) reads those two files every
+second; when they say something the dataplane does not hold it runs
+`prismash --pppoe-sync` in a process of its own, which gives the dataplane
+the session (`bpa_pppoe_client_session_set`: the id, the concentrator's
+MAC), puts the session's address on `pppoe-client<n>` as a /32 in place of
+the last one, hands FRR the default route through it - `ip route 0.0.0.0/0
+pppoe-client0 tag 3631631631 <distance>`, the lease routes' tag and their
+arrangement, so the two are one set FRR ranks by distance - writes the
+resolvers when that route is the preferred one, and remakes the tunnels
+whose `tunnel source` is the WAN. When the session ends, the same in
+reverse: the session taken away (the interface's link goes down, and its
+route with it), the address off, the route withdrawn, and the next default
+forwards. The interface outlives every redial. Every change is said in
+`show log kind pppoe-client`: a session up, one lost, and a dial refused
+with pppd's own words, once per refusal.
+
+**The password** is held as an IPsec preshared key is: in the saved
+configuration, so the box dials at boot, and in
+`/etc/prisma-routing/pppoe-client.json`, which the running configuration
+reads the WAN's statements back from (the dataplane holds the session, not
+the credentials); every screen prints `pppoe password <set, not shown>`,
+`GetConfig` never returns it, and `SetConfig` takes it.
+
+**What `commit check` refuses.** `ipv4 address pppoe` on a loopback or a
+tunnel; beside a typed IPv4 address or `ipv4 address dhcp`; with no
+`pppoe username` or no `pppoe password`; on an interface that is also an
+access interface of the BNG (`pppoe` > `interface`) - the guard would hand
+its concentrator's frames to the subscribers' control plane; on one with no
+Linux pair (pppd dials there and nowhere else); and on one in a VRF, whose
+table the session's interface does not follow in this release:
+
+```
+error: no pppoe password
+    interface ens19: the concentrator asks for a username and a password;
+    'pppoe password <...>' gives it
+```
+
+#### What it shows
+
+```
+prisma> show pppoe client
+  ens19  up
+    session       1, concentrator 2a:1f:b6:65:8b:b9
+    address       100.64.0.10, peer 100.64.0.1
+    interface     pppoe-client0, default route at distance 10, preferred
+    resolvers     192.0.2.53, 192.0.2.54
+    up for        4 s
+    username      branch1
+    followed by   tun0
+```
+
+A dial refused says why, in pppd's words:
+
+```
+prisma> show pppoe client ens19
+  ens19  dialling: refused
+    interface     pppoe-client0, default route at distance 10
+    username      branch1
+    last failure  PAP authentication failed, 3 s ago
+    followed by   tun0
+```
+
+`show interface <name>` has a `pppoe` row; `show tunnel` names the WAN a
+source follows, as for a lease. The running configuration and the saved
+file carry `ipv4 address pppoe` and its statements and never the session's
+address, nor a block for `pppoe-client<n>`, which the WAN's statement makes.
+
+* The API: `InterfaceConfig.ipv4_pppoe`, `pppoe_username`,
+  `pppoe_password` (write-only: GetConfig answers it empty and
+  `pppoe_password_set`), `pppoe_service_name`, `pppoe_distance`; in
+  `ListInterfaces` the WAN's `pppoe` (`PppoeClient`: state, session id,
+  concentrator, address, peer, resolvers, uptime, the session interface,
+  distance, preferred, username, service, the last failure and its age, the
+  tunnels that follow), and `pppoe-client<n>`'s own row with the session's
+  address.
+* SNMP: `prPppoeClientTable` (docs/snmp-mib.md); in IP-MIB the session's
+  address is `ipAddressOrigin` other(1), volatile(2).
+* `show log kind pppoe-client`.
+
+#### Measured (`lab/pppoe-client.sh`)
+
+Box a, a branch: WAN1 by PPPoE against rp-pppoe's `pppoe-server` (PAP, then
+CHAP), WAN2 by DHCP from dnsmasq, a WireGuard tunnel to a hub sourced from
+WAN1 carrying eBGP, and the BNG on a third interface with a subscriber
+dialling it; everything typed at its VTY, pppd run by the container's own
+daemon, the watcher running. The ranges are runs 4-9 of 2026-12-04, the
+last of them green with every check; times are from the moment named to the
+first one-second probe answered, probed every 0.2 s. The off run starts no
+watcher: pppd dials and the dataplane is never given the session.
+
+Found on the way, and fixed in the plugin: when the session ended, Linux
+deleted the routes through the session interface's Linux end and told
+linux_nl nothing, so the dataplane's default kept the session's path beside
+WAN2's, with the ATTACHED flag the interface route gave it - and a
+WireGuard tunnel's destination, resolved through that default, was ARPed
+for on WAN2 and the hub never reached (0 of 5, `show ip fib` with both
+paths). The session's end now takes linux_cp's routes through the
+interface out of the FIB itself (`bpa_pppoe_client_session_set`), and the
+hub was reached over WAN2 2.5 s after the concentrator went. Two shapes of
+the route were tried before that: through the concentrator's address,
+onlink, which zebra installs the same way and which left the same stale
+path; and the interface taken down before the session, which Linux
+answered the same way.
+
+| What | Measured |
+|---|---|
+| From the commit to the dataplane carrying the session | 9.0-11.0 s (the container started, discovery, PAP, IPCP, the watcher) |
+| From pppd's ip-up to the session in the dataplane / FRR's default in its FIB | 1.7-4.0 s / 3.1-5.4 s |
+| FRR's defaults | `[10/0] is directly connected, pppoe-client0` selected, `[20/0] via 198.51.100.1, ens20` standing by; the FIB's lcp-rt default leaves by pppoe-client0 |
+| Traffic sent by VPP through the session | 5/5, PPPoE session frames from WAN1's MAC at the concentrator |
+| The concentrator restarted: the session in the dataplane again / traffic through it again | 6.9-10.0 s / 8.9-12.0 s after the concentrator went, pppd's 5 s holdoff included (session id 1 again: rp-pppoe numbers from 1) |
+| A wrong password | `last failure  PAP authentication failed` on `show pppoe client`, the default on WAN2, `could not dial` in `show log`; put right, the default back on the session in 3.7-7.8 s |
+| The concentrator gone: the default on WAN2 / the hub reached over WAN2 | 0.2-1.6 s / 2.5 s |
+| The concentrator back, CHAP: the default on the session again | 3.9-21.2 s - where in pppd's discovery retries it was (5, 10, 20 s apart) when the concentrator answered again |
+| The BNG answering a subscriber on another interface | the subscriber's session up, WAN1's carrying traffic beside it |
+| `save`, the box stopped, started empty, `--load`: the session in the dataplane / traffic across the tunnel | 7.1-10.6 s / 12.1-15.6 s after the load began |
 
 ## Loopbacks, and the pair that makes an interface visible to FRR
 
