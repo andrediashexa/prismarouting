@@ -23,7 +23,10 @@ second - with the policy that keeps overlay and underlay apart. A branch's
 WANs take their addresses by DHCP, ranked by a distance, and its tunnels
 follow an address that changes (0.156.14,
 [#631](https://github.com/andrediashexa/hexarouting/issues/631), section
-2.3); a PPPoE client was measured and refused. **Path
+2.3); a PPPoE client, measured and refused there, was built on a second
+measurement - the session carried in the dataplane, pppd dialling through
+the PPPoE guard ([#643](https://github.com/andrediashexa/hexarouting/issues/643),
+section 2.5). **Path
 selection by measured quality** followed in 0.156.16
 ([#630](https://github.com/andrediashexa/hexarouting/issues/630), section 6):
 STAMP between Prisma boxes and ICMP toward third parties, a path past its
@@ -426,6 +429,12 @@ are WireGuard and IPsec, and `commit check` says so for GRE and IPIP.
 
 #### A PPPoE client: refused, measured
 
+*History: what follows is #631's measurement and its verdict, and it
+stands as a measurement. #643 asked again, measured another arrangement -
+the dataplane carrying the session itself on an interface of this
+product's own, the PPPoE guard dispatching the WAN's frames - and built
+it: section 2.5.*
+
 VPP ships no PPPoE client: its `pppoe` plugin is the server's data path,
 loaded on every box for #597, and it takes both PPPoE ethertypes for the
 whole box at init (docs/bng.md 1.5). The one client there is is pppd with
@@ -449,10 +458,58 @@ ppp0. Building one would be a PPPoE client in the dataplane (discovery and
 LCP/PAP/CHAP/IPCP in a control plane, a session's encapsulation on the WAN
 in VPP) sharing two ethertypes with the server's plugin on the same box,
 which the plugin's box-wide registration does not allow today; that is a
-plugin of this product's own, not a patch release. `ipv4 address pppoe` is
-taken at the prompt and refused at `commit check` with the reason; a branch
-whose link is PPPoE puts a modem or a router in front of the box and takes
-its address from it by DHCP.
+plugin of this product's own, not a patch release. Until #643, `ipv4
+address pppoe` was taken at the prompt and refused at `commit check` with
+the reason, and a branch whose link is PPPoE put a modem or a router in
+front of the box and took its address from it by DHCP.
+
+### 2.5 Measured for #643, on 2026-12-04: a PPPoE client, the session in the dataplane
+
+Section 2.3 found two things standing in the way: the server's `pppoe`
+plugin takes both PPPoE ethertypes for the whole box, and a session pppd
+holds in Linux is a link the dataplane cannot route through. The second is
+the question that matters; the first had already been answered by #609's
+PPPoE guard, which stands in front of the plugin's nodes on every
+interface (docs/bng.md 0.3 item 7). `lab/wan-pppoe-client-study.sh`
+measured the client side in three steps, against rp-pppoe 3.15's
+`pppoe-server` with pppd 2.4.9, VPP 26.06, the WAN an af_packet interface
+paired into Linux:
+
+| Arrangement | Measured |
+|---|---|
+| 1. pppd dialling on the WAN's Linux device, the session handed to **VPP's own session object** (`create pppoe session` with the concentrator's MAC) | 5 of 5 pings sent and answered by VPP through the session, the frames right on the wire. But the plugin makes a session only for a MAC its link table learned from discovery that passed through its own `pppoe-cp-dispatch` - refused -2 otherwise - and learning it there would hand the concentrator's PADO and PADS to the BNG's control plane and list the WAN's session among the subscribers'. Not taken |
+| 2. pppd on the WAN's **linux_cp pair**, the guard dispatching the WAN's frames (`set bpa pppoe-client`, an interface of the bpa plugin's, `pppoe-client<n>`) | pppd dialled through the guard in 1-4 s; 5 of 5 pings sent by VPP over pppoe-client0, the frames right on the wire. Taken |
+| 3. As 2, the BNG's guard naming another interface as access | the same, 5 of 5; LCP held through the guard for 40 s; the concentrator gone, pppd out in 6 s and the route through the interface a drop once the session is taken down |
+
+The interface's rewrite is the session's Ethernet and PPPoE headers, a
+midchain stacked on the WAN's tx as the pppoe plugin builds a server
+session's; the guard sends the session's IP from the concentrator into
+`ip4-input`/`ip6-input` as the session interface's, and everything else -
+discovery, LCP and its echoes, PAP, CHAP, IPCP, IPV6CP, another session's
+frames - to pppd on the pair, and what pppd sends on the pair out of the
+WAN. Two things found on the way, both in the study's notes and the
+plugin's comments: a device class with a tx function swallowed the
+midchain's packets (5 pings, none on the wire), and rebuilding one
+adjacency by index with none given took VPP down, so every adjacency of the
+interface is walked.
+
+**Built** (docs/routing.md, *A WAN that dials by PPPoE*): pppd runs in a
+`pppoe-client` service of the prisma-ike image - the host has no `ppp`
+package and its packages are a medium's - with rp-pppoe on the WAN's pair;
+the host's watcher hands the dataplane each session pppd agrees and FRR the
+default route through it at `pppoe default-route distance`, as it does a
+lease's. `lab/pppoe-client.sh` (in the suite), a branch typed only at its
+VTY with WAN1 by PPPoE and WAN2 by DHCP:
+
+| What | Measured |
+|---|---|
+| From the commit to the dataplane carrying the session | 9.0-11.0 s |
+| From pppd's ip-up to the session in the dataplane, and to FRR's default in the FIB | 1.7-4.0 s, 3.1-5.4 s |
+| The concentrator restarted: traffic through the new session | 8.9-12.0 s after it went |
+| A WireGuard tunnel sourced from the session's address, eBGP over it | Established; 5/5 between the loopbacks |
+| The concentrator gone: the default on WAN2, the hub reached over it | 0.2-1.6 s, 2.5 s - once the plugin took the session's routes out of the FIB as the session ended (docs/routing.md, *Measured*: Linux deletes them and tells linux_nl nothing) |
+| The concentrator back (CHAP this time): the default on the session again | 3.9-21.2 s, by where pppd was in its discovery retries |
+| The BNG on the same box, a subscriber dialling it on another interface | the subscriber's session up; WAN1's session carried traffic beside it |
 
 ### 2.4 Measured for #642, on 2026-12-04: steering by prefix and DSCP
 
@@ -962,6 +1019,7 @@ These bind each sub-issue and are not a phase of their own.
 | 7 | [#631](https://github.com/andrediashexa/hexarouting/issues/631) | DHCP client; PPPoE client study - **delivered in 0.156.14** (`ipv4 address dhcp` with `dhcp default-route distance`, `tunnel source <interface>` followed by the host's watcher, `show dhcp client`; a PPPoE client measured and refused, section 2.3; docs/routing.md, *A branch's WAN*) | 1 |
 | 9 | [#642](https://github.com/andrediashexa/hexarouting/issues/642) | Steering by prefix and DSCP - **delivered in 0.157.4** (`traffic-steering` with its interfaces and `rule <name>`: `match destination`, `match dscp`, `via tun<n>`; the classifier into policy tables, fallback by preference, the prober taking a demoted or BFD-down tunnel's paths off; `show traffic-steering`, `show log kind steering`, `prSteeringRuleTable`, `ListSteeringRules`; sections 2.4 and 6.2, `lab/sdwan-steer.sh`) | 6 |
 | 8 | [#635](https://github.com/andrediashexa/hexarouting/issues/635) | The medium: `vpp-crypto-engines` on the host, `prisma-ike` among its images, the IKE directories in `install.sh` - **delivered in 0.157.0** | 1-7 |
+| 9 | [#643](https://github.com/andrediashexa/hexarouting/issues/643) | A PPPoE client on a branch's WAN - **delivered in 0.157.5** (`ipv4 address pppoe` with `pppoe username`, `password`, `service-name` and `default-route distance`; the session carried in the dataplane on `pppoe-client<n>`, pppd in the `pppoe-client` container; `show pppoe client`, `show log kind pppoe-client`, `prPppoeClientTable`, `Interface.pppoe`; section 2.5) | 7 |
 
 ```mermaid
 flowchart LR

@@ -77,6 +77,47 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A PPPoE client on a branch's WAN**
+  ([#643](https://github.com/andrediashexa/hexarouting/issues/643)).
+  `ipv4 address pppoe` under a WAN, with `pppoe username`, `pppoe password`
+  (masked on every screen, write-only in the API, in the saved file so the
+  box dials at boot), `pppoe service-name` and `pppoe default-route distance
+  <1-255>` (default 254, as a lease's). #631 refused it because the
+  server's `pppoe` plugin takes PPPoE on every interface; measured again
+  (`lab/wan-pppoe-client-study.sh`, docs/sdwan.md 2.5), the PPPoE guard
+  now hands a dialling WAN's discovery and control to pppd on the WAN's
+  Linux pair and carries the session's IP in the dataplane, on
+  `pppoe-client<n>`, an interface of the plugin's paired into Linux as a
+  TUN so FRR and the box's own traffic route through it. pppd runs in a
+  `pppoe-client` service of the prisma-ike image (`ppp` added to it; no
+  host package), one per WAN, its credentials in a file of mode 0600; the
+  host's watcher hands the dataplane each session pppd agrees
+  (`bpa_pppoe_client_session_set`, a new binary API, `bpa.api` 0.22.0),
+  puts the session's address on the interface, hands FRR the default route
+  through it at the distance - one set with the leases', ranked by zebra -
+  writes the resolvers of the preferred default, and remakes the tunnels
+  whose `tunnel source` is the WAN; on a session lost it takes all of it
+  away and the next default forwards. Measured in `lab/pppoe-client.sh`, a
+  branch typed only at its VTY: the session in the dataplane 9.0-11.0 s
+  after the commit; traffic sent by VPP through it, PPPoE frames at the
+  concentrator; a WireGuard tunnel from the session's address carrying
+  eBGP; the concentrator restarted, redialled by itself; a wrong password
+  refused with pppd's reason on `show pppoe client` and in `show log`; the
+  concentrator gone, the default on the DHCP WAN in 0.2-1.6 s and the hub
+  reached over it in 2.5 s; the BNG on the same box
+  answering a subscriber on another interface; save, stop and load. Found
+  building it: when a session ended Linux deleted the routes through the
+  session interface and told linux_nl nothing, so the dataplane's default
+  kept the session's path beside WAN2's and a tunnel's destination was
+  ARPed for on WAN2; the plugin now takes linux_cp's routes through the
+  interface out of the FIB as the session ends. Refused
+  at `commit check`: a WAN with no username or password, with an IPv4
+  address typed or leased too, that is also a BNG access interface, with no
+  Linux pair, or in a VRF. `show pppoe client`, a `pppoe` row on `show
+  interface`, `show log kind pppoe-client`, `prPppoeClientTable` and IP-MIB
+  origin other(1) for the session's address, `InterfaceConfig.ipv4_pppoe`
+  and `pppoe_*`, `Interface.pppoe` in `ListInterfaces`.
+
 ### Fixed
 
 ## 0.157.4 - Traffic steered over a tunnel by prefix and DSCP
