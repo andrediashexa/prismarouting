@@ -146,6 +146,9 @@ VALUEMAPS = {
                                          (3, "dead")],
     "PRISMA-ROUTING-MIB::prIpsecIkeState": [(1, "established"), (2, "connecting"),
                                            (3, "none"), (4, "other")],
+    "PRISMA-ROUTING-MIB::prSteeringRuleState": [(1, "steering"),
+                                                (2, "fallen back"),
+                                                (3, "not applied")],
     "PRISMA-ROUTING-MIB::prPathQualityState": [(1, "good"), (2, "demoted"),
                                               (3, "measuring")],
     "PRISMA-ROUTING-MIB::prBngShaperDownLimiter": [(1, "shaper"), (2, "policer"),
@@ -770,6 +773,25 @@ def build():
                                "FLOAT", units="s", pre=[("MULTIPLIER", ["0.000001"])], tags=qtag),
                           item("Path {#QUALITYTUNNEL}: reason", f"{P}.23.3.1.10.{{#SNMPINDEX}}", qk("reason"),
                                "CHAR", "5m", tags=qtag),
+                      ]))
+
+    # ------------------------------------------------ steering rules (#642)
+    # A rule fallen back still forwards - by the routing table - so the
+    # problem is a warning; its reason item says which tunnel and why.
+    sk = lambda s: f"prisma.steering.{s}[{{#SNMPINDEX}}]"
+    stag = [("component", "tunnel"), ("steering", "{#STEERINGRULE}")]
+    rules.append(rule("Steering rule discovery", f"discovery[{{#STEERINGRULE}},{P}.23.4.1.2]",
+                      "prisma.steering.discovery", [
+                          item("Steering {#STEERINGRULE}: state", f"{P}.23.4.1.6.{{#SNMPINDEX}}", sk("state"),
+                               vmap="PRISMA-ROUTING-MIB::prSteeringRuleState", tags=stag, triggers=[
+                                   trig(f"last({ref(sk('state'))})=2",
+                                        "Prisma Routing: steering rule {#STEERINGRULE} fell back",
+                                        "WARNING", "Its traffic goes where the routing table sends it: its tunnel is down, demoted by its measured quality, or its BFD session is down. Its reason item says which.",
+                                        tags=[("scope", "performance")])], proto=True),
+                          item("Steering {#STEERINGRULE}: tunnel", f"{P}.23.4.1.5.{{#SNMPINDEX}}", sk("via"),
+                               "CHAR", "5m", tags=stag),
+                          item("Steering {#STEERINGRULE}: reason", f"{P}.23.4.1.7.{{#SNMPINDEX}}", sk("reason"),
+                               "CHAR", "5m", tags=stag),
                       ]))
 
     # ------------------------------------------------ PPPoE's RADIUS servers (#597)

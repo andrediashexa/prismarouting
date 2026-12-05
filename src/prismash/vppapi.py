@@ -1079,6 +1079,11 @@ VTY_MESSAGES = frozenset({
     "ipsec_sad_entry_add_v2", "ipsec_tunnel_protect_update",
     # A branch's WAN (#631): the dataplane's DHCP client on an interface.
     "dhcp_client_config",
+    # Steering by prefix and DSCP (#642): the classifier on a LAN, the
+    # policy tables it sends to and their routes, read back by the prober.
+    "classify_add_del_table", "classify_add_del_session",
+    "classify_table_by_interface", "input_acl_set_interface",
+    "ip_route_dump",
 })
 
 #: The definition sections vpp_papi reads, and how a type is named in each.

@@ -262,8 +262,12 @@ def check_schema():
     # beside 0.150.12's three BFD modes; and #588 phase 3's system logging.
     # 35 since #580: system management. 38 since #597 (docs/bng.md 0.4
     # item 2): pppoe, aaa and aaa radius, typed areas pppoe and aaa. 39
-    # since #626: interface (tunnel), typed area interfaces.
-    ok = (len(modes) == 39 and modes["pppoe"].typed_area == "pppoe"
+    # since #626: interface (tunnel), typed area interfaces. 41 since #642:
+    # traffic-steering and its rule, read in area steering.
+    ok = (len(modes) == 41 and modes["pppoe"].typed_area == "pppoe"
+          and list(modes["steering rule"].path) == ["traffic-steering",
+                                                    "rule <name>"]
+          and modes["traffic-steering"].typed_area == "steering"
           and modes["interface (tunnel)"].typed_area == "interfaces"
           and list(modes["aaa radius"].path) == ["aaa", "radius"] and "vrf" in modes and "router bgp" in modes and "router isis" in modes
           and list(modes["nat64 pool"].path) == ["nat", "nat64", "pool <name>"]

@@ -173,6 +173,12 @@ w(f"{BOX}/quality.json", json.dumps({
                     "fwd_loss": 0.0, "bwd_loss": 0.0},
         "action": {"local_preference": 99, "prepend": 1}}}}))
 os.environ["PRISMA_QUALITY_STATE"] = f"{BOX}/quality.json"
+# #642: the steering rules, one fallen back.
+w(f"{BOX}/steering.json", json.dumps({
+    "at": _time.time(), "rules": {"VOICE": {
+        "status": "fallen back", "via": "tun1", "dscp": "ef",
+        "destination": "", "age": 4, "reason": "tun1 is down"}}}))
+os.environ["PRISMA_STEERING_STATE"] = f"{BOX}/steering.json"
 os.environ["PRISMA_VERSION_FILE"] = f"{BOX}/VERSION"
 ONE_SUB = STATS.replace("[0 @ 1]: 2 packets /bpa/pool/subscribers",
                         "[0 @ 1]: 0 packets /bpa/pool/subscribers")
@@ -701,6 +707,26 @@ check(_mq.get(f"{P}.23.3.1.2.1") == ("string", "tun0")
                                          "latency 81.2 ms over 60 ms")
       and _mq.get(f"{P}.23.3.1.11.1") == ("gauge", 99),
       "prPathQualityTable's rows")
+_SS = {"at": 1000, "rules": {
+    "VOICE": {"status": "fallen back", "via": "tun1", "dscp": "ef",
+              "destination": "", "age": 4,
+              "reason": "tun1 demoted: latency 92.6 ms over 60 ms"},
+    "B": {"status": "steering", "via": "tun0", "dscp": "",
+          "destination": "203.0.113.0/24", "age": 9}}}
+_sr = agent.steering_rows(_SS, 1005)
+check([r["name"] for r in _sr] == ["B", "VOICE"] and _sr[0]["state"] == 1
+      and _sr[1]["state"] == 2 and _sr[1]["dscp"] == "ef"
+      and _sr[0]["destination"] == "203.0.113.0/24",
+      f"the steering rules (#642): {_sr}")
+check(agent.steering_rows(_SS, 2000) == [] and agent.steering_rows({}, 1)
+      == [], "a stale or missing state serves no steering row")
+_ms = {o: (t, v) for o, t, v in agent.more_rows(P, {"steering": _sr})}
+check(_ms.get(f"{P}.23.4.1.2.2") == ("string", "VOICE")
+      and _ms.get(f"{P}.23.4.1.6.2") == ("integer", 2)
+      and _ms.get(f"{P}.23.4.1.7.2") == ("string", "tun1 demoted: latency "
+                                                 "92.6 ms over 60 ms")
+      and _ms.get(f"{P}.23.4.1.8.1") == ("integer", 9),
+      "prSteeringRuleTable's rows")
 print("  [ ok ] the parsers read the screens a lab printed")
 
 print("\n=== the box's own state: tuning, self-test, commits, trail (#524) ===")

@@ -33,6 +33,7 @@ C
 vpp -c /tmp/s.conf > /tmp/vpp.log 2>&1 &
 n=0
 until vppctl show version >/dev/null 2>&1 || [ "$n" -ge 30 ]; do sleep 1; n=$((n + 1)); done
+vppctl show version >/dev/null 2>&1 || { echo "VPP did not start"; tail -20 /tmp/vpp.log; exit 1; }
 v() { vppctl "$@" 2>&1 | tr -d '\r'; }
 echo "=== conditions ==="
 echo "  $(v show version)"
