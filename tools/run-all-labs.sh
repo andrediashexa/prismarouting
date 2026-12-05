@@ -335,7 +335,8 @@ OFF_MODES="audit:off backplane:off policy:off policy-a:off policy-b:off policy-c
            show-log:off show-log-watch:off transceiver:off default-mtu:off
            system-logging:off mgmt-vrf:off vty-ssh:off tuning-advice:off
            pppoe:off tunnel:off wireguard:off ipsec:off sdwan-hubs:off
-           branch-wan:off sdwan-quality:off sdwan-steer:off"
+           branch-wan:off sdwan-quality:off sdwan-steer:off
+           pppoe-client:off"
 
 # What a lab is given for its off run, or nothing when it has none.
 #
@@ -431,6 +432,7 @@ bng:apt-get for five -dev packages, and a git clone of accel-ppp-ng from GitHub,
 pref64:apt-get for tayga, the CLAT's translator, on every run
 api-grpc:apt-get for traceroute and mtr-tiny, the probes the API streams (#558 phase 7), on every run
 prune-images:apt-get for docker.io, a dockerd of the lab's own to prune against (#569), on every run
+pppoe-client:apt-get for ppp, pppoe and accel-ppp-ng's build packages and a git clone of accel-ppp-ng, on the first run only: kept in /var/cache/prisma/sdwan (#643)
 "
 # No pipe into `while`: that runs in a subshell and the list would come back
 # empty, which is this section saying nothing on a run that needs the network.

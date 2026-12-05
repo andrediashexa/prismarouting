@@ -315,12 +315,14 @@ expect_said "and that a GRE far end is not told a new lease" \
 expect_not_in "and no IPsec or WireGuard far end needs telling" \
   "tun2 follows host-a-w1's lease" "$CFG_A"
 
-# A PPPoE client is refused, with the reason (docs/sdwan.md 2.3).
+# A PPPoE client with no credentials is refused, saying which (#643; until
+# then every `ipv4 address pppoe` was, docs/sdwan.md 2.3 - the client
+# itself is lab/pppoe-client.sh's).
 PP=$(hx a -c configure -c "interface host-a-w2" -c "no ipv4 address dhcp" \
        -c "ipv4 address pppoe" -c exit -c "commit check" 2>&1)
-expect_said "commit check refuses a PPPoE client, saying why" \
-  "ipv4 address pppoe is refused interface host-a-w2:" "$PP"
-expect_said "the dataplane has no PPPoE client" "the dataplane has no PPPoE client" "$PP"
+expect_said "commit check refuses a PPPoE client with no username" \
+  "no pppoe username interface host-a-w2:" "$PP"
+expect_said "nor password" "no pppoe password interface host-a-w2:" "$PP"
 
 # ------------------------------------------------------------ the leases
 lease_of() {  # <wan n> -> the address box a's dataplane leased there, or ""
