@@ -358,7 +358,7 @@ EOF
 }
 type_at() {  # <box> <file of lines>: typed at the VTY, then commit
   _args=$(mktemp)
-  { echo configure; cat "$2"; echo "commit check"; echo commit; } > "$_args"
+  { echo configure; cat "$2"; echo "commit check"; echo commit; echo exit; } > "$_args"
   python3 - "$_args" "$1" <<'PY' > "$_args.sh"
 import shlex, sys
 lines = [l.rstrip("\n") for l in open(sys.argv[1]) if l.strip()]
@@ -387,6 +387,10 @@ printf '%s\n' "$CFG_HA" | grep -v '^ \{4\}' | tail -4 | sed 's/^/  ha: /'
 printf '%s\n' "$CFG_B1" | grep -v '^ \{4\}' | tail -4 | sed 's/^/  b1: /'
 expect_in "the hub commits it" "commit complete" "$CFG_HA"
 expect_in "the branch commits it" "commit complete" "$CFG_B1"
+# #648: the commit put FRR's statements in effect, and frr-reload merged them
+# into the blocks FRR had; `exit` called that "discarded" every time.
+expect_not_in "and exit after it finds nothing outstanding (#648)" \
+  "uncommitted changes were discarded" "$CFG_HA$CFG_B1"
 for x in $PRISMAS; do start_prober "$x"; done
 
 # ------------------------------------------------------------ helpers

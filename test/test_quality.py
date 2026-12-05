@@ -677,6 +677,16 @@ check(pr.load(0.0, devices=["tun0", "tun4096", "eth0"]) and
       "load: a reflector per tunnel device, a probe per measured path")
 check(not pr.load(0.0, devices=["tun0"]), "load: an unchanged conf is not "
                                           "read again")
+pr.load(0.0, devices={"tun0": 13})
+r13, p13 = pr.reflectors["tun0"], pr.paths["tun0"]["sock"]
+pr.load(0.0, devices={"tun0": 13})
+check(pr.reflectors["tun0"] is r13 and not r13.closed,
+      "load: the same device keeps its sockets")
+pr.load(0.0, devices={"tun0": 21})
+check(r13.closed and p13.closed and pr.reflectors["tun0"] is not r13
+      and pr.paths["tun0"]["sock"] is not p13 and not pr.paths["tun0"]["sock"].closed,
+      "load: a tunnel made again under its name (another index) has its "
+      "reflector and its probe opened again (EVE-NG lab, 0.157.7)")
 old = pr.reflectors["tun0"]
 pr.load(0.0, devices=[])
 check(old.closed and not pr.reflectors, "load: a tunnel gone, its reflector "
