@@ -101,6 +101,33 @@ check(table["200.150.0.1/32"]["kind"] == routes.LOCAL,
       "the interface address is local")
 check(table["224.0.0.0/4"]["kind"] == routes.DROP,
       "and the reserved ranges are explicitly dropped")
+print("\n=== a tunnel's route, read as the tunnel's (#647) ===")
+# The hub of the EVE-NG SD-WAN lab, 0.157.6: a branch LAN over two
+# WireGuard tunnels. Mutation shown red: the stacked-on lines read as the
+# route's, which printed the WANs (198.18.1.1 ens3, 198.18.2.1 ens4).
+_T = """ipv4-VRF:0, fib_index:0, flow hash:[src dst sport dport proto flowlabel ] epoch:0 flags:none locks:[default-route:1, lcp-rt:1, ]
+10.11.0.0/24
+  unicast-ip4-chain
+  [@0]: dpo-load-balance: [proto:ip4 index:40 buckets:2 uRPF:44 to:[10:840]]
+    [0] [@6]: ipv4 [features] via 10.255.1.2 tun0: mtu:1420 next:3 flags:[features ] 00000000: 4500000000000000
+        stacked-on entry:68:
+          [@3]: ipv4 via 198.18.1.1 ens3: mtu:1500 next:9 flags:[] 500c02040002500c020100010800
+    [1] [@6]: ipv4 [features] via 10.255.2.2 tun1: mtu:1420 next:3 flags:[features ] 00000000: 4500000000000000
+        stacked-on entry:70:
+          [@3]: ipv4 via 198.18.2.1 ens4: mtu:1500 next:9 flags:[] 500c02050002500c020100020800
+198.18.1.0/30
+  unicast-ip4-chain
+  [@0]: dpo-load-balance: [proto:ip4 index:12 buckets:1 uRPF:13 to:[0:0]]
+    [0] [@4]: ipv4-glean: [src:198.18.1.0/30] ens3: mtu:1500 next:2 flags:[] ffffffffffff500c020100010806
+"""
+_t = routes.parse_fib(_T)[0]
+check(_t["10.11.0.0/24"]["via"] == [("10.255.2.2", "tun1"), ("10.255.1.2", "tun0")]
+      or sorted(_t["10.11.0.0/24"]["via"]) == [("10.255.1.2", "tun0"),
+                                              ("10.255.2.2", "tun1")],
+      f"the tunnels, not the WANs they rest on: {_t['10.11.0.0/24']}")
+check(_t["198.18.1.0/30"]["kind"] == routes.CONNECTED,
+      "and the entry after a stacked-on block read as itself")
+
 print(f"  {len(table)} entries, "
       f"{len(routes.forwarding(table))} of them carrying traffic")
 

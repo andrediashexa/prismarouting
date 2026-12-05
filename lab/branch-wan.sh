@@ -372,6 +372,16 @@ echo "=========== the default routes, as FRR and the dataplane have them =======
 FD=$(frr_default); echo "$FD" | sed 's/^/  frr: /'
 vb a show ip fib 0.0.0.0/0 | sed -n '1,14p' | sed 's/^/  fib: /'
 expect_in "FRR has WAN1's lease route at distance 10" "[10/0] via 192.0.2.1, host-a-w1" "$FD"
+# Each tunnel's far end out of its own WAN (#646): the tunnels name
+# host-a-w1 as their source, so 203.0.113.2/32 goes by WAN1's lease router
+# whatever the default does - in FRR, and in the dataplane.
+pin_ok() { vt a "show ip route 203.0.113.2/32" | grep -q "192.0.2.1, via host-a-w1"; }
+wait_for 20 pin_ok
+PIN=$(vt a "show ip route 203.0.113.2/32"); echo "$PIN" | grep -E "via|Known" | sed 's/^/  pin: /'
+expect "the tunnels' far end is pinned to WAN1, the WAN they name (#646)" pin_ok
+PINF=$(vb a show ip fib 203.0.113.2/32 | sed -n '/forwarding:/,$p')
+expect "and the dataplane forwards it out of WAN1" \
+  sh -c "printf '%s' \"\$1\" | grep -q 'via 192.0.2.1 host-a-w1'" _ "$PINF"
 expect_in "and WAN2's at 20, standing by" "[20/0] via 198.51.100.1, host-a-w2" "$FD"
 expect "the dataplane's default leaves by WAN1, the preferred" via_w1
 RC=$(hx a -c "show running-config" 2>&1)

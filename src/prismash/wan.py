@@ -162,6 +162,52 @@ def route_lines(leases: dict, dhcp: dict, linux_names: dict, vrfs: dict,
     return out
 
 
+def pin_lines(sources: dict, destinations: dict, leases: dict, dhcp: dict,
+              pppoe: dict, linux_names: dict, default_distance: int) -> list:
+    """
+    Each tunnel's far end, routed out of the WAN its `tunnel source` names
+    (#646), as FRR's statements for the default table: `ip route <far
+    end>/32 <the lease's router> <linux name> tag DHCP_ROUTE_TAG
+    <distance>`, or `... <the session's peer> <pppoe-client Linux end> tag
+    ... <distance> onlink` for a WAN that dials, in FRR's own word order.
+
+    WHY. A tunnel's packets carry its WAN's address, and were routed by the
+    default: on a branch with WAN1 by PPPoE and WAN2 by DHCP, WAN1 cut at
+    its ISP, WAN2's tunnel went on leaving by WAN1 - still the default until
+    the session's LCP echoes failed - and a 10/s ping between two branches
+    lost 92% (EVE-NG, 0.157.6). With the far end pinned by hand on a branch
+    of static WANs, the same cut cost 8 packets: BFD's. A dynamic WAN could
+    not be pinned at all: the lease's router is no connected network at
+    commit, and VPP's WireGuard has no underlay table.
+
+    `sources` {tun: interface} and `destinations` {tun: address} as
+    WAN_PATH keeps them; `leases` the dataplane's; `dhcp` and `pppoe`
+    {interface: distance}, the latter's values (distance, peer, linux name)
+    for a session that is up. A far end two tunnels share is pinned to the
+    first one's WAN: two routes to one /32 would be ECMP across WANs.
+    """
+    from system import is_number
+    out, seen = [], set()
+    for tun in sorted(destinations, key=lambda n: int(n[3:])
+                      if is_number(n[3:]) else 0):
+        dst, wan = destinations[tun], sources.get(tun)
+        if not wan or dst in seen:
+            continue
+        if wan in dhcp and wan in bound(leases or {}) \
+                and (leases[wan].get("router")) and wan in linux_names:
+            dist = int(dhcp.get(wan) or default_distance)
+            out.append(f"ip route {dst}/32 {leases[wan]['router']} "
+                       f"{linux_names[wan]} tag {DHCP_ROUTE_TAG} {dist}")
+            seen.add(dst)
+        elif wan in (pppoe or {}):
+            dist, peer, ifname = pppoe[wan]
+            if peer and ifname:
+                out.append(f"ip route {dst}/32 {peer} {ifname} tag "
+                           f"{DHCP_ROUTE_TAG} {dist} onlink")
+                seen.add(dst)
+    return out
+
+
 def _is_lease_route(line: str) -> bool:
     """Is `line` one of FRR's statements this box put there for a lease?"""
     w = line.split()
@@ -438,7 +484,8 @@ def read_wan(path=None) -> dict:
     if not isinstance(data, dict):
         data = {}
     out = {}
-    for k in ("dhcp", "sources", "tables", "vrf_names", "pppoe"):
+    for k in ("dhcp", "sources", "tables", "vrf_names", "pppoe",
+              "destinations"):
         v = data.get(k)
         out[k] = dict(v) if isinstance(v, dict) else {}
     from system import is_number
@@ -452,7 +499,7 @@ def read_wan(path=None) -> dict:
 
 
 def wan_text(dhcp: dict, sources: dict, tables=None, vrf_names=None,
-             pppoe=None) -> str:
+             pppoe=None, destinations=None) -> str:
     """What WAN_PATH holds: `dhcp`, `sources`, the DHCP interfaces' `tables`
     (table 0 left out), the VRF devices' `vrf_names` ({table: name}) and
     the WANs that dial by PPPoE with their distances (`pppoe`, #643: the
@@ -464,7 +511,9 @@ def wan_text(dhcp: dict, sources: dict, tables=None, vrf_names=None,
                        "sources": dict(sorted(sources.items())),
                        "tables": dict(sorted(tables.items())),
                        "vrf_names": dict(sorted(names.items())),
-                       "pppoe": dict(sorted((pppoe or {}).items()))},
+                       "pppoe": dict(sorted((pppoe or {}).items())),
+                       "destinations": dict(sorted(
+                           (destinations or {}).items()))},
                       indent=1, sort_keys=True) + "\n"
 
 
