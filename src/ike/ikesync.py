@@ -926,6 +926,31 @@ def initiators(conf: str) -> list:
     return out
 
 
+def orphans(starters, reading: dict, tried: dict, now: float,
+            backoff: float = 10.0) -> list:
+    """
+    The initiating tunnels (`starters`) with no IKE SA at all in
+    ike_reading()'s `reading`, not tried in the last `backoff` seconds
+    (`tried`: {tunnel: when}) - the ones to start again (#650).
+
+    charon's `close_action = start` did this for every closed SA, including
+    a duplicate the peer had just deleted: two ends that initiate at once
+    leave two IKE SAs, IOS-XE deletes the one it initiated, and `start`
+    made a second at once. A peer that keeps one SA pair per tunnel
+    interface (a CSR1000v's VTI, measured on EVE-NG) then dropped one
+    lineage at a rekey, and the box sent on it for 30 s, until DPD. An SA
+    still negotiating counts: charon is already at it.
+    """
+    out = []
+    for name in sorted(starters):
+        if (reading.get(name) or {}).get("ike"):
+            continue
+        if now - tried.get(name, -1e9) < backoff:
+            continue
+        out.append(name)
+    return out
+
+
 def pki_digest(conf_dir: str) -> str:
     """What changes when a certificate or key is imported or removed: the
     names, sizes and times of the files under x509, x509ca and private."""
@@ -965,6 +990,8 @@ class Ike:
         self.started = 0.0
         self.loaded = None
         self.blocks = {}
+        self.starters = []
+        self.tried = {}
         self.uri = f"unix://{a.vici}"
 
     # not a unit: stops a process; lab/ipsec.sh restarts the container
@@ -1041,14 +1068,35 @@ class Ike:
         for name in initiators(conf):
             if name in changed_connections(self.blocks, blocks) or \
                     self.loaded is None or name not in self.blocks:
-                import subprocess
-                subprocess.Popen(
-                    ["swanctl", "--initiate", "--ike", name, "--timeout",
-                     "1", "--uri", self.uri], stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    env=dict(os.environ, SWANCTL_DIR=self.a.conf_dir))
+                self.initiate(name)
+        self.starters = initiators(conf)
         self.blocks = blocks
         self.loaded = digest
+
+    # not a unit: starts swanctl against a running charon; lab/ipsec.sh
+    def initiate(self, name):
+        """swanctl --initiate for tunnel `name`, not waited for."""
+        import subprocess
+        self.tried[name] = time.monotonic()
+        subprocess.Popen(
+            ["swanctl", "--initiate", "--ike", name, "--timeout",
+             "1", "--uri", self.uri], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=dict(os.environ, SWANCTL_DIR=self.a.conf_dir))
+
+    # not a unit: asks charon over vici; lab/ipsec.sh
+    def restart_orphans(self):
+        """Start again every initiating tunnel charon holds no IKE SA for
+        (orphans()): what `close_action = start` did, less the duplicate."""
+        import vici
+        try:
+            reading = ike_reading(vici.list_sas(self.a.vici))
+        except (OSError, ValueError, ConnectionError):
+            return
+        for name in orphans(self.starters, reading, self.tried,
+                            time.monotonic()):
+            log(f"{name}: no IKE SA left; starting it again")
+            self.initiate(name)
 
 
 # not a unit: the stats segment
@@ -1133,6 +1181,7 @@ def run(a, sync, ike):
     except OSError:
         pos = 0
     failures, unattributed = {}, []
+    looked = 0.0
     while True:
         # A second at most between looks at the configuration: a commit is
         # loaded within one, so a peer that initiates right after it is not
@@ -1147,6 +1196,9 @@ def run(a, sync, ike):
         if ike is not None:
             ike.ensure()
             ike.reload()
+            if time.monotonic() - looked >= 2.0:
+                ike.restart_orphans()
+                looked = time.monotonic()
             if a.charon_log and rotate_log(a.charon_log):
                 ike.proc.send_signal(signal.SIGHUP)
                 pos = 0

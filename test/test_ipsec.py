@@ -242,7 +242,7 @@ check("id = branch1.example" in c0 and "id = 192.0.2.1" in c0,
       "the remote id said, the local one the source")
 c7 = "\n".join(I.connection_conf("tun7", br))
 check("remote_addrs = 198.51.100.1" in c7 and "start_action = start" in c7
-      and "dpd_action = restart" in c7 and "close_action = start" in c7 and
+      and "dpd_action = restart" in c7 and "close_action = none" in c7 and
       "keyingtries = 0" in c7 and "dpd_delay = 5s" in c7,
       "a destination: it initiates and keeps the tunnel up")
 check("certs = branch.pem" in c7 and "cacerts = lab-ca.pem" in c7 and

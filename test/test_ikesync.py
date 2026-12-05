@@ -377,6 +377,24 @@ b = K.connection_blocks(conf)
 check(sorted(b) == ["tun0", "tun1"] and "192.0.2.2" in b["tun0"],
       "each connection's text")
 check(K.initiators(conf) == ["tun0"], "initiators: the one with an address")
+
+print("\n=== orphans: an initiator with no IKE SA at all, and only that (#650) ===")
+# close_action = start re-created a duplicate the peer had deleted after a
+# collision (EVE-NG, a CSR1000v): the daemon starts a tunnel again only when
+# charon holds no IKE SA for it.
+_rd = {"tun0": {"ike": [{"state": "ESTABLISHED"}], "sas": []},
+       "tun1": {"ike": [], "sas": []},
+       "tun3": {"ike": [{"state": "CONNECTING"}], "sas": []}}
+check(K.orphans(["tun0", "tun1", "tun2", "tun3"], _rd, {}, 100.0)
+      == ["tun1", "tun2"],
+      "orphans: the tunnels with no IKE SA; one established or negotiating "
+      "is not")
+check(K.orphans(["tun1"], _rd, {"tun1": 95.0}, 100.0) == [],
+      "orphans: one tried within the backoff is not tried again")
+check(K.orphans(["tun1"], _rd, {"tun1": 85.0}, 100.0) == ["tun1"],
+      "orphans: and is, after it")
+check(K.orphans([], _rd, {}, 100.0) == [],
+      "orphans: a responder (no destination) is never started")
 check(K.transport_connections({"tun1": "  tun1 {\n mode = transport\n",
                                "tun2": "  tun2 {\n mode = tunnel\n"})
       == {"tun1"}, "transport_connections: the GRE ones, which are blocked")
