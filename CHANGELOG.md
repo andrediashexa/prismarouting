@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.157.8 - What a commit applied is not outstanding, and a rebuilt tunnel is answered
+
+### Fixed
+
 - **`exit` after a commit no longer says a change was discarded when the commit
   applied it** ([#648](https://github.com/andrediashexa/hexarouting/issues/648)).
   A statement typed for FRR is kept in the candidate as a block of its own;
