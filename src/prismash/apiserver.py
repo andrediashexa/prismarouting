@@ -524,6 +524,18 @@ def interfaces_of(sh, names=()):
             leases = {x["interface"]: x for x in sh.dhcp_data()}
         except Exception:  # noqa: BLE001 - a lease is a bonus, not the answer
             leases = {}
+    # The WANs that dial by PPPoE (#643): the session, on the WAN's row;
+    # its address on the session interface's own, which the running
+    # configuration leaves out for the reason a lease's is left out.
+    sessions = {}
+    if getattr(cfg, "pppoe_client", None):
+        try:
+            sessions = {x["interface"]: x for x in sh.pppoe_client_data()}
+        except Exception:  # noqa: BLE001 - a session is a bonus too
+            sessions = {}
+    carried = {x["session_interface"]: f"{x['address']}/32"
+               for x in sessions.values()
+               if x["state"] == "up" and x["session_interface"]}
     for d in (r.fields or {}).get("rows", []) if getattr(r, "ok", False) else []:
         name = d.get("interface_name", "")
         # The VTY's rule for what is an interface (#532): not local0, and not
@@ -541,14 +553,30 @@ def interfaces_of(sh, names=()):
                    else int(d.get("link_mtu", 0) or 0),
             "mac_address": d.get("l2_address", ""),
             "addresses": lease_first(cfg_addresses(cfg, name),
-                                     leases.get(name)),
+                                     leases.get(name))
+            + ([carried[name]] if name in carried else []),
             "linux_name": linux.get(name, ""),
             "description": getattr(cfg, "descriptions", {}).get(name, ""),
             "sw_if_index": d.get("sw_if_index", 0),
             "speed_bps": link_speed_bps(d.get("link_speed")),
             "dhcp": lease_pb_fields(leases.get(name)),
+            "pppoe": session_pb_fields(sessions.get(name)),
         })
     return rows
+
+
+def session_pb_fields(row):
+    """A pppoe_client_data() row as PppoeClient's fields (#643); None with
+    none. Never a credential: the row carries none to give."""
+    if not row:
+        return None
+    out = {k: row[k] for k in ("state", "session_id", "concentrator",
+                               "address", "peer", "dns", "uptime_seconds",
+                               "session_interface", "distance", "preferred",
+                               "username", "last_failure",
+                               "last_failure_seconds", "followed_by")}
+    out["service_name"] = row["service"]
+    return out
 
 
 def lease_first(addresses, lease):
@@ -3535,7 +3563,12 @@ INTERFACE_KEYS = ("name", "kind", "description", "mtu", "shutdown", "ipv4",
                   # SetConfig dropped the field - lab/api-grpc.sh's phase 4.
                   "tcp_mss",
                   # #631: `ipv4 address dhcp` and the lease's distance.
-                  "ipv4_dhcp", "dhcp_distance")
+                  "ipv4_dhcp", "dhcp_distance",
+                  # #643: `ipv4 address pppoe` and its statements; the
+                  # password write-only (typedcfg.pppoe_client_typed).
+                  "ipv4_pppoe", "pppoe_username", "pppoe_password",
+                  "pppoe_password_set", "pppoe_service_name",
+                  "pppoe_distance")
 POOL_SCALARS = ("name", "block_size", "port_first", "port_last", "policy",
                 "mode", "max_blocks", "initial_allocation", "block_stride",
                 "reserve", "utilisation_alarm", "max_sessions",
@@ -4311,6 +4344,8 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                                        speed_bps=r.get("speed_bps", 0))
                 if r.get("dhcp"):
                     i.dhcp.CopyFrom(pb.DhcpLease(**r["dhcp"]))
+                if r.get("pppoe"):
+                    i.pppoe.CopyFrom(pb.PppoeClient(**r["pppoe"]))
                 if r["name"] in counters:
                     i.counters.CopyFrom(pb.InterfaceCounters(**counters[r["name"]]))
             return out

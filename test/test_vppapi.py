@@ -244,7 +244,9 @@ mutating = {"bpa_pool_add_del", "bpa_pool_settings_set", "bpa_bypass_set",
             "bpa_pool_lists_set",
             "bpa_limits_set", "bpa_forward_add_del",
             "bpa_interface_add_del_feature", "bpa_nat64_pool_add",
-            "bpa_nat64_forward_add_del"}
+            "bpa_nat64_forward_add_del",
+            # #643: a WAN's PPPoE session interface, and its session.
+            "bpa_pppoe_client_add_del", "bpa_pppoe_client_session_set"}
 check(vppapi.WRITE_MESSAGES == mutating,
       f"the write list has drifted: {sorted(vppapi.WRITE_MESSAGES ^ mutating)}")
 print(f"  {len(vppapi.WRITE_MESSAGES)} write messages")
