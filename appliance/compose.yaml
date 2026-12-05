@@ -450,3 +450,55 @@ services:
     # accel-ppp sends PADT and Accounting-Stop for every session on SIGTERM.
     stop_grace_period: 20s
     restart: unless-stopped
+
+  # A WAN THAT DIALS BY PPPOE (#643): one pppd per such WAN, on the WAN's
+  # Linux pair, and src/ike/pppoed.py writing what each says for the host's
+  # watcher, which hands the session to the dataplane and the route to FRR
+  # (docs/routing.md, "A branch's WAN"). The prisma-ike image in another
+  # role: pppd and rp-pppoe are a megabyte on an image the box already
+  # carries, and the host's packages only a medium changes.
+  #
+  # NOT STARTED BY `up`, as bng is not: appliance/prisma-pppoe-client starts
+  # it by name when the VTY has written a WAN's options, and stops it when
+  # no WAN dials.
+  #
+  # WHAT IT SHARES, each for one reason:
+  #   network_mode: host    pppd dials on the WAN's linux_cp pair, in the
+  #                         host's namespace, and its ppp<n> is made there
+  #   NET_ADMIN, NET_RAW    the PPP unit and its link (NET_ADMIN), the
+  #                         packet socket discovery uses (NET_RAW)
+  #   /dev/ppp              the kernel's PPP, which the host's script loads
+  #   /etc/prisma-routing/pppoe-client, read-only: pppd's options and the
+  #                         credentials (mode 0600) the VTY writes
+  #   /run/prisma-routing/pppoe  each WAN's state, which the host's watcher
+  #                         reads
+  #   /var/log/prisma-routing/pppoe-client  pppd's lines, each with its time
+  pppoe-client:
+    image: prisma-ike:${PRISMA_VERSION:-latest}
+    profiles: ["pppoe-client"]
+    # The image's entrypoint runs the PPPoE client's daemon in this role
+    # (appliance/prisma-ike-entrypoint); compose.yaml overrides no
+    # entrypoint (test/test_image_pins.py).
+    environment:
+      - PRISMA_IKE_ROLE=pppoe-client
+    network_mode: host
+    init: true
+    depends_on:
+      - vpp
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/ppp
+    volumes:
+      - /etc/prisma-routing/pppoe-client:/etc/prisma-routing/pppoe-client:ro
+      - /run/prisma-routing/pppoe:/run/prisma-routing/pppoe
+      - /var/log/prisma-routing/pppoe-client:/var/log/prisma-routing/pppoe-client
+      - /etc/localtime:/etc/localtime:ro
+    # A pppd is a few megabytes; this is room for several WANs and a ceiling
+    # the rest of the box never pays for.
+    mem_limit: 128m
+    pids_limit: 64
+    # Each pppd sends PADT on SIGTERM.
+    stop_grace_period: 15s
+    restart: unless-stopped

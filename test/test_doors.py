@@ -78,7 +78,10 @@ def slot(e):
             "self.conf_on_host": [SNMPD_CONF],
             # PPPoE (#597): the host's script, and what a commit asks of it.
             "pppoe_mod.BNG_CTL": [doors.pppoe.BNG_CTL_HOST],
-            "bng_verb": ["apply", "stop", "reload"]}.get(u)
+            "bng_verb": ["apply", "stop", "reload"],
+            # A WAN that dials by PPPoE (#643): the pppoe-client container.
+            "pppoeclient.CTL": [doors.pppoeclient.CTL_HOST],
+            "pc_verb": ["apply", "stop"]}.get(u)
 
 
 #: A list joined to a name - `[ctl, "terminate"] + words` - and every tail

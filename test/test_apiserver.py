@@ -317,6 +317,22 @@ check(A.lease_pb_fields(None) is None
       and A.lease_pb_fields(_lease) == {k: v for k, v in _lease.items()
                                         if k != "interface"},
       "lease_pb_fields: DhcpLease's fields, and none with no client")
+# #643: a WAN's session as PppoeClient's fields, the row's `service` as
+# service_name, and every field of the message among them - no credential
+# is in the row to give. Mutation shown red: `service` passed under its
+# own name, which PppoeClient(**) refuses.
+_pc = {"interface": "w1", "state": "up", "session_id": 7,
+       "concentrator": "02:fe:4c:1a:2b:3c", "address": "100.64.0.10",
+       "peer": "100.64.0.1", "dns": ["192.0.2.53"], "uptime_seconds": 30,
+       "session_interface": "pppoe-client0", "distance": 10,
+       "preferred": True, "username": "bob", "service": "isp",
+       "last_failure": "", "last_failure_seconds": -1,
+       "followed_by": ["tun0"]}
+_pf = A.session_pb_fields(_pc)
+check(A.session_pb_fields(None) is None and _pf["service_name"] == "isp"
+      and "service" not in _pf and "interface" not in _pf
+      and not any("pass" in k for k in _pf),
+      f"session_pb_fields: PppoeClient's fields, none with no client: {_pf}")
 check(I[0]["speed_bps"] == 10_000_000_000,
       f"the link speed in bits a second, from the dataplane's kbps (#533): {I[0]['speed_bps']}")
 check(A.interfaces_of(sh, ["other"]) == [], "only the interfaces asked for")

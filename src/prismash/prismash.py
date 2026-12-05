@@ -96,9 +96,11 @@ from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
                     dhcp_distance, dhcp_errors, tunnel_source_address,
                     is_pppoe_client_statement, pppoe_client_statement,
                     unresolved_source, is_unresolved_source,
-                    pppoe_client_errors,
+                    pppoe_client_errors, new_pppoe_client,
+                    PPPOE_DISTANCE_DEFAULT,
                     tunnel_source_errors, tunnel_sources)
 import wan
+import pppoeclient
 import doors
 import cpuview
 import tuneadvice
@@ -233,6 +235,11 @@ CONFIG_STATE_PATH = os.environ.get("PRISMA_CONFIG_STATE",
 # that must never slip - no world access to a file carrying every password
 # hash on the box.
 CONFIG_UMASK = 0o007
+#: How often the host's watcher asks whether the dataplane holds what the
+#: PPPoE client's container says, when nothing it says moved (#643): a
+#: dataplane restarted, or a commit that remade a session interface, is
+#: put right within this.
+PPPOE_CHECK = 5
 # The program that answers whether this box's ssh host keys were made on it.
 #
 # NOT a rule written out again here. appliance/ssh-host-key-origin holds the
@@ -2847,9 +2854,13 @@ SHOW = {
         "radius": ("RADIUS", {
             "dictionary": ("Prisma's RADIUS dictionary, vendor 67033: "
                            "install it on the RADIUS server", None)})}),
-    "pppoe": ("PPPoE subscribers", {
+    "pppoe": ("PPPoE subscribers, and the WANs that dial by PPPoE", {
         "sessions": ("one line a session: id, user, address, limit, uptime",
                      None),
+        # #643: a WAN that dials, its session and its last failure.
+        "client": ("each WAN that dials: session, concentrator, address, "
+                   "resolvers, uptime and the last failure",
+                   {ARG_INTERFACE: ("only this interface", None)}),
         # #607: one session whole - its MAC, traffic and policers.
         "session": ("one session: MAC, traffic, rate limit, policer counters",
                     "<session-id>"),
@@ -3409,10 +3420,24 @@ INTERFACE_BLOCK = {
         "outside": ("translated traffic leaves here", None)}),
     "ipv4": ("IPv4 addressing", {
         # `dhcp` (#631): the address, the default route and the resolvers
-        # from a lease, by the dataplane's own DHCP client.
+        # from a lease, by the dataplane's own DHCP client. `pppoe` (#643):
+        # from a PPPoE session the box dials on this interface.
         "address": ("an address on this interface, may repeat; 'dhcp' "
-                    "takes one from a lease", ARG_PREFIX + " | dhcp"),
+                    "takes one from a lease, 'pppoe' dials for one",
+                    ARG_PREFIX + " | dhcp | pppoe"),
     }),
+    # A WAN that dials by PPPoE (#643): what it says to the concentrator,
+    # and what the session's default route is worth.
+    "pppoe": ("this interface's PPPoE session, as a client", {
+        "username": ("the name the concentrator authenticates", "<name>"),
+        "password": ("its password; never shown again", "<password>"),
+        "service-name": ("dial only a concentrator offering this service",
+                         "<name>"),
+        "default-route": ("the default route the session gives", {
+            "distance": ("its distance; unset is "
+                         f"{PPPOE_DISTANCE_DEFAULT}, so any route "
+                         "configured wins; the lower wins",
+                         f"<{DHCP_DISTANCE_MIN}-{DHCP_DISTANCE_MAX}>")})}),
     # The lease's default route (#631): what it is worth beside the others.
     "dhcp": ("what this interface's DHCP lease is worth", {
         "default-route": ("the default route the lease gives", {
@@ -3500,6 +3525,7 @@ INTERFACE_DATAPLANE = (
     ("quality",),
     ("tcp-mss",),
     ("dhcp",),
+    ("pppoe",),
     ("cgnat",),
     ("ipv6", "nd", "suppress-ra"),
     ("ipv6", "nd", "nat64"),
@@ -3560,7 +3586,7 @@ def block_without(words):
 PORT_BLOCK = block_without(BUNDLE_ONLY + TUNNEL_ONLY)
 BUNDLE_BLOCK = block_without(TUNNEL_ONLY)
 #: A tunnel takes no lease (#631): there is no link under it to ask on.
-TUNNEL_BLOCK = block_without(BUNDLE_ONLY + ("dhcp",))
+TUNNEL_BLOCK = block_without(BUNDLE_ONLY + ("dhcp", "pppoe"))
 
 
 def created_by_naming(name):
@@ -4447,6 +4473,9 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                # distance, a tunnel's source that follows an interface.
                "dhcp_add", "dhcp_del", "dhcp_changed",
                "tunnel_sources_changed",
+               # A WAN that dials by PPPoE (#643).
+               "pppoe_client_add", "pppoe_client_del",
+               "pppoe_client_changed",
                "mac_set", "ra_on", "ra_off")
 
 
@@ -10971,6 +11000,14 @@ class Shell:
         cfg.admin_down = self.device_admin_down()
         cfg.ra_enabled = self.device_ra_enabled()
         cfg.vrrp = self.device_vrrp()
+        # A WAN's PPPoE session interface again (#643), once the readings
+        # above have had it: it is down while there is no session, and read
+        # into admin_down it was saved as `interface pppoe-client0` /
+        # `shutdown` - a block the next boot types before the WAN that
+        # makes it (measured in lab/pppoe-client.sh).
+        for _n in [n for n in cfg.admin_down | cfg.ra_enabled
+                   if pppoeclient.is_session_ifname(n)]:
+            cfg.forget_interface(_n)
         # Read from the box, not from what this VTY last wrote: the same
         # reason the CGNAT half is read back from the dataplane.
         cfg.ssh = self.sys.read_ssh()
@@ -11529,6 +11566,9 @@ class Shell:
         for tname, iface in kept["sources"].items():
             if tname in cfg.tunnels:
                 cfg.tunnels[tname]["source_if"] = iface
+        # And the WANs that dial by PPPoE (#643), their session interfaces
+        # out of the interfaces.
+        self.read_pppoe_client_config(cfg)
 
     def write_wan_config(self, target) -> bool:
         """WAN_PATH from `target` (#631), whole, under the configuration's
@@ -11541,7 +11581,9 @@ class Shell:
                 f.write(wan.wan_text(
                     target.dhcp, tunnel_sources(target.tunnels),
                     target.vrfs, {t: n for n, t in
-                                  target.vrf_devices.items()}))
+                                  target.vrf_devices.items()},
+                    {w: int(h.get("distance") or 0)
+                     for w, h in target.pppoe_client.items()}))
             os.replace(tmp, wan.WAN_PATH)
         except OSError as e:
             self.err_prose("what the WAN needs kept could not be written",
@@ -11601,9 +11643,11 @@ class Shell:
         have = None
         for name, t in sorted(follow.items()):
             iface = t["source_if"]
-            if iface in target.dhcp:
+            # A lease's address, or a PPPoE session's (#643), which is on
+            # the WAN's session interface: the dataplane's, not typed.
+            if iface in target.dhcp or iface in target.pppoe_client:
                 if have is None:
-                    have = self.device_addresses()
+                    have = self.wan_addresses()
                 prefixes = have.get(iface, [])
             else:
                 prefixes = target.addresses.get(iface, [])
@@ -11637,7 +11681,8 @@ class Shell:
                 print_prose(f"{name}: {iface} holds none now; the tunnel is "
                             "made, sends nothing, and is made again from "
                             f"the address {iface} takes")
-            if iface in target.dhcp and t.get("mode") in ("gre", "ipip"):
+            if (iface in target.dhcp or iface in target.pppoe_client) \
+                    and t.get("mode") in ("gre", "ipip"):
                 print("warning: a tunnel's far end is not told a new lease")
                 kind = "a GRE" if t["mode"] == "gre" else "an IPIP"
                 print_prose(f"{name} follows {iface}'s lease on this end; "
@@ -11672,8 +11717,20 @@ class Shell:
         else:
             dhcp, vrfs = cfg.dhcp, cfg.vrfs
             names = {t: n for n, t in cfg.vrf_devices.items()}
-        want = wan.route_lines(leases, dhcp, self.device_linux_names(), vrfs,
-                               names, DHCP_DISTANCE_DEFAULT)
+        linux = self.device_linux_names()
+        want = wan.route_lines(leases, dhcp, linux, vrfs, names,
+                               DHCP_DISTANCE_DEFAULT)
+        # And each PPPoE session's (#643), tagged the same: one set of the
+        # box's default routes, or each pass would take the other's away.
+        pppoe = {w: int(h.get("distance") or 0)
+                 for w, h in cfg.pppoe_client.items()} if cfg is not None \
+            else wan.read_wan()["pppoe"]
+        if pppoe:
+            for vrf, lines in pppoeclient.route_lines(
+                    self.device_pppoe_clients(), self.device_addresses(),
+                    pppoe, linux, wan.DHCP_ROUTE_TAG,
+                    PPPOE_DISTANCE_DEFAULT).items():
+                want.setdefault(vrf, []).extend(lines)
         for args in wan.route_changes(self.frr.lease_routes(), want):
             self.frr.apply_lines(args)
         return True
@@ -11685,7 +11742,17 @@ class Shell:
         operator's word, and outrank any lease) or a link makes it somebody
         else's. True when it was written.
         """
-        iface, servers = wan.dns_servers(leases, dhcp, DHCP_DISTANCE_DEFAULT)
+        cands = wan.lease_resolvers(leases, dhcp, DHCP_DISTANCE_DEFAULT)
+        # A PPPoE session's resolvers (#643) stand beside the leases', and
+        # the preferred default's are the box's.
+        pppoe = wan.read_wan()["pppoe"]
+        session = set()
+        if pppoe:
+            for c in pppoeclient.resolvers(self.pppoe_links(pppoe), pppoe,
+                                           PPPOE_DISTANCE_DEFAULT):
+                cands.append(c)
+                session.add(c[1])
+        iface, servers = wan.preferred_resolvers(cands)
         if not servers:
             return False
         path = self.sys.root + RESOLV_CONF
@@ -11698,7 +11765,7 @@ class Shell:
             now = ""
         if now.split("\n", 1)[0] == DNS_OWNED:
             return False
-        text = wan.resolv_text(iface, servers)
+        text = wan.resolv_text(iface, servers, iface in session)
         if now == text:
             return False
         try:
@@ -11707,21 +11774,27 @@ class Shell:
             return False
         return True
 
-    def wan_tick(self, state, now=None, follow=None):
+    def wan_tick(self, state, now=None, follow=None, sync=None):
         """
         One pass of the host's watcher over the WAN (#631), every second
         between its ticks: the leases read, what changed said in `show log`
         (kind dhcp), the lease routes and the resolvers made what the leases
         say, and the follow run when an interface a tunnel's source follows
-        changed address (wan.follow_trigger). Returns the state to keep.
-        Nothing is read on a box with no lease and no source to follow.
-        `follow` is the seam the suite hands in for the process.
+        changed address (wan.follow_trigger). And since #643 each WAN that
+        dials by PPPoE: what the pppoe-client container says read, what
+        changed said (kind pppoe-client), and `prismash --pppoe-sync` run
+        when the dataplane does not hold it (pppoe_tick). Returns the state
+        to keep. Nothing is read on a box with no lease, no session and no
+        source to follow. `follow` and `sync` are the seams the suite hands
+        in for the processes.
         """
         now = time.time() if now is None else now
         kept = wan.read_wan()
         out = dict(state)
-        if not kept["dhcp"] and not kept["sources"]:
+        if not kept["dhcp"] and not kept["sources"] and not kept["pppoe"]:
             return out
+        if kept["pppoe"]:
+            out = self.pppoe_tick(out, kept, now, sync)
         leases = self.device_dhcp() if kept["dhcp"] else {}
         seen = {n: {k: v.get(k, "") for k in ("address", "router", "server")}
                 for n, v in leases.items()}
@@ -11740,13 +11813,49 @@ class Shell:
             out["synced"] = now
         out["leases"] = seen
         go, fstate = wan.follow_trigger(state.get("follow") or {},
-                                        self.device_addresses()
+                                        self.wan_addresses()
                                         if kept["sources"] else {},
                                         kept["sources"], now)
         if go:
             rc = (follow or self.follow_wan_detached)()
             fstate.update(at=now, failed=rc != 0)
         out["follow"] = fstate
+        return out
+
+    def pppoe_tick(self, state, kept, now, sync=None):
+        """
+        The PPPoE half of wan_tick() (#643): each dialling WAN's link read
+        from the container's files, what changed recorded in `show log`
+        (kind pppoe-client) - a session up, ended, a dial refused with
+        pppd's reason - and the sync run when the dataplane does not hold
+        what the links say: at once on a change, and every PPPOE_CHECK
+        seconds besides (a dataplane restarted, a commit that remade the
+        interface). Returns the state to keep.
+        """
+        out = dict(state)
+        links = self.pppoe_links(kept["pppoe"], now)
+        keys = ("phase", "local", "remote", "session", "concentrator",
+                "reason", "reason_at")
+        seen = {w: {k: v[k] for k in keys} for w, v in links.items()}
+        before = state.get("links")
+        if before is not None:
+            for ev in pppoeclient.link_events(before, seen):
+                sev, text = pppoeclient.event_text(ev)
+                events.record(events.make_event(
+                    "dataplane", sev, text, kind="pppoe-client",
+                    subject=ev["wan"],
+                    reason=(ev.get("reason") or "")[:events.REASON_MAX]
+                    or None))
+        out["links"] = seen
+        if before == seen and now - float(state.get("pppoe_checked") or 0) \
+                < PPPOE_CHECK:
+            return out
+        out["pppoe_checked"] = now
+        acts = pppoeclient.sync_actions(kept["pppoe"], links,
+                                        self.device_pppoe_clients(),
+                                        self.device_addresses())
+        if acts:
+            (sync or self.pppoe_sync_detached)()
         return out
 
     # not a unit: it starts the product itself as a process
@@ -11783,7 +11892,7 @@ class Shell:
         running = self.running_config()
         sources = tunnel_sources(running.tunnels)
         need = wan.follow_needed(sources, running.tunnels,
-                                 self.device_addresses())
+                                 self.wan_addresses())
         if not need:
             return 0
         self.booting = True
@@ -11800,6 +11909,369 @@ class Shell:
                 f"tunnel {tname} could not follow {iface} to {addr}",
                 kind="dhcp", subject=tname))
         return rc
+
+    # ------------------------------------------------------------ PPPoE (#643)
+    #
+    # A WAN that dials its address by PPPoE. pppoeclient.py has the shape and
+    # the measurements; these are the readings and the writes.
+
+    def device_pppoe_clients(self) -> dict:
+        """
+        The dataplane's PPPoE clients (#643), {wan: {"ifname", "pair",
+        "up", "session", "peer"}} as pppoeclient.parse_show() reads `show
+        bpa pppoe-client` - the screen and not the dump, so the host's
+        watcher reads it with no binary API connection of its own, as it
+        reads the leases. {} when it cannot be asked.
+        """
+        rc, out = self.dp.run("show bpa pppoe-client")
+        if rc != 0:
+            return {}
+        return pppoeclient.parse_show(out)
+
+    def pppoe_links(self, wans, now=None) -> dict:
+        """{wan: pppoeclient.merge_state()} for each of `wans`, from what the
+        pppoe-client container wrote (pppoeclient.STATE_DIR)."""
+        now = time.time() if now is None else now
+        out = {}
+        for wan in sorted(wans):
+            got = []
+            for ext in ("state", "ipcp"):
+                try:
+                    with open(os.path.join(pppoeclient.STATE_DIR,
+                                           f"{wan}.{ext}")) as f:
+                        data = json.load(f)
+                except (OSError, ValueError):
+                    data = {}
+                got.append(data if isinstance(data, dict) else {})
+            out[wan] = pppoeclient.merge_state(got[0], got[1], now)
+        return out
+
+    def wan_addresses(self, have=None) -> dict:
+        """
+        The dataplane's addresses per interface (device_addresses), with
+        each WAN that dials by PPPoE given its session interface's (#643):
+        a tunnel whose source follows the WAN follows the address the
+        session gave, which is on pppoe-client<n> and not on the WAN.
+        """
+        have = self.device_addresses() if have is None else have
+        clients = self.device_pppoe_clients()
+        out = dict(have)
+        for wan, c in clients.items():
+            out[wan] = list(have.get(c["ifname"], []))
+        return out
+
+    def set_pppoe_client(self, ifname, target, on) -> bool:
+        """
+        The session interface of WAN `ifname` made (`on`) or removed (#643):
+        bpa_pppoe_client_add_del with the WAN's Linux pair, where pppd
+        dials; the interface up, IPv6 on it (a concentrator's IPv6 over the
+        session was dropped as ip6-not-enabled, measured), the MSS of
+        handshakes through it clamped to pppoeclient.MSS, and its own pair
+        into Linux - a TUN, as a tunnel's: it has no link layer - so FRR
+        and the box's own traffic route through it. Removed, its pair goes
+        first: the dataplane will not delete an interface Linux still
+        mirrors. Already there, or already gone, is the state asked for.
+        """
+        wan = self.api.interface_index(ifname)
+        if wan is None:
+            return self._missing(ifname) if on else True
+        have = self.device_pppoe_clients().get(ifname)
+        if not on:
+            if have is None:
+                return True
+            self.set_lcp_pair(have["ifname"], "", False)
+            r = self.api_call("bpa_pppoe_client_add_del",
+                              {"is_add": False, "wan": wan, "tap": 0})
+            if r.state != vppapi.OK and getattr(r, "retval", 0) != -6:
+                self.err_dataplane(f"interface {ifname}: PPPoE: {r.reason}")
+                return False
+            return True
+        rc, out = self.dp.run("show lcp")
+        tapname = ""
+        for line in (out or "").splitlines() if rc == 0 else []:
+            w = line.split()
+            if len(w) >= 6 and w[0] == "itf-pair:" and w[2] == ifname:
+                tapname = w[3]
+        tap = self.api.interface_index(tapname) if tapname else None
+        if tap is None:
+            # The name in the prose, which folds: a verdict row with an
+            # interface's name in it has no widest to fit 79 columns to.
+            self.err_prose("a WAN with no Linux pair to dial on",
+                           f"{ifname}: pppd dials on the WAN's Linux end, "
+                           "and the dataplane has none for it")
+            return False
+        r = self.api_call("bpa_pppoe_client_add_del",
+                          {"is_add": True, "wan": wan, "tap": tap})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"interface {ifname}: PPPoE: {r.reason}")
+            return False
+        self.forget_reads()
+        sif = self.device_pppoe_clients().get(ifname, {}).get("ifname")
+        if not sif:
+            # The names in the prose (a verdict row with one has no widest).
+            self.err_prose("the dataplane made no PPPoE session interface",
+                           f"{ifname}: bpa_pppoe_client_add_del answered, and "
+                           "show bpa pppoe-client lists none for it")
+            return False
+        if not self.set_admin(sif, True):
+            return False
+        idx = self.api.interface_index(sif)
+        r = self.api_call("sw_interface_ip6_enable_disable",
+                          {"sw_if_index": idx, "enable": True})
+        if r.state != vppapi.OK and getattr(r, "retval", 0) \
+                != VNET_VALUE_EXIST:
+            self.err_prose("the PPPoE session interface refused IPv6",
+                           f"{sif}: {r.reason}")
+            return False
+        # And never a router advertisement toward the ISP, the box's rule
+        # on every port nobody asked to advertise. Best effort: on a
+        # point-to-point interface VPP may have no neighbour discovery to
+        # suppress (-62 on a tunnel, set_address() says), which is the
+        # same outcome.
+        self.api_call("sw_interface_ip6nd_ra_config", {
+            "sw_if_index": idx, "suppress": 1, "is_no": False, "managed": 0,
+            "other": 0, "ll_option": 0, "send_unicast": 0, "cease": 0,
+            "default_router": 0, "max_interval": 0, "min_interval": 0,
+            "lifetime": 0, "initial_count": 0, "initial_interval": 0})
+        if not self.set_tcp_mss(sif, pppoeclient.MSS):
+            return False
+        pairs = self.device_linux_names()
+        if sif not in pairs and not self.set_lcp_pair(sif, sif, True):
+            return False
+        return True
+
+    def write_pppoe_client(self, target) -> bool:
+        """
+        What the pppoe-client container reads, from `target` (#643): each
+        dialling WAN's pppd options, on its Linux end, and the credentials
+        (mode 0600, never on a command line); a WAN that no longer dials
+        has its file taken away. And the record the running configuration
+        reads the statements back from. Under the configuration's umask.
+        """
+        held = target.pppoe_client
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            os.makedirs(pppoeclient.CONF_DIR, exist_ok=True)
+            for name in os.listdir(pppoeclient.CONF_DIR):
+                if name.endswith(".options") and name[:-8] not in held:
+                    os.unlink(os.path.join(pppoeclient.CONF_DIR, name))
+            for wan, h in sorted(held.items()):
+                dev = target.linux_names.get(wan, wan)
+                text = pppoeclient.options_text(wan, dev, h)
+                path = os.path.join(pppoeclient.CONF_DIR, f"{wan}.options")
+                try:
+                    with open(path) as f:
+                        if f.read() == text:
+                            continue
+                except OSError:
+                    pass
+                with open(path + ".new", "w") as f:
+                    f.write(text)
+                os.replace(path + ".new", path)
+            path = os.path.join(pppoeclient.CONF_DIR, pppoeclient.SECRETS)
+            fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                         0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(pppoeclient.secrets_text(held))
+            os.chmod(path + ".new", 0o600)
+            os.replace(path + ".new", path)
+            with open(pppoeclient.RECORD_PATH + ".new", "w") as f:
+                f.write(pppoeclient.record_text(held))
+            os.replace(pppoeclient.RECORD_PATH + ".new",
+                       pppoeclient.RECORD_PATH)
+        except OSError as e:
+            self.err_prose("the PPPoE client's files could not be written",
+                           f"{e.filename or pppoeclient.CONF_DIR}: "
+                           f"{e.strerror or e}")
+            return False
+        finally:
+            os.umask(old_umask)
+        return True
+
+    def apply_pppoe_client(self, target) -> bool:
+        """
+        The pppoe-client container told what dials (#643): its files
+        written (write_pppoe_client), then the host asked to start it when a
+        WAN dials and it is not running, or to stop it when none does. A
+        changed password or service needs nothing more: the daemon in it
+        reads its directory every second and starts that WAN's pppd again.
+        At boot a container that cannot start is a warning (#593's rule).
+        """
+        if not self.write_pppoe_client(target):
+            return False
+        pc_verb = "apply" if target.pppoe_client else "stop"
+        rc, out = self.host_run([pppoeclient.CTL, pc_verb])
+        said = " ".join(out.split())
+        self.record_settings("PPPoE client", rc == 0, said)
+        if rc != 0:
+            if self.booting:
+                print(f"warning: pppoe client: the container did not start: "
+                      f"{said}")
+                return True
+            self.err_prose("pppoe client: the pppoe-client container did "
+                           "not " + ("start" if pc_verb == "apply" else "stop"),
+                           said or "the host did not say why")
+            return False
+        if pc_verb == "apply" and said == "started":
+            print("pppoe client: started")
+        return True
+
+    def read_pppoe_client_config(self, cfg, clients=None):
+        """
+        Into `cfg` (a running configuration being read): the WANs the
+        dataplane has a PPPoE client on (#643), with what the commit kept of
+        each - the credentials, the service, the distance - and every
+        session interface taken back out of the interfaces: pppoe-client<n>
+        is the WAN's, made by the commit, and saved as a block of its own it
+        would be typed at the next boot before the WAN that makes it.
+        """
+        clients = self.device_pppoe_clients() if clients is None \
+            else clients
+        kept = pppoeclient.read_record() if clients else {}
+        cfg.pppoe_client = {}
+        for wan in clients:
+            held = new_pppoe_client()
+            held.update(kept.get(wan) or {})
+            cfg.pppoe_client[wan] = held
+        for name in list(cfg.interface_names()):
+            if pppoeclient.is_session_ifname(name):
+                cfg.forget_interface(name)
+
+    def pppoe_sync(self) -> int:
+        """
+        `prismash --pppoe-sync` (#643), run by the host's watcher in a
+        process of its own when what the pppoe-client container says moved:
+        the dataplane made to hold it - each session given (or taken away),
+        the session's address put on pppoe-client<n> in place of the last -
+        then FRR's default routes and the resolvers made what the sessions
+        say, and the tunnels whose source follows a WAN made again from its
+        new address. 0 when everything was done.
+        """
+        kept = wan.read_wan()
+        wans = set(kept["pppoe"])
+        if not wans:
+            return 0
+        links = self.pppoe_links(wans)
+        dp = self.device_pppoe_clients()
+        rc = 0
+        for act in pppoeclient.sync_actions(wans, links, dp,
+                                            self.device_addresses()):
+            verb, wan_name, ifname = act[0], act[1], act[2]
+            idx = self.api.interface_index(ifname)
+            if idx is None:
+                rc = 1
+                continue
+            if verb == "admin":
+                if not self.set_admin(ifname, act[3]):
+                    rc = 1
+                continue
+            if verb in ("up", "down"):
+                r = self.api_call("bpa_pppoe_client_session_set", {
+                    "sw_if_index": idx, "up": verb == "up",
+                    "session_id": act[3] if verb == "up" else 0,
+                    "peer": act[4] if verb == "up" else "00:00:00:00:00:00"})
+                if r.state != vppapi.OK:
+                    print(f"pppoe-sync: {wan_name}: session {verb}: "
+                          f"{r.reason}", file=sys.stderr)
+                    rc = 1
+                continue
+            if not self.set_address(ifname, act[3], verb == "addr_add"):
+                rc = 1
+        self.forget_reads()
+        self.wan_sync()
+        leases = self.device_dhcp() if kept["dhcp"] else {}
+        self.wan_dns(leases, kept["dhcp"])
+        if kept["sources"]:
+            rc |= self.follow_wan()
+        return rc
+
+    # not a unit: it starts the product itself as a process
+    # (`prismash --pppoe-sync`); pppoe_sync() is held by
+    # test/test_prismash_units.py and the process by lab/pppoe-client.sh.
+    def pppoe_sync_detached(self) -> int:
+        """`prismash --pppoe-sync` in a process of its own (#643), for
+        follow_wan_detached()'s reasons. Its exit status."""
+        try:
+            p = subprocess.run([sys.executable, os.path.abspath(__file__),
+                                "--pppoe-sync"], capture_output=True,
+                               text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return 1
+        if p.returncode != 0:
+            print(f"watch-events: the PPPoE sync failed: "
+                  f"{(p.stdout + p.stderr).strip()[-300:]}", file=sys.stderr)
+        return p.returncode
+
+    def pppoe_client_data(self, name=""):
+        """
+        Each WAN that dials by PPPoE (#643), as `show pppoe client` and the
+        API show it: the link as the container says it
+        (pppoeclient.merge_state), the session the dataplane carries, its
+        default route's distance and whether it is the preferred default
+        among the sessions and the leases, the last failure pppd gave, and
+        the tunnels whose source follows the WAN. Sorted by name; `name`
+        keeps one.
+        """
+        kept = wan.read_wan()
+        rec = pppoeclient.read_record()
+        dp = self.device_pppoe_clients()
+        wans = sorted(set(kept["pppoe"]) | set(dp))
+        if name:
+            wans = [w for w in wans if w == name]
+        if not wans:
+            return []
+        links = self.pppoe_links(wans)
+        now = time.time()
+        dist = {w: int(kept["pppoe"].get(w) or PPPOE_DISTANCE_DEFAULT)
+                for w in wans}
+        # The preferred default: the lowest distance of every way out that
+        # has one now - a session up and a lease bound alike.
+        ways = [(dist[w], w) for w in wans
+                if links[w]["phase"] == "up" and (dp.get(w) or {}).get("up")]
+        for n, v in wan.bound(self.device_dhcp()).items():
+            if v.get("router") and n in kept["dhcp"]:
+                ways.append((dhcp_distance(kept["dhcp"], n), n))
+        best = min(ways)[1] if ways else ""
+        rows = []
+        for w in wans:
+            link, d, h = links[w], dp.get(w) or {}, rec.get(w) or {}
+            up = link["phase"] == "up" and bool(d.get("up"))
+            state = link["phase"]
+            if link["phase"] == "up" and not d.get("up"):
+                state = "dialling"
+            rows.append({
+                "interface": w, "state": state,
+                "session_id": int(link["session"]) if up else 0,
+                "concentrator": link["concentrator"] if up else "",
+                "address": link["local"] if up else "",
+                "peer": link["remote"] if up else "",
+                "dns": list(link["dns"]) if up else [],
+                "uptime_seconds": int(now - link["since"])
+                if up and link["since"] else 0,
+                "session_interface": d.get("ifname", ""),
+                "distance": dist[w], "preferred": w == best,
+                "username": h.get("user", ""),
+                "service": h.get("service", ""),
+                "last_failure": link["reason"],
+                "last_failure_seconds": int(now - link["reason_at"])
+                if link["reason"] and link["reason_at"] else -1,
+                "followed_by": sorted(t for t, i in kept["sources"].items()
+                                      if i == w)})
+        return rows
+
+    def show_pppoe_client(self, args):
+        """`show pppoe client [<interface>]` (#643): pppoe_client_data(), by
+        pppoeclient.client_rows()."""
+        rows = self.pppoe_client_data(args[0] if args else "")
+        if not rows:
+            print("  no interface dials by PPPoE"
+                  + (f": {args[0]} does not" if args else ""))
+            return
+        for i, r in enumerate(rows):
+            if i:
+                print()
+            for line in pppoeclient.client_rows(r):
+                print(line)
 
     def device_ra_enabled(self) -> set:
         """
@@ -14196,7 +14668,10 @@ class Shell:
         a TUN for anything else would lose IS-IS, which runs on the link
         layer (set_lcp_pair()).
         """
-        return "LCP_API_ITF_HOST_TUN" if _is_tunnel(ifname) else \
+        # A PPPoE session's interface too (#643): point to point, no link
+        # layer, as a tunnel.
+        return "LCP_API_ITF_HOST_TUN" if _is_tunnel(ifname) \
+            or pppoeclient.is_session_ifname(ifname) else \
             "LCP_API_ITF_HOST_TAP"
 
     def set_lcp_pair(self, ifname, host_name, is_add=True):
@@ -15197,6 +15672,7 @@ class Shell:
                 named |= set(target.urpf)
                 named |= set(target.addresses)
                 named |= set(target.dhcp)
+                named |= set(target.pppoe_client)
                 named |= set(target.descriptions)
                 named |= set(target.admin_down)
                 # And the interface a virtual router sits on, which was the
@@ -16736,6 +17212,11 @@ class Shell:
         for ifname in d.get("dhcp_del", []):
             if not self.set_dhcp_client(ifname, False):
                 return False
+        # PPPoE clients removed (#643), for the same reason, and before the
+        # WAN's own pair can go: the session interface names it.
+        for ifname in d.get("pppoe_client_del", []):
+            if not self.set_pppoe_client(ifname, target, False):
+                return False
         vrfdev = bool(target.vrf_devices or running.vrf_devices)
         if vrfdev and not self.make_vrf_devices(d, target, running):
             return False
@@ -16778,6 +17259,12 @@ class Shell:
         # (wan_tick) is what installs its route and follows its address.
         for ifname in d.get("dhcp_add", {}):
             if not self.set_dhcp_client(ifname, True):
+                return False
+        # PPPoE clients added (#643), once the WAN's pair is there: pppd
+        # dials on it, and the session comes seconds later - the host's
+        # watcher hands it to the dataplane (pppoe_tick).
+        for ifname in d.get("pppoe_client_add", []):
+            if not self.set_pppoe_client(ifname, target, True):
                 return False
 
         # Read once, for set_address() to consult while it applies addresses.
@@ -17056,11 +17543,17 @@ class Shell:
         # distances just committed, now rather than at the watcher's next
         # pass: a distance changed is a preference changed.
         if d.get("dhcp_changed") or d.get("tunnel_sources_changed") \
+                or d.get("pppoe_client_changed") \
                 or (target.dhcp and (d["vrf_set"] or d.get("vrfdev_add")
                                      or d.get("vrfdev_del"))):
             if not self.write_wan_config(target):
                 return False
-        if d.get("dhcp_changed"):
+        # The PPPoE client's container told what dials (#643): its files,
+        # and started or stopped.
+        if d.get("pppoe_client_changed"):
+            if not self.apply_pppoe_client(target):
+                return False
+        if d.get("dhcp_changed") or d.get("pppoe_client_changed"):
             self.wan_sync(target)
         # The prober's file (#630): which tunnels it answers STAMP on and
         # which paths it measures, after FRR took the PQ-IN hook.
@@ -21285,7 +21778,11 @@ class Shell:
         # here by the rule a saved file is read with.
         # PPPoE (#597), as pppoe_rewrite made it of what was typed under
         # `pppoe`: checked here by the rule a saved file is read with.
-        if _lvl == pppoe_mod.PPPOE_HIERARCHY:
+        # Not inside an interface: there `pppoe ...` is the WAN's own PPPoE
+        # client (#643), read with the interface's statements below.
+        _in_iface = bool(self.frr_ctx
+                         and self.frr_ctx[-1].startswith("interface "))
+        if _lvl == pppoe_mod.PPPOE_HIERARCHY and not _in_iface:
             if not self.require(CAP_ALL, "pppoe"):
                 return True
             why = pppoe_mod.stage(self.candidate.pppoe, w)
@@ -21687,10 +22184,14 @@ class Shell:
         # A lease (#631): config.dhcp_statement(), the reader a saved file
         # goes through. Before the addresses, whose branch would take
         # `dhcp` for a prefix and refuse it as one.
-        # A PPPoE client (#631): taken, so `commit check` can say why the
-        # box refuses it (config.PPPOE_CLIENT_WHY carries the measurement).
+        # A WAN that dials by PPPoE (#643), the same way: before the
+        # addresses, whose branch would take `pppoe` for a prefix.
         if iface and is_pppoe_client_statement(w):
-            pppoe_client_statement(self.candidate.pppoe_client, iface, w)
+            # #643: config.pppoe_client_statement(), the file's reader too.
+            why = pppoe_client_statement(self.candidate.pppoe_client, iface,
+                                         w)
+            if why:
+                self.err_prose("pppoe: not taken", why)
             return True
         if iface and is_dhcp_statement(w):
             why = dhcp_statement(self.candidate.dhcp, iface, w)
@@ -25987,6 +26488,19 @@ class Shell:
                       f"{lease['expires_in']} s")
             else:
                 print("    dhcp        asking: no lease")
+        # Its PPPoE session (#643), on the same screen for the same reason:
+        # the address the WAN routes by is on its session interface.
+        if name in wan.read_wan()["pppoe"]:
+            for r in self.pppoe_client_data(name):
+                if r["state"] == "up":
+                    print(f"    pppoe       {r['address']} on "
+                          f"{r['session_interface']}, session "
+                          f"{r['session_id']}, up for "
+                          f"{pppoeclient.uptime_text(r['uptime_seconds'])}")
+                else:
+                    print("    pppoe       "
+                          + pppoeclient.PHASE_WORDS.get(r["state"],
+                                                        r["state"]))
         # A tunnel's kind and ends (#626), its being unencrypted included.
         if _is_tunnel(name):
             t = self.device_tunnels().get(name)
@@ -29171,8 +29685,11 @@ class Shell:
         if args == ["summary"]:
             self.show_pppoe_summary(self.pppoe_summary_facts())
             return
+        if args[:1] == ["client"] and len(args) <= 2:
+            self.show_pppoe_client(args[1:])
+            return
         self.err("usage: show pppoe sessions | session <id> | summary | "
-                 "history")
+                 "history | client")
 
     def show_pppoe_history(self, words):
         """
@@ -31940,6 +32457,11 @@ def main():
     if args and args[0] == "--follow-wan":
         sh.booting = True
         return sh.follow_wan()
+    # A WAN's PPPoE session handed to the dataplane, its route to FRR
+    # (#643): run by the watcher in a process of its own, and by a lab.
+    if args and args[0] == "--pppoe-sync":
+        sh.booting = True
+        return sh.pppoe_sync()
 
     if args and args[0] == "--watch-events":
         once = args[1:2] == ["once"]

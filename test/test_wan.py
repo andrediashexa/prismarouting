@@ -157,6 +157,19 @@ check(W._addr("192.0.2.1") and not W._addr("224.0.0.1")
 t = W.resolv_text("w1", ["192.0.2.53"])
 check(t.startswith("# Written by Prisma Routing from the DHCP lease on w1.")
       and t.endswith("nameserver 192.0.2.53\n"), "resolv_text")
+check(W.resolv_text("w1", ["1.1.1.1"], True).startswith(
+    "# Written by Prisma Routing from the PPPoE session on w1."),
+    "resolv_text: a session's (#643)")
+# A lease's candidates and a session's, one choice (#643). Mutation shown
+# red: the leases' candidates only.
+lc = W.lease_resolvers(ls, {"w1": 10, "w2": 20}, 254)
+check(lc == [(10, "w1", ["192.0.2.53"]),
+             (20, "w2", ["198.51.100.53", "0.0.0.0", "8.8.8.8", "9.9.9.9",
+                         "1.1.1.1"])], "lease_resolvers")
+check(W.preferred_resolvers(lc + [(5, "ens19", ["100.64.0.53"])])
+      == ("ens19", ["100.64.0.53"]), "a session at 5 beats a lease at 10")
+check(W.preferred_resolvers([(5, "x", ["x"])]) == ("", []),
+      "no address among them: none")
 
 print("\n=== lease_events, settle_events, event_text ===")
 # Mutations shown red: a lost lease said as a change; a loss said at once;
@@ -236,11 +249,16 @@ with open(p, "w") as f:
                        {"w1": 0, "w2": 7, "x": 9}, {7: "red"}))
 got = W.read_wan(p)
 check(got == {"dhcp": {"w1": 10, "w2": 0}, "sources": {"tun0": "w1"},
-              "tables": {"w2": 7}, "vrf_names": {7: "red"}},
+              "tables": {"w2": 7}, "vrf_names": {7: "red"}, "pppoe": {}},
       "what is written is what is read; table 0 and a stranger left out")
 check(W.read_wan(os.path.join(d, "none")) == {"dhcp": {}, "sources": {},
-                                               "tables": {}, "vrf_names": {}},
+                                               "tables": {}, "vrf_names": {},
+                                               "pppoe": {}},
       "no file, nothing")
+with open(p, "w") as f:
+    f.write(W.wan_text({}, {}, pppoe={"ens19": 10, "ens20": 0}))
+check(W.read_wan(p)["pppoe"] == {"ens19": 10, "ens20": 0},
+      "the WANs that dial by PPPoE (#643), with their distances")
 with open(p, "w") as f:
     f.write("[1, 2]")
 check(W.read_wan(p)["dhcp"] == {}, "a file that is not ours, nothing")
@@ -408,24 +426,6 @@ d3 = C.Config.parse("interface w1\n vrf 7\n ipv4 address dhcp\n exit\n")
 delta = d2.delta_to(d3)
 check(delta["dhcp_del"] == ["w1"] and delta["dhcp_add"] == {"w1": 0},
       "a client whose interface moves table: off before, on after")
-
-print("\n=== config: a PPPoE client, refused with the measurement ===")
-# Mutation shown red: `no ipv4 address pppoe` leaving it in.
-pc = set()
-check(C.is_pppoe_client_statement(["ipv4", "address", "pppoe"])
-      and C.is_pppoe_client_statement(["no", "ipv4", "address", "pppoe"])
-      and not C.is_pppoe_client_statement(["ipv4", "address", "dhcp"]),
-      "is_pppoe_client_statement")
-C.pppoe_client_statement(pc, "w1", ["ipv4", "address", "pppoe"])
-C.pppoe_client_statement(pc, "w2", ["ipv4", "address", "pppoe"])
-C.pppoe_client_statement(pc, "w2", ["no", "ipv4", "address", "pppoe"])
-check(pc == {"w1"}, "pppoe_client_statement: in, and out with no")
-cp = C.Config.parse("interface w1\n ipv4 address pppoe\n exit\n")
-errs = C.pppoe_client_errors(cp)
-check(not cp.unknown and errs == [("ipv4 address pppoe is refused",
-                                   "interface w1: " + C.PPPOE_CLIENT_WHY)]
-      and " ipv4 address pppoe" in cp.text(),
-      "pppoe_client_errors: a file reads it, the check refuses it, saying why")
 
 print("\n=== config: a source not resolved yet ===")
 # Mutation shown red: one placeholder for every tunnel (the dataplane's -79).

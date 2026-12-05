@@ -272,6 +272,15 @@ fi
 env DESTDIR="$DESTDIR" PRISMA_VERSION_STAMP="$STAMP" \
     sh "$ART/appliance/install.sh" || exit $?
 
+# A WAN THAT DIALS BY PPPoE (#643): the pppoe-client container's lifecycle,
+# started by the VTY's commit through the doors and at boot by
+# prisma-routing-containers.service when a WAN dials - prisma-bng's shape.
+# HERE AND NOT IN install.sh, which is the medium's too and a patch may not
+# change (0.157.5's first gate refused it there); the medium's install.sh
+# takes the same line at the next release that builds one.
+install -D -m 0755 "$ART/appliance/prisma-pppoe-client" \
+    "$DESTDIR/usr/lib/prisma-routing/prisma-pppoe-client" || exit $?
+
 # SNMP (#608): the product's subtree is ONE registration now. The release
 # before registered prTransceiver (.20) and prSensorThresholdTable (.21) on
 # lines of their own, nested under it, and net-snmp 5.9.3 sends a GET under a

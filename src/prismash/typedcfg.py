@@ -92,7 +92,24 @@ def interface_typed(cfg, name):
         # #631: `ipv4 address dhcp`, and its distance (0: no statement).
         "ipv4_dhcp": name in getattr(cfg, "dhcp", {}),
         "dhcp_distance": int(getattr(cfg, "dhcp", {}).get(name) or 0),
+        # #643: `ipv4 address pppoe` and its statements. The password is
+        # WRITE-ONLY: never read back here, only whether one is held.
+        **pppoe_client_typed(getattr(cfg, "pppoe_client", {}).get(name)),
     }
+
+
+def pppoe_client_typed(held):
+    """An interface's PPPoE client (#643) as fields, `held` its
+    config.new_pppoe_client() (None when it does not dial). Never the
+    password: pppoe_password is always empty, pppoe_password_set says."""
+    dials = held is not None
+    held = held or {}
+    return {"ipv4_pppoe": dials,
+            "pppoe_username": held.get("user", ""),
+            "pppoe_password": "",
+            "pppoe_password_set": bool(held.get("password")),
+            "pppoe_service_name": held.get("service", ""),
+            "pppoe_distance": int(held.get("distance") or 0)}
 
 
 def interfaces_typed(cfg):
@@ -1211,6 +1228,8 @@ _WG_SECRET = re.compile(
     r"^(\s*(?:no\s+)?tunnel\s+(?:wireguard\s+(?:private|preshared)|"
     r"ipsec\s+preshared)-key)\s+\S.*$")
 #: (#628) The same expression masks an IPsec tunnel's preshared key.
+#: (#643) A WAN's PPPoE password, write-only the same way.
+_PPPOE_SECRET = re.compile(r"^(\s*(?:no\s+)?pppoe\s+password)\s+\S.*$")
 
 
 def shown_lines(lines):
@@ -1220,8 +1239,10 @@ def shown_lines(lines):
     real lines. A RADIUS secret and a PPPoE local user's password the same
     way (#607), by the rule `show running-config` blanks them with."""
     return aaa_mod.redact(pppoe_mod.redact(
-        [_WG_SECRET.sub(r"\1 <set, not shown>",
-                        _SECRET.sub(r"\1 <set, not shown>", ln))
+        [_PPPOE_SECRET.sub(r"\1 <set, not shown>",
+                           _WG_SECRET.sub(r"\1 <set, not shown>",
+                                          _SECRET.sub(r"\1 <set, not shown>",
+                                                      ln)))
          for ln in lines]))
 
 
@@ -2309,7 +2330,9 @@ def box_owned_lines(cfg):
 INTERFACE_FIELDS = ("linux_name", "mac_address", "router_advertisements",
                     "pref64",
                     "vrf", "vlan", "description", "ipv4", "ipv4_dhcp",
-                    "dhcp_distance", "ipv6", "shutdown",
+                    "dhcp_distance", "ipv4_pppoe", "pppoe_username",
+                    "pppoe_password", "pppoe_service_name", "pppoe_distance",
+                    "ipv6", "shutdown",
                     "mtu", "tcp_mss", "urpf", "cgnat_role")
 
 #: Pool fields a typed edit may set, in the order their lines go.
@@ -2370,6 +2393,14 @@ def interface_lines(current, desired, fields=()):
                         if desired.get("vlan_inner") else ""))
             continue
         want, now = desired.get(f), cur[f]
+        # A PPPoE statement means nothing on an interface that does not
+        # dial (#643): `no ipv4 address pppoe` took them all already.
+        if f.startswith("pppoe_") and not desired.get(
+                "ipv4_pppoe", cur["ipv4_pppoe"]):
+            continue
+        # The password is write-only: empty keeps the one held.
+        if f == "pppoe_password" and not want:
+            continue
         if f in ("ipv4", "ipv6"):
             out += _list_lines(f"{f} address", now, list(want or []))
             continue
@@ -2393,6 +2424,19 @@ def interface_lines(current, desired, fields=()):
         elif f == "dhcp_distance":
             out.append(f"dhcp default-route distance {int(want)}" if want
                        else "no dhcp default-route distance")
+        elif f == "ipv4_pppoe":
+            out.append("ipv4 address pppoe" if want
+                       else "no ipv4 address pppoe")
+        elif f == "pppoe_distance":
+            out.append(f"pppoe default-route distance {int(want)}" if want
+                       else "no pppoe default-route distance")
+        elif f in ("pppoe_username", "pppoe_password",
+                   "pppoe_service_name"):
+            word = {"pppoe_username": "username",
+                    "pppoe_password": "password",
+                    "pppoe_service_name": "service-name"}[f]
+            out.append(f"pppoe {word} {want}" if want
+                       else f"no pppoe {word}")
         else:
             word = {"linux_name": "linux-name", "mac_address": "mac-address",
                     "cgnat_role": "cgnat"}.get(f, f)
@@ -2407,7 +2451,7 @@ def interface_typed_blank(name):
             "vrf": 0, "linux_name": "", "vlan_outer": 0, "vlan_inner": 0,
             "mac_address": "", "urpf": "", "router_advertisements": False,
             "pref64": [], "tcp_mss": 0, "ipv4_dhcp": False,
-            "dhcp_distance": 0}
+            "dhcp_distance": 0, **pppoe_client_typed(None)}
 
 
 def pool_typed_blank(name):

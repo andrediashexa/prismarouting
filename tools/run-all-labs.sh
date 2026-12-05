@@ -335,7 +335,8 @@ OFF_MODES="audit:off backplane:off policy:off policy-a:off policy-b:off policy-c
            show-log:off show-log-watch:off transceiver:off default-mtu:off
            system-logging:off mgmt-vrf:off vty-ssh:off tuning-advice:off
            pppoe:off tunnel:off wireguard:off ipsec:off sdwan-hubs:off
-           branch-wan:off sdwan-quality:off sdwan-steer:off"
+           branch-wan:off sdwan-quality:off sdwan-steer:off
+           pppoe-client:off"
 
 # What a lab is given for its off run, or nothing when it has none.
 #
@@ -375,6 +376,7 @@ sdwan-ike:a measurement and not a pass or fail: VPP's ikev2 plugin against stron
 sdwan-sswan:a measurement and not a pass or fail: strongSwan driving a route-based tunnel in VPP, through VPP's own adapter and through this product's glue, row by row, for docs/sdwan.md (#628), about forty minutes. Run it deliberately: sh tools/lab.sh sdwan-sswan
 ipsec-chr:a measurement and not a pass or fail: the product's IPsec against MikroTik RouterOS 7 (CHR, downloaded from mikrotik.com into /var/cache/prisma/sdwan), for docs/sdwan.md 2.2 (#628), about twenty minutes. Run it deliberately: sh tools/lab.sh ipsec-chr
 wan-pppoe-study:a measurement and not a pass or fail: a PPPoE client (pppd and rp-pppoe) on a WAN's linux_cp pair against the dataplane's pppoe plugin, three ways, for docs/sdwan.md 2.3 (#631). Run it deliberately: sh tools/lab.sh wan-pppoe-study
+wan-pppoe-client-study:a measurement and not a pass or fail: a PPPoE client's data path in the dataplane - VPP's own session object, then this product's pppoe-client interface and the guard's dispatch - for docs/sdwan.md 2.5 (#643). Run it deliberately: sh tools/lab.sh wan-pppoe-client-study
 sdwan-chr:a measurement and not a pass or fail: VPP against MikroTik RouterOS 7 (CHR, downloaded from mikrotik.com into /var/cache/prisma/sdwan), for docs/sdwan.md (#625), about twenty-five minutes. Run it deliberately: sh tools/lab.sh sdwan-chr
 sdwan-routing:a measurement and not a pass or fail: BGP, BFD and OSPF over each tunnel type through linux_cp, underlay in table 0 and in a VRF, for docs/sdwan.md (#625). Run it deliberately: sh tools/lab.sh sdwan-routing
 sdwan-cgnat:a measurement and not a pass or fail: what the CGNAT on the WAN does to a tunnel and to the traffic inside it, for docs/sdwan.md (#625). Run it deliberately: sh tools/lab.sh sdwan-cgnat
@@ -430,6 +432,7 @@ bng:apt-get for five -dev packages, and a git clone of accel-ppp-ng from GitHub,
 pref64:apt-get for tayga, the CLAT's translator, on every run
 api-grpc:apt-get for traceroute and mtr-tiny, the probes the API streams (#558 phase 7), on every run
 prune-images:apt-get for docker.io, a dockerd of the lab's own to prune against (#569), on every run
+pppoe-client:apt-get for ppp, pppoe and accel-ppp-ng's build packages and a git clone of accel-ppp-ng, on the first run only: kept in /var/cache/prisma/sdwan (#643)
 "
 # No pipe into `while`: that runs in a subshell and the list would come back
 # empty, which is this section saying nothing on a run that needs the network.

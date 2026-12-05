@@ -54,6 +54,9 @@ DNS_MAX = 3
 #: that one says `dns server` owns the file, which the running configuration
 #: reads back as statements, and a lease's resolvers are not statements.
 DNS_LEASED = "# Written by Prisma Routing from the DHCP lease on {iface}."
+#: The same for a PPPoE session's resolvers (#643): the box's own line, so
+#: that the file is still told from one `dns server` owns.
+DNS_SESSION = "# Written by Prisma Routing from the PPPoE session on {iface}."
 
 #: A follow that failed is run again after this many seconds, not in a
 #: loop (follow_trigger).
@@ -255,15 +258,34 @@ def dns_servers(leases: dict, dhcp: dict, default_distance: int):
     whose default route is preferred - the lowest distance, the name
     breaking a tie - among those that handed any; ("", []) when none did.
     """
+    return preferred_resolvers(lease_resolvers(leases, dhcp,
+                                               default_distance))
+
+
+def preferred_resolvers(candidates):
+    """
+    (interface, [resolvers]) of the preferred of `candidates` - [(distance,
+    interface, [resolvers])], a lease's (dns_servers) and a PPPoE session's
+    (#643) alike: the lowest distance, the name breaking a tie; ("", [])
+    when none has any.
+    """
     best = None
-    for name in sorted(bound(leases)):
-        servers = [s for s in leases[name].get("dns", []) if _addr(s)]
-        if name not in dhcp or not servers:
+    for dist, name, servers in candidates:
+        servers = [s for s in servers if _addr(s)]
+        if not servers:
             continue
-        key = (int(dhcp.get(name) or default_distance), name)
+        key = (int(dist), name)
         if best is None or key < best[0]:
             best = (key, name, servers[:DNS_MAX])
     return ("", []) if best is None else (best[1], best[2])
+
+
+def lease_resolvers(leases: dict, dhcp: dict, default_distance: int) -> list:
+    """[(distance, interface, [resolvers])] of each bound lease of an
+    interface still configured for DHCP: dns_servers()' candidates."""
+    return [(int(dhcp.get(n) or default_distance), n,
+             list(leases[n].get("dns", [])))
+            for n in sorted(bound(leases)) if n in dhcp]
 
 
 def _addr(text: str) -> bool:
@@ -275,10 +297,11 @@ def _addr(text: str) -> bool:
     return not (ip.is_unspecified or ip.is_multicast)
 
 
-def resolv_text(iface: str, servers) -> str:
-    """The resolv.conf a lease's resolvers make."""
-    return "\n".join([DNS_LEASED.format(iface=iface)]
-                     + [f"nameserver {s}" for s in servers]) + "\n"
+def resolv_text(iface: str, servers, session=False) -> str:
+    """The resolv.conf a lease's resolvers make - or, `session`, a PPPoE
+    session's (#643)."""
+    head = (DNS_SESSION if session else DNS_LEASED).format(iface=iface)
+    return "\n".join([head] + [f"nameserver {s}" for s in servers]) + "\n"
 
 
 def lease_events(before: dict, after: dict) -> list:
@@ -415,7 +438,7 @@ def read_wan(path=None) -> dict:
     if not isinstance(data, dict):
         data = {}
     out = {}
-    for k in ("dhcp", "sources", "tables", "vrf_names"):
+    for k in ("dhcp", "sources", "tables", "vrf_names", "pppoe"):
         v = data.get(k)
         out[k] = dict(v) if isinstance(v, dict) else {}
     from system import is_number
@@ -423,19 +446,25 @@ def read_wan(path=None) -> dict:
                      if is_number(str(v))}
     out["vrf_names"] = {int(k): v for k, v in out["vrf_names"].items()
                         if is_number(str(k))}
+    out["pppoe"] = {k: int(v) for k, v in out["pppoe"].items()
+                    if is_number(str(v))}
     return out
 
 
-def wan_text(dhcp: dict, sources: dict, tables=None, vrf_names=None) -> str:
+def wan_text(dhcp: dict, sources: dict, tables=None, vrf_names=None,
+             pppoe=None) -> str:
     """What WAN_PATH holds: `dhcp`, `sources`, the DHCP interfaces' `tables`
-    (table 0 left out) and the VRF devices' `vrf_names` ({table: name})."""
+    (table 0 left out), the VRF devices' `vrf_names` ({table: name}) and
+    the WANs that dial by PPPoE with their distances (`pppoe`, #643: the
+    watcher reads which states to follow from here)."""
     tables = {k: int(v) for k, v in (tables or {}).items()
               if k in dhcp and int(v or 0)}
     names = {str(k): v for k, v in (vrf_names or {}).items()}
     return json.dumps({"dhcp": dict(sorted(dhcp.items())),
                        "sources": dict(sorted(sources.items())),
                        "tables": dict(sorted(tables.items())),
-                       "vrf_names": dict(sorted(names.items()))},
+                       "vrf_names": dict(sorted(names.items())),
+                       "pppoe": dict(sorted((pppoe or {}).items()))},
                       indent=1, sort_keys=True) + "\n"
 
 

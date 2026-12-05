@@ -240,8 +240,8 @@ where its module registers them.
 |---|---|
 | `ipForwarding`, `ipv6IpForwarding` | forwarding (1): the box routes, whatever the host's own sysctl says |
 | `ipAddrTable` (`.20`) | each IPv4 address of a card: its ifIndex, its mask, broadcast 1, reassembly 65535 |
-| `ipAddressTable` (`.34`) | each address of both families, indexed by type, length and octets: ifIndex, unicast, a pointer to its prefix's row, manual, preferred, active, nonVolatile |
-| `ipAddressPrefixTable` (`.32`) | each on-link prefix: manual, on-link, not autonomous, infinite lifetimes |
+| `ipAddressTable` (`.34`) | each address of both families, indexed by type, length and octets: ifIndex, unicast, a pointer to its prefix's row, manual, preferred, active, nonVolatile - a DHCP lease's address dhcp(4) and volatile(2) (#631), a PPPoE session's, on its `pppoe-client<n>`, other(1) and volatile(2) (#643) |
+| `ipAddressPrefixTable` (`.32`) | each on-link prefix: manual, on-link, not autonomous, infinite lifetimes - dhcp(4) or other(1) as its address is |
 
 **Not served**: link-local IPv6 addresses (ipv6z, whose zone the dataplane
 does not give), local0 and the linux_cp taps (the rule IF-MIB applies), and
@@ -765,6 +765,25 @@ file is older than 10 s. The Zabbix template discovers it and raises a
 warning for a rule fallen back - a warning, because its traffic still goes
 where the routing table sends it.
 
+### A WAN that dials by PPPoE - `.1.24` (#643)
+
+`prPppoeClientTable` (`.1.24.1.1.<column>.<n>`, `prPppoeClientGroup`), one
+row per WAN with `ipv4 address pppoe`, numbered by its name: the WAN (2), its
+state (3: up(1) - a session the dataplane carries; dialling(2) - pppd asking,
+or a session agreed and not yet handed to the dataplane; refused(3) - the last
+attempt failed; stopped(4) - no pppd runs for it; unknown(5) - the
+pppoe-client container has written nothing for 30 s), the session id (4,
+Integer32, 0 when not up), the concentrator's MAC (5), the address IPCP gave
+this end and the concentrator's own (6, 7), the seconds the session has been
+up (8, -1 when not), the last failure pppd reported in its words (9, "PAP
+authentication failed", "Timeout waiting for PADO packets") and its age (10,
+-1 for none). Read from the container's `/run/prisma-routing/pppoe/<wan>.state`
+and `.ipcp` (0644; no credential is in them) and the plugin's `show bpa
+pppoe-client`: up only when pppd's ip-up was the running pppd's **and** the
+dataplane carries the session, which is what `show pppoe client` says. A
+state(3) other than up(1) for two readings running is the alarm: the WAN's
+default route is gone and the next one carries the box's traffic.
+
 ## Notifications (#507)
 
 The box tells the NMS when something changes, rather than waiting for the
@@ -885,6 +904,7 @@ password, and it is not an account: asked from outside, it answers
 | `prBngDaeDropped` rising | Disconnect or CoA requests the box will not answer: a client or a secret that differs |
 | `prBngShaperDroppedBoxBuffers` rising | shaped subscribers losing packets their plans had room for: the box's shaper buffers are all held |
 | `prBngShaperBuffersHeld` near `prBngShaperBuffersCap` | about to drop for the box rather than the plan |
+| `prPppoeClientState` other than up(1) two readings running | a WAN that dials by PPPoE has no session: its default route is gone; `prPppoeClientLastFailure` says why |
 
 ## Where the values come from, and what reading them costs
 
@@ -923,5 +943,6 @@ last one seen.
 | PPPoE: the control plane, sessions up, started and stopped, each RADIUS server's answers, Disconnect and CoA | PRISMA-ROUTING-MIB `prBng` | served (#597) |
 | PPPoE: the per-session shapers' totals - limiters, queues, passed, delayed, drops, buffers | PRISMA-ROUTING-MIB `prBngShaper` | served (#610) |
 | PPPoE: one session's shaper | `show pppoe session <id>`, `GetPppoeSession` | not over SNMP: a row per session costs the agent a second a request at 16,000 |
+| a WAN that dials by PPPoE: its session, address, uptime and last failure | PRISMA-ROUTING-MIB `prPppoeClientTable` | served (#643) |
 | fans, power supplies, the board's temperatures | ENTITY-SENSOR-MIB, from IPMI or hwmon | not served: no physical box to read them on yet (the ENTITY-MIB section says why) |
 | the cards as entities: model, firmware, serial | ENTITY-MIB | not served: a card's serial is in its PCI VPD, root's alone |

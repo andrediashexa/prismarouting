@@ -9,6 +9,8 @@
 #include "bpa.h"
 #include "bpa_radius.h"
 #include "bpa_log.h"
+#include "bpa_pppoe_client.h"
+#include <vnet/ethernet/ethernet_types_api.h>
 #include <vnet/fib/fib_table.h>
 
 #include <bpa/bpa.api_enum.h>
@@ -982,6 +984,103 @@ vl_api_bpa_pool_dump_t_handler (vl_api_bpa_pool_dump_t *mp)
   pool_foreach (p, bpa_main.pools)
     {
       send_pool_details (p, reg, mp->context);
+    }
+}
+
+/* not a unit: a binary API message handler, VPP's machinery on both sides.
+ * A WAN set to dial by PPPoE (#643): the session's interface made or
+ * removed, bpa_pppoe_client_add_del(); the VTY's commit sends it, driven on
+ * a box by lab/pppoe-client.sh. */
+static void
+vl_api_bpa_pppoe_client_add_del_t_handler (
+  vl_api_bpa_pppoe_client_add_del_t *mp)
+{
+  vl_api_bpa_pppoe_client_add_del_reply_t *rmp;
+  vnet_main_t *vnm = vnet_get_main ();
+  u32 wan = clib_net_to_host_u32 (mp->wan);
+  u32 tap = clib_net_to_host_u32 (mp->tap);
+  u32 sw_if_index = ~0;
+  u8 *name;
+  int rv;
+
+  if (!vnet_sw_if_index_is_api_valid (wan) ||
+      (mp->is_add && !vnet_sw_if_index_is_api_valid (tap)))
+    {
+      rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
+      goto reply;
+    }
+  bpa_actor_set ((char *) mp->audit_user, mp->audit_uid);
+  rv = bpa_pppoe_client_add_del (wan, tap, mp->is_add, &sw_if_index);
+  if (rv == 0)
+    {
+      name = format (0, "%U", format_vnet_sw_if_index_name, vnm, wan);
+      bpa_audit_pppoe_client (mp->is_add ? "add" : "delete", name);
+      vec_free (name);
+    }
+  bpa_actor_clear ();
+  if (!mp->is_add)
+    sw_if_index = ~0;
+reply:
+  REPLY_MACRO2 (VL_API_BPA_PPPOE_CLIENT_ADD_DEL_REPLY,
+		({ rmp->sw_if_index = clib_host_to_net_u32 (sw_if_index); }));
+}
+
+/* not a unit: a binary API message handler, VPP's machinery on both sides.
+ * The host's watcher sends it when pppd's IPCP agrees a session or the
+ * session ends (#643), driven on a box by lab/pppoe-client.sh. Not in the
+ * configuration trail: a session is the link's state, which redials, and
+ * not a change anybody made - the identity is taken all the same, so a
+ * future entry cannot be unattributed. */
+static void
+vl_api_bpa_pppoe_client_session_set_t_handler (
+  vl_api_bpa_pppoe_client_session_set_t *mp)
+{
+  vl_api_bpa_pppoe_client_session_set_reply_t *rmp;
+  u32 sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
+  mac_address_t peer;
+  int rv;
+
+  VALIDATE_SW_IF_INDEX (mp);
+  mac_address_decode (mp->peer, &peer);
+  bpa_actor_set ((char *) mp->audit_user, mp->audit_uid);
+  rv = bpa_pppoe_client_session_set (sw_if_index, mp->up,
+				     clib_net_to_host_u16 (mp->session_id),
+				     peer.bytes);
+  bpa_actor_clear ();
+  BAD_SW_IF_INDEX_LABEL;
+  REPLY_MACRO (VL_API_BPA_PPPOE_CLIENT_SESSION_SET_REPLY);
+}
+
+/* not a unit: a binary API message handler writing details into the
+ * registration's queue; there is no queue outside VPP. Read by the VTY's
+ * running configuration and `show pppoe client` (#643). */
+static void
+vl_api_bpa_pppoe_client_dump_t_handler (vl_api_bpa_pppoe_client_dump_t *mp)
+{
+  bpa_pppoe_client_main_t *cm = &bpa_pppoe_client_main;
+  vl_api_bpa_pppoe_client_details_t *rmp;
+  vl_api_registration_t *reg;
+  bpa_pppoe_client_t *c;
+  mac_address_t peer;
+
+  reg = vl_api_client_index_to_registration (mp->client_index);
+  if (!reg)
+    return;
+  pool_foreach (c, cm->clients)
+    {
+      rmp = vl_msg_api_alloc (sizeof (*rmp));
+      clib_memset (rmp, 0, sizeof (*rmp));
+      rmp->_vl_msg_id =
+	ntohs (VL_API_BPA_PPPOE_CLIENT_DETAILS + bpa_main.msg_id_base);
+      rmp->context = mp->context;
+      rmp->sw_if_index = clib_host_to_net_u32 (c->sw_if_index);
+      rmp->wan = clib_host_to_net_u32 (c->wan);
+      rmp->tap = clib_host_to_net_u32 (c->tap);
+      rmp->up = c->up;
+      rmp->session_id = clib_host_to_net_u16 (c->up ? c->session_id : 0);
+      mac_address_from_bytes (&peer, c->peer);
+      mac_address_encode (&peer, rmp->peer);
+      vl_api_send_msg (reg, (u8 *) rmp);
     }
 }
 

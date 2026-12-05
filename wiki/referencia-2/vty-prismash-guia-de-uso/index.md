@@ -504,6 +504,7 @@ prisma# [edit interface enp1s0] ?
   mtu          MTU, on both the dataplane interface and its TAP; unset is 1500
   no           remove a statement from this interface
   ping         send echo requests and say what came back
+  pppoe        this interface's PPPoE session, as a client
   replace      a regular expression substituted across this level
   show         display information
   shutdown     take the interface administratively down

@@ -125,6 +125,9 @@ ExecStartPost=/usr/lib/prisma-routing/prisma-backplane attach prisma-routing_mgm
 # has generated a configuration for it; `-` because a PPPoE control plane
 # that cannot start is not a reason for the stack to be reported failed.
 ExecStartPost=-/usr/lib/prisma-routing/prisma-bng boot
+# A WAN that dials by PPPoE (#643), profiled the same way: started when the
+# VTY has written a WAN's options; `-` for the same reason.
+ExecStartPost=-/usr/lib/prisma-routing/prisma-pppoe-client boot
 # `down` and not `stop`: the containers are recreated from the compose file
 # on every start, so leaving them around buys nothing and a stopped container
 # holding /run/vpp is a dataplane the next start cannot bind.

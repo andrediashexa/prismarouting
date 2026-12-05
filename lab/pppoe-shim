@@ -15,11 +15,32 @@
 # when it exits, until somebody stops it. The image itself, its compose
 # service and its limits are checked by tools/build-images.sh `check` and
 # `compose-check`, which do run it.
+#
+# TWO SERVICES (#643): bng, as above, and pppoe-client, the PPPoE client's
+# container - told apart by the service a compose line names last and the
+# container a docker line names, each with its own pid files, log and
+# entrypoint (PPPOE_CLIENT_SHIM_ENTRY, PPPOE_CLIENT_SHIM_LOG). bng's are the
+# names they always were, so lab/pppoe.sh reads the same files.
 set -u
-PIDF=/run/pppoe-shim.pid
-STOPF=/run/pppoe-shim.stopped
-LOG=${PPPOE_SHIM_LOG:-/var/log/pppoe-shim.log}
-ENTRY=${PPPOE_SHIM_ENTRY:-/src/appliance/prisma-bng-entrypoint}
+svc=bng
+for _a in "$@"; do
+  case "$_a" in
+    pppoe-client|*_pppoe-client_1) svc=pppoe-client ;;
+  esac
+done
+if [ "$svc" = pppoe-client ]; then
+  PIDF=/run/pppoe-shim-client.pid
+  STOPF=/run/pppoe-shim-client.stopped
+  CHILDF=/run/pppoe-shim-client.child
+  LOG=${PPPOE_CLIENT_SHIM_LOG:-/var/log/pppoe-shim-client.log}
+  ENTRY=${PPPOE_CLIENT_SHIM_ENTRY:-/src/appliance/prisma-pppoe-client-entrypoint}
+else
+  PIDF=/run/pppoe-shim.pid
+  STOPF=/run/pppoe-shim.stopped
+  CHILDF=/run/pppoe-shim.child
+  LOG=${PPPOE_SHIM_LOG:-/var/log/pppoe-shim.log}
+  ENTRY=${PPPOE_SHIM_ENTRY:-/src/appliance/prisma-bng-entrypoint}
+fi
 
 alive() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
 
@@ -31,7 +52,7 @@ start() {
     while [ ! -f '$STOPF' ]; do
       echo \"== start \$(date +%T)\" >> '$LOG'
       '$ENTRY' >> '$LOG' 2>&1 &
-      echo \$! > /run/pppoe-shim.child
+      echo \$! > '$CHILDF'
       wait \$!
       [ -f '$STOPF' ] && break
       sleep 1
@@ -41,8 +62,8 @@ start() {
 
 stop() {
   touch "$STOPF"
-  if [ -f /run/pppoe-shim.child ]; then
-    c=$(cat /run/pppoe-shim.child)
+  if [ -f "$CHILDF" ]; then
+    c=$(cat "$CHILDF")
     kill -TERM "$c" 2>/dev/null
     n=0
     while kill -0 "$c" 2>/dev/null && [ "$n" -lt "${1:-20}" ]; do
@@ -51,7 +72,7 @@ stop() {
     kill -KILL "$c" 2>/dev/null
   fi
   [ -f "$PIDF" ] && kill "$(cat "$PIDF")" 2>/dev/null
-  rm -f "$PIDF" /run/pppoe-shim.child
+  rm -f "$PIDF" "$CHILDF"
 }
 
 role=$(basename "$0")

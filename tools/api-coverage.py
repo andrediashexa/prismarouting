@@ -214,6 +214,9 @@ OPERATIONAL_RULES = [
     # #631: each lease is ListInterfaces' Interface.dhcp.
     (["show", "dhcp", "client"], "typed", "OperationalService.ListInterfaces",
      "Interface.dhcp, the lease (#631)"),
+    # #643: each WAN that dials is ListInterfaces' Interface.pppoe.
+    (["show", "pppoe", "client"], "typed", "OperationalService.ListInterfaces",
+     "Interface.pppoe, the session (#643)"),
     # #630: the measured paths are ListTunnels' quality_* fields.
     (["show", "quality"], "typed", "OperationalService.ListTunnels", "#630"),
     # #642: each steering rule and whether it steers or fell back.
@@ -292,11 +295,14 @@ TYPED_CONFIG = {
                          # #626: InterfaceConfig.tcp_mss.
                          "tcp-mss",
                          # #631: InterfaceConfig.ipv4_dhcp, dhcp_distance.
-                         "dhcp"),
+                         "dhcp",
+                         # #643: InterfaceConfig.ipv4_pppoe, pppoe_*.
+                         "pppoe"),
     "interface (bundle)": ("description", "vlan", "vrf", "linux-name",
                            "mac-address",
                            "cgnat", "ipv4", "ipv6 address", "ipv6 nd",
-                           "shutdown", "mtu", "urpf", "tcp-mss", "dhcp"),
+                           "shutdown", "mtu", "urpf", "tcp-mss", "dhcp",
+                           "pppoe"),
     "interface (tunnel)": ("description", "vlan", "vrf", "linux-name",
                            "mac-address",
                            "cgnat", "ipv4", "ipv6 address", "ipv6 nd",

@@ -95,13 +95,14 @@ ACCOUNT_KINDS = ("commit", "rollback", "confirm", "confirm-expired", "asked",
 #: steering again.
 WATCH_KINDS = ("link", "transceiver", "bgp", "bfd", "pool", "collector",
                "login", "gave-up", "radius", "trail", "ipsec", "dhcp",
-               "quality", "steering")
+               "quality", "steering", "pppoe-client")
 #: A start's counterpart, for a component whose exits are seen (#597): the
 #: PPPoE control plane's, with its code and why - "start" and "exit" are the
 #: container's runs, "radius" its RADIUS servers failed and back, "trail"
 #: the session trail's head, sent off the box (docs/bng.md 0.7). "dhcp" is
 #: a lease on a dataplane interface taken, changed or lost, and a tunnel
-#: whose source followed it (#631).
+#: whose source followed it (#631). "pppoe-client" is a WAN's PPPoE session
+#: up, ended or refused (#643).
 KINDS = ACCOUNT_KINDS + ("start", "exit", "boot", "upgraded") + WATCH_KINDS
 #: One sentence, not a screen.
 TEXT_MAX = 300
