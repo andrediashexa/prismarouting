@@ -86,6 +86,20 @@ check(argv[:4] == ["/usr/sbin/pppd", "file", "/c/ens19.options", "nodetach"]
 hs = D.hook_script("/usr/bin/python3", "/x/pppoed.py", "/r", "up")
 check(hs.startswith("#!/bin/sh\n") and "hook up --state-dir /r" in hs,
       "the hook knows its directory")
+# #645: pppd runs its scripts with an environment of its own, and the hook
+# runs `ip`. Mutation shown red: no PATH in the script.
+check("PATH=/usr/sbin:/usr/bin:/sbin:/bin" in hs and "export PATH" in hs,
+      "the hook brings its own PATH")
+
+print("\n=== hooks_unrunnable (#645) ===")
+# The host's /run, bind-mounted, is noexec on Debian: pppd's ip-up there was
+# refused and no session reached the dataplane. /proc is mounted noexec
+# everywhere this suite runs, and a directory of this suite's own is not.
+import tempfile as _tf
+check(D.hooks_unrunnable("/proc") is True, "a noexec mount is seen as one")
+check(D.hooks_unrunnable(_tf.mkdtemp()) is False, "an ordinary one is not")
+check(D.hooks_unrunnable("/nonexistent/x") is False,
+      "a path that is not there is not called noexec")
 env = {"IPLOCAL": "100.64.0.10", "IPREMOTE": "100.64.0.1",
        "DNS1": "192.0.2.53", "MACREMOTE": "02:FE:4C:1A:2B:3C",
        "IFNAME": "ppp0", "PPPD_PID": "40"}

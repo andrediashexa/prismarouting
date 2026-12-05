@@ -169,9 +169,19 @@ def write_json(path: str, data: dict):
 def hook_script(python: str, me: str, state_dir: str, direction: str) -> str:
     """The script pppd runs as ip-up or ip-down: this file's `hook`, with
     the directory baked in - pppd runs its scripts with an environment of
-    its own and nothing of this daemon's."""
-    return (f"#!/bin/sh\nexec {python} {me} hook {direction} "
+    its own and nothing of this daemon's, a PATH included, and the hook
+    runs `ip` (#645)."""
+    return ("#!/bin/sh\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n"
+            f"exec {python} {me} hook {direction} "
             f"--state-dir {state_dir} \"$@\"\n")
+
+
+def hooks_unrunnable(path: str) -> bool:
+    """Is `path` on a mount the kernel will not execute from (#645)?"""
+    try:
+        return bool(os.statvfs(path).f_flag & os.ST_NOEXEC)
+    except OSError:
+        return False
 
 
 # not a unit: it runs `ip` on a Linux interface; lab/pppoe-client.sh
@@ -205,12 +215,18 @@ class Daemon:
 
     # not a unit: it holds the daemon's directories; driven by
     # lab/pppoe-client.sh, as every method below that starts a process
-    def __init__(self, conf_dir, state_dir, log_dir, pppd, ppp_etc):
+    def __init__(self, conf_dir, state_dir, log_dir, pppd, ppp_etc,
+                 hooks_dir):
         self.conf_dir, self.state_dir = conf_dir, state_dir
         self.log_dir, self.pppd, self.ppp_etc = log_dir, pppd, ppp_etc
         self.runs = {}       # wan -> {"proc", "fp", "state", "buf"}
         self.waiting = {}    # wan -> when its pppd may start again
-        self.hooks = os.path.join(state_dir, ".hooks")
+        # NOT UNDER THE STATE DIRECTORY (#645): that is the host's /run,
+        # bind-mounted, and Debian mounts /run noexec. pppd executes its
+        # ip-up directly, the kernel refused it ("Permission denied"), pppd
+        # logged nothing, and on an installed box no session ever reached
+        # the dataplane - measured against RouterOS 7.24.5 on 0.157.5.
+        self.hooks = hooks_dir
         self.stopping = False
 
     # not a unit: it writes files the container's pppd runs
@@ -224,6 +240,10 @@ class Daemon:
                 f.write(hook_script(sys.executable, os.path.abspath(__file__),
                                     self.state_dir, direction))
             os.chmod(path, 0o755)
+        if hooks_unrunnable(self.hooks):
+            print(f"pppoed: {self.hooks} is on a noexec mount: pppd cannot "
+                  "run its ip-up, and no session will reach the dataplane",
+                  file=sys.stderr, flush=True)
 
     # not a unit: it reads the mounted directory
     def wanted(self) -> dict:
@@ -415,7 +435,8 @@ def main(argv) -> int:
     opts = {"--conf-dir": "/etc/prisma-routing/pppoe-client",
             "--state-dir": "/run/prisma-routing/pppoe",
             "--log-dir": "/var/log/prisma-routing/pppoe-client",
-            "--pppd": "/usr/sbin/pppd", "--ppp-etc": "/etc/ppp"}
+            "--pppd": "/usr/sbin/pppd", "--ppp-etc": "/etc/ppp",
+            "--hooks-dir": "/usr/local/lib/prisma-pppoe/hooks"}
     if argv[:1] == ["hook"] and len(argv) >= 4 and argv[2] == "--state-dir":
         return hook_main(argv[1], argv[3], argv[4:])
     if argv[:1] != ["run"]:
@@ -432,7 +453,7 @@ def main(argv) -> int:
             print(f"pppoed: unknown argument {rest[0]}", file=sys.stderr)
             return 2
     d = Daemon(opts["--conf-dir"], opts["--state-dir"], opts["--log-dir"],
-               opts["--pppd"], opts["--ppp-etc"])
+               opts["--pppd"], opts["--ppp-etc"], opts["--hooks-dir"])
     d.setup()
 
     # not a unit: the SIGTERM handler, one assignment; lab/pppoe-client.sh
