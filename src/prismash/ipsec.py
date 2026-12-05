@@ -484,7 +484,12 @@ def connection_conf(name: str, t: dict) -> list:
               "        policies = no",
               f"        rekey_time = {int(t.get('sa_life') or DEFAULT_SA_LIFE)}s",
               f"        dpd_action = {action}",
-              f"        close_action = {'start' if initiator else 'none'}",
+              # NOT start (#650): after a collision a peer deletes the IKE
+              # SA it initiated, and `start` made it again at once - on
+              # EVE-NG a CSR1000v's VTI then held one SA pair of two
+              # lineages and the box sent 30 s on the other. The IKE daemon
+              # starts a tunnel left with no IKE SA at all (ikesync.orphans).
+              "        close_action = none",
               f"        start_action = {'start' if initiator else 'none'}",
               "      }", "    }", "  }"]
     return lines

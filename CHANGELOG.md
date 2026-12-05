@@ -79,6 +79,17 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **IPsec: an IKE SA the peer deleted after a collision stays deleted**
+  ([#650](https://github.com/andrediashexa/hexarouting/issues/650)). Two
+  ends that both have a destination initiate at once; a Cisco CSR1000v
+  (IOS-XE 17.3.8a) resolves that by deleting the IKE SA it initiated, and
+  `close_action = start` made another at once, so the box held two IKE SAs
+  with a CHILD SA lineage each. The CSR's VTI keeps one SA pair: at a rekey
+  it dropped one lineage's, the box went on sending on it, and a 10/s ping
+  lost 326 packets (32.6 s, until DPD) on EVE-NG. charon no longer restarts
+  a closed SA; the IKE daemon starts an initiating tunnel again only when it
+  has no IKE SA at all, within about two seconds.
+
 ## 0.157.8 - What a commit applied is not outstanding, and a rebuilt tunnel is answered
 
 ### Fixed
