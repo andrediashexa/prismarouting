@@ -140,7 +140,6 @@ prisma> show dhcp client
 
 `show interface <nombre>` muestra la concesión en una línea `dhcp`, y `show log kind dhcp` registra una concesión obtenida, una dirección cambiada, una concesión perdida y los túneles que siguieron el cambio.
 
-
 ## Dirección por PPPoE
 
 Cuando el proveedor entrega el enlace en PPPoE - una ONT o un módem en modo bridge delante del equipo - el propio equipo marca la sesión en esa interfaz:
@@ -156,12 +155,12 @@ interface enp3s0
 
 | Comando | Qué hace | Por defecto |
 |---------|----------|-------------|
-| `ipv4 address pppoe` | la IPv4 de la interfaz, la ruta por defecto y los servidores DNS del equipo vienen de una sesión PPPoE que el equipo marca en ella | ninguno |
+| `ipv4 address pppoe` | la IPv4 de la interfaz, la ruta por defecto y los servidores DNS del equipo vienen de una sesión PPPoE que el equipo marca en ella | ninguno     |
 | `pppoe username <nombre>` | el nombre que autentica el concentrador (PAP o CHAP, el que pida) | ninguno; obligatorio |
 | `pppoe password <contraseña>` | la contraseña; no vuelve a aparecer en ninguna pantalla | ninguno; obligatorio |
-| `pppoe service-name <nombre>` | marca solo con un concentrador que ofrezca ese servicio | cualquiera |
+| `pppoe service-name <nombre>` | marca solo con un concentrador que ofrezca ese servicio | cualquiera  |
 | `pppoe default-route distance <1-255>` | la distancia de la ruta por defecto que da la sesión, frente a cualquier otra ruta a 0.0.0.0/0 | 254: cualquier ruta configurada gana |
-| `no ipv4 address pppoe` | deja de marcar y quita todas las líneas `pppoe` de la interfaz | |
+| `no ipv4 address pppoe` | deja de marcar y quita todas las líneas `pppoe` de la interfaz |             |
 
 La sesión trae las mismas tres cosas que una concesión DHCP: **la dirección**, en una interfaz de sesión del propio equipo (`pppoe-client0`, y su par en Linux, para que el enrutamiento la vea); **la ruta por defecto** por ella, con la distancia de `pppoe default-route distance` - con un segundo enlace por DHCP o PPPoE a una distancia mayor, el tráfico pasa a él solo mientras la sesión está caída y vuelve cuando ella vuelve; y **los servidores DNS** que dio el concentrador, cuando esa ruta es la preferida y `dns server` no está configurado. El equipo vuelve a marcar solo: después de que el concentrador reinicia, cuando la sesión cae y en cada arranque.
 
