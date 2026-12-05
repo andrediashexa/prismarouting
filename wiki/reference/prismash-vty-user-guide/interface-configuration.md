@@ -140,7 +140,6 @@ prisma> show dhcp client
 
 `show interface <name>` shows the lease on a `dhcp` row, and `show log kind dhcp` records a lease taken, an address changed, a lease lost and the tunnels that followed the change.
 
-
 ## Address by PPPoE
 
 When the provider delivers the link as PPPoE - an ONT or a modem in bridge mode in front of the box - the box itself dials the session on that interface:
@@ -156,12 +155,12 @@ interface enp3s0
 
 | Command | What it does | Default |
 |---------|--------------|---------|
-| `ipv4 address pppoe` | the interface's IPv4 address, its default route and the box's DNS servers come from a PPPoE session the box dials on it | none |
+| `ipv4 address pppoe` | the interface's IPv4 address, its default route and the box's DNS servers come from a PPPoE session the box dials on it | none    |
 | `pppoe username <name>` | the name the concentrator authenticates (PAP or CHAP, whichever it asks) | none; required |
 | `pppoe password <password>` | its password; never shown again, on any screen | none; required |
-| `pppoe service-name <name>` | dial only a concentrator that offers this service | any |
+| `pppoe service-name <name>` | dial only a concentrator that offers this service | any     |
 | `pppoe default-route distance <1-255>` | the distance of the default route the session gives, against every other route to 0.0.0.0/0 | 254: any route configured wins |
-| `no ipv4 address pppoe` | stops dialling and removes every `pppoe` line of the interface | |
+| `no ipv4 address pppoe` | stops dialling and removes every `pppoe` line of the interface |         |
 
 The session brings the same three things a DHCP lease brings: **the address**, on a session interface of the box's own (`pppoe-client0`, and its pair in Linux, so routing sees it); **the default route** through it, at `pppoe default-route distance` - with a second link by DHCP or PPPoE at a higher distance, traffic moves to it by itself while the session is down and comes back when it returns; and **the DNS servers** the concentrator gave, when that route is the preferred one and `dns server` is not configured. The box redials by itself: after the concentrator restarts, when the session drops, and at every boot.
 

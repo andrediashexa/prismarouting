@@ -140,7 +140,6 @@ prisma> show dhcp client
 
 `show interface <nome>` mostra a concessão numa linha `dhcp`, e `show log kind dhcp` registra uma concessão obtida, um endereço trocado, uma concessão perdida e os túneis que seguiram a troca.
 
-
 ## Endereço por PPPoE
 
 Quando o provedor entrega o link em PPPoE - uma ONT ou um modem em modo bridge na frente da caixa - a própria caixa disca a sessão naquela interface:
@@ -161,7 +160,7 @@ interface enp3s0
 | `pppoe password <senha>` | a senha; nunca mais aparece, em tela nenhuma | nenhum; obrigatório |
 | `pppoe service-name <nome>` | disca só num concentrador que ofereça esse serviço | qualquer |
 | `pppoe default-route distance <1-255>` | a distância da rota padrão que a sessão dá, contra qualquer outra rota para 0.0.0.0/0 | 254: qualquer rota configurada ganha |
-| `no ipv4 address pppoe` | para de discar e tira todas as linhas `pppoe` da interface | |
+| `no ipv4 address pppoe` | para de discar e tira todas as linhas `pppoe` da interface |        |
 
 A sessão traz as mesmas três coisas que uma concessão DHCP: **o endereço**, numa interface de sessão da própria caixa (`pppoe-client0`, e o par dela no Linux, para o roteamento enxergar); **a rota padrão** por ela, com a distância de `pppoe default-route distance` - com um segundo link por DHCP ou PPPoE numa distância maior, o tráfego passa a ele sozinho enquanto a sessão está fora e volta quando ela volta; e **os servidores DNS** que o concentrador deu, quando essa rota é a preferida e `dns server` não está configurado. A caixa redisca sozinha: depois que o concentrador reinicia, quando a sessão cai e a cada boot.
 
