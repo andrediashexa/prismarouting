@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.157.7 - A tunnel leaves by the WAN it names
+
+### Fixed
+
 - **A tunnel sourced from a DHCP or PPPoE WAN left by the default route, so
   it failed with the other WAN**,
   [#646](https://github.com/andrediashexa/hexarouting/issues/646). Found in
