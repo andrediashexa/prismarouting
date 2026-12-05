@@ -89,7 +89,9 @@ want = {
                            "ListBgpNeighbors", "ListOspfNeighbors",
                            "ListIsisAdjacencies", "ListVrrp", "ListBundles",
                            # #626: `show tunnel`.
-                           "ListTunnels", "ListIpsecPki",
+                           "ListTunnels",
+                           # #642: `show traffic-steering`.
+                           "ListSteeringRules", "ListIpsecPki",
                            "ImportIpsecPki", "DeleteIpsecPki",
                            "ListPolicies", "GetPolicyCounters",
                            "TestPolicy",

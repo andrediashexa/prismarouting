@@ -401,8 +401,8 @@ message GetConfigRequest {
   string candidate_id = 1;
   // "interfaces", "pools", "logging", and the routing half (#558 phase 3):
   // "static", "bgp", "ospf", "ospf6", "isis", "interface_routing"; the
-  // BNG's (#597): "pppoe" and "aaa"; the tunnels (#626): "tunnels". Empty
-  // is every area.
+  // BNG's (#597): "pppoe" and "aaa"; the tunnels (#626): "tunnels";
+  // steering (#642): "steering". Empty is every area.
   repeated string areas = 2;
 }
 
@@ -646,6 +646,28 @@ message TypedConfig {
   AaaConfig aaa = 32;
   // The tunnels (#626), area "tunnels".
   repeated TunnelConfig tunnels = 33;
+  // Steering by prefix and DSCP (#642), area "steering".
+  SteeringConfig steering = 34;
+}
+
+// The `traffic-steering` block (#642): read as fields (GetConfig area
+// "steering"), written as lines through Edit, path ["traffic-steering"]
+// and ["traffic-steering", "rule <name>"].
+message SteeringConfig {
+  // The interfaces the rules apply to, as their traffic arrives.
+  repeated string interfaces = 1;
+  repeated SteeringRuleConfig rules = 2;
+}
+
+// One `rule <name>` of it. A match not said is "": any destination, any
+// DSCP.
+message SteeringRuleConfig {
+  string name = 1;
+  string destination = 2;
+  // As written: a name ("ef", "af41", "cs6", "default") or 0-63.
+  string dscp = 3;
+  // The tunnel, "tun1".
+  string via = 4;
 }
 
 // The `pppoe` block (#597). A field at its default is a statement the block
@@ -1720,6 +1742,10 @@ service OperationalService {
   // The tunnels (#626): `show tunnel`, what each is, its state and what it
   // costs a packet - and whether it encrypts.
   rpc ListTunnels(ListTunnelsRequest) returns (ListTunnelsResponse);
+  // Steering by prefix and DSCP (#642): `show traffic-steering`, each rule,
+  // the tunnel it steers over, and whether it steers or has fallen back to
+  // the routing table and why.
+  rpc ListSteeringRules(ListSteeringRulesRequest) returns (ListSteeringRulesResponse);
   // The IPsec certificate store (#628): what is held, and importing and
   // removing a certificate or a CA - the private key never leaves the box.
   rpc ListIpsecPki(ListIpsecPkiRequest) returns (ListIpsecPkiResponse);
@@ -3927,6 +3953,38 @@ message IpsecPkiResponse {
 
 message ListTunnelsResponse {
   repeated Tunnel tunnels = 1;
+}
+
+message ListSteeringRulesRequest {}
+
+// A steering rule (#642) as `show traffic-steering` reads it: its
+// statements, and what the path prober says it is doing.
+message SteeringRule {
+  string name = 1;
+  // The destination prefix it matches; "" for any destination.
+  string destination = 2;
+  // The DSCP as configured ("ef", "46"); "" for any DSCP.
+  string dscp = 3;
+  // The tunnel it steers over, "tun1".
+  string via = 4;
+  // "steering", "fallen back" or "not applied"; "" when the prober's state
+  // could not be read (`unreadable` says why).
+  string state = 5;
+  // Why it fell back, in the box's words: "tun1 is down", "tun1 demoted:
+  // latency 92.6 ms over 60 ms", "tun1's BFD session to 10.255.1.2 is
+  // down".
+  string reason = 6;
+  int64 state_seconds = 7;
+  // Packets its routes counted in the policy tables; -1 when not read.
+  int64 packets = 8;
+}
+
+message ListSteeringRulesResponse {
+  repeated SteeringRule rules = 1;
+  // The interfaces the rules apply to, as their traffic arrives.
+  repeated string interfaces = 2;
+  // Why the prober's state could not be read; "" when it was.
+  string unreadable = 3;
 }
 
 message ListPoliciesRequest {}

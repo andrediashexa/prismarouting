@@ -335,7 +335,7 @@ OFF_MODES="audit:off backplane:off policy:off policy-a:off policy-b:off policy-c
            show-log:off show-log-watch:off transceiver:off default-mtu:off
            system-logging:off mgmt-vrf:off vty-ssh:off tuning-advice:off
            pppoe:off tunnel:off wireguard:off ipsec:off sdwan-hubs:off
-           branch-wan:off sdwan-quality:off"
+           branch-wan:off sdwan-quality:off sdwan-steer:off"
 
 # What a lab is given for its off run, or nothing when it has none.
 #

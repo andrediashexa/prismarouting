@@ -108,6 +108,7 @@ import aaa as aaa_mod
 import pppoe as pppoe_mod
 import pppoetrail
 import quality as quality_mod
+import steering as steering_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
                     RESOLV_CONF, DNS_OWNED,
                     hostname_error, HOSTNAME_DEFAULT,
@@ -2947,6 +2948,10 @@ SHOW = {
     # #630: each measured path's figures and state.
     "quality": ("measured paths: loss, latency, jitter, and whether each is "
                 "demoted and why", None),
+    # #642: each steering rule, its tunnel, and whether it steers or has
+    # fallen back to the routing table and why.
+    "traffic-steering": ("steering rules: what each matches, its tunnel, "
+                         "and whether it steers or fell back", None),
     # #628: the IPsec tunnels' IKE and CHILD SAs, and the certificates.
     "ipsec": ("IPsec tunnels: each one's IKE SA, peer, SAs and last failure",
               {"pki": ("the certificates and CAs this box holds; never a "
@@ -4429,6 +4434,9 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "ipsec_changed",
                # A measured path (#630): what moves routing, like BGP's.
                "quality_changed",
+               # Steering by prefix and DSCP (#642): what moves traffic, the
+               # same way.
+               "steering_changed",
                "mtu_set", "mtu_del", "urpf_set", "urpf_del",
                "desc_set", "desc_del", "admin_down", "admin_up",
                "addr_add", "addr_del", "subif_add", "subif_del", "vrf_set",
@@ -5419,6 +5427,9 @@ TREE = {
         "aaa": ("authentication and accounting: the RADIUS servers", None),
         "policy-options": ("routing policy: prefix lists, communities, "
                            "policy-statements", None),
+        # #642: traffic sent over a tunnel by its destination and DSCP.
+        steering_mod.HIERARCHY: ("send a LAN's traffic over a tunnel by "
+                                 "destination and DSCP", None),
         "hostname": ("the box's name: Linux's, FRR's and SNMP's sysName",
                      "<name>"),
         "dns": ("the resolvers this box asks", {
@@ -5703,6 +5714,35 @@ TREE["radius"] = {
             "client": ("a client", "<A.B.C.D>")}),
         "rate-profile": ("a rate profile", "<name>")}),
     "exit": ("leave 'radius'", None),
+    **_EVERY_LEVEL,
+}
+# STEERING BY PREFIX AND DSCP (#642): a level at the top, with a named
+# level under it per rule. What is typed there is the steering module's
+# grammar, which the saved file is read with.
+TREE[steering_mod.HIERARCHY] = {
+    "interface": ("a LAN the rules apply to, as its traffic arrives",
+                  ARG_INTERFACE),
+    steering_mod.RULE_LEVEL: ("a rule: what it matches and the tunnel it "
+                              "sends it over", "<name>"),
+    "no": ("take an interface or a rule out", {
+        "interface": ("the rules no longer apply there", ARG_INTERFACE),
+        steering_mod.RULE_LEVEL: ("a rule, whole", "<name>")}),
+    "exit": (f"leave '{steering_mod.HIERARCHY}'", None),
+    **_EVERY_LEVEL,
+}
+TREE[steering_mod.RULE_LEVEL] = {
+    "match": ("what the rule takes; both given, both must match", {
+        "destination": ("a destination prefix; the most specific rule "
+                        "wins", "<A.B.C.D/M | X:X::/M>"),
+        "dscp": ("a DSCP; the ECN bits are not read",
+                 steering_mod.DSCP_SAYS)}),
+    "via": ("the tunnel its traffic is sent over", ARG_TUNNEL),
+    "no": ("take a statement out", {
+        "match": ("a match", {
+            "destination": ("any destination", None),
+            "dscp": ("any DSCP", None)}),
+        "via": ("no tunnel", None)}),
+    "exit": ("leave the rule", None),
     **_EVERY_LEVEL,
 }
 TREE["dataplane"] = {
@@ -10924,6 +10964,10 @@ class Shell:
         # prober, for the tunnels the dataplane has.
         cfg.quality = {n: q for n, q in quality_mod.statements_of(
             quality_mod.read_conf()).items() if n in cfg.tunnels}
+        # Steering (#642): what the commit wrote, while the dataplane holds
+        # it - a dataplane that restarted holds none of it, and reading the
+        # block back anyway would leave the reapply nothing to put back.
+        cfg.steering = self.device_steering()
         cfg.admin_down = self.device_admin_down()
         cfg.ra_enabled = self.device_ra_enabled()
         cfg.vrrp = self.device_vrrp()
@@ -15131,6 +15175,10 @@ class Shell:
                 # to; and the import policy the demotion goes through.
                 if not self.check_quality(target):
                     ok = False
+                # Steering by prefix and DSCP (#642): its interfaces are
+                # names like any other, and what the dataplane cannot carry.
+                if not self.check_steering(target):
+                    ok = False
                 # And the LINUX side of a linux_cp pair the configuration
                 # creates, which is the third name in the same sentence and was
                 # the one still missing. `pairs` above is read from `show lcp`,
@@ -15154,6 +15202,8 @@ class Shell:
                 # And the interface a virtual router sits on, which was the
                 # one name in this list that `commit check` did not read.
                 named |= set(target.vrrp)
+                # And the LANs steering applies to (#642).
+                named |= set(target.steering["interfaces"])
                 # And a sub-interface whose PARENT is not on the box is a
                 # different error, worth its own sentence: the tag is fine and
                 # the port it was meant to sit on is not there.
@@ -17016,6 +17066,12 @@ class Shell:
         # which paths it measures, after FRR took the PQ-IN hook.
         if d.get("quality_changed"):
             if not self.write_quality(target):
+                return False
+        # Steering (#642), last: its policy tables look up the interfaces'
+        # table and hold the box's own prefixes, and its paths name the
+        # tunnels - all of which the steps above made.
+        if d.get("steering_changed"):
+            if not self.apply_steering(target):
                 return False
         return True
 
@@ -19355,7 +19411,13 @@ class Shell:
             os.setpriority(os.PRIO_PROCESS, 0, 0)
         except (OSError, AttributeError):
             pass
-        prober = quality_mod.Prober(self.frr._exec, record=events.record)
+        # And steering's half (#642), over the binary API this process
+        # holds: a demotion or a BFD failure takes a rule's steered paths
+        # off, in the same second the prober judges it.
+        steer = steering_mod.Steerer(self.api, self.frr._exec,
+                                     record=events.record)
+        prober = quality_mod.Prober(self.frr._exec, record=events.record,
+                                    steer=steer)
         prober.run(once=once)
         return prober
 
@@ -20651,6 +20713,49 @@ class Shell:
             return f"no {top} {aaa_mod.RADIUS_LEVEL} " + " ".join(w[1:])
         return f"{top} {aaa_mod.RADIUS_LEVEL} " + line.strip()
 
+    def steering_rewrite(self, line):
+        """
+        `traffic-steering` and its `rule <name>` levels (#642), and what is
+        typed in them in the words the model holds: `via tun1` under `rule
+        VOICE` is `traffic-steering rule VOICE via tun1`. Entering a rule
+        stages its opening line, so a rule just made exists - and `show
+        this` shows it - before anything is typed in it, as a policy term
+        does. `no traffic-steering` at the top takes the whole block.
+        Returns the line to go on with, or "" when it was handled here.
+        """
+        top = steering_mod.HIERARCHY
+        w = line.split()
+        if not w:
+            return ""
+        if self.nat_ctx and self.nat_ctx[0] != top:
+            return line
+        if not self.nat_ctx:
+            if line.strip() == top:
+                self.nat_ctx = [top]
+                return ""
+            return line
+        if w[0] in self.NAT_LEVEL_WORDS:
+            if w[0] in ("exit", "quit"):
+                self.nat_ctx.pop()
+                return ""
+            if w[0] == "end":
+                self.nat_ctx = []
+                return ""
+            return line
+        neg = w[0] == "no"
+        body = w[1:] if neg else w
+        rule = self.nat_ctx[1:] and self.nat_ctx[1].split()[1:]
+        flat = " ".join([top] + ([steering_mod.RULE_LEVEL] + rule
+                                 if rule else []) + body)
+        # A LEVEL IS ENTERED ONLY UNDER A NAME IT CAN HAVE (#484's rule): the
+        # staging refuses a bad name, and the prompt must not move into it.
+        if not rule and not neg and len(body) == 2 \
+                and body[0] == steering_mod.RULE_LEVEL \
+                and steering_mod.stage(steering_mod.empty(),
+                                       [top] + body) is None:
+            self.nat_ctx.append(" ".join(body))
+        return ("no " if neg else "") + flat
+
     def nat_rewrite(self, line):
         """
         `nat` and `cgnat` as the levels they are (#446), and what is typed in
@@ -20747,6 +20852,9 @@ class Shell:
             if not line:
                 return ""
             line = self.aaa_rewrite(line)
+            if not line:
+                return ""
+            line = self.steering_rewrite(line)
             if not line:
                 return ""
             line = self.nat_rewrite(line)
@@ -21183,6 +21291,16 @@ class Shell:
             why = pppoe_mod.stage(self.candidate.pppoe, w)
             if why:
                 self.err_prose("pppoe: not taken", why)
+            return True
+        # Steering (#642), as steering_rewrite made it of what was typed
+        # under `traffic-steering`: checked here by the rule a saved file is
+        # read with. An administrator's: it moves traffic, as routing does.
+        if _lvl == steering_mod.HIERARCHY:
+            if not self.require(CAP_ALL, steering_mod.HIERARCHY):
+                return True
+            why = steering_mod.stage(self.candidate.steering, w)
+            if why:
+                self.err_prose(f"{steering_mod.HIERARCHY}: not taken", why)
             return True
         # RADIUS (#607), as aaa_rewrite made it of what was typed under
         # `aaa` > `radius`: checked here by the rule a saved file is read
@@ -24867,6 +24985,9 @@ class Shell:
         if line.split()[:2] == ["show", "quality"]:
             self.show_quality()
             return
+        if line.split()[:2] == ["show", steering_mod.HIERARCHY]:
+            self.show_steering()
+            return
         if line.split()[:2] == ["show", "ipsec"]:
             self.show_ipsec(line.split()[2:])
             return
@@ -25060,6 +25181,19 @@ class Shell:
                         if _lvl == DATAPLANE_LEVEL
                         else nest_system(None, **{_lvl: getattr(cfg, _lvl)}))
                 block = [b[2:] for b in _sub[2:-2]]
+            print("\n".join(block) if block else
+                  "nothing is configured here yet")
+            return
+        # Standing in `traffic-steering` or one of its rules (#642): that
+        # level's lines.
+        if self.nat_ctx and not self.frr_ctx and \
+                self.nat_ctx[0] == steering_mod.HIERARCHY:
+            if len(self.nat_ctx) > 1:
+                block = steering_mod.rule_body(
+                    cfg.steering["rules"].get(self.nat_ctx[1].split()[1])
+                    or {})
+            else:
+                block = steering_mod.body(cfg.steering)
             print("\n".join(block) if block else
                   "nothing is configured here yet")
             return
@@ -27520,6 +27654,120 @@ class Shell:
             if why:
                 out[name]["why"] = why
         return out
+
+    def steering_data(self):
+        """
+        Each steering rule (#642) as `show traffic-steering`, the API and
+        SNMP read it: steering.rule_rows() over what the commit wrote, the
+        prober's state and the packets each rule's routes counted - the
+        load-balance counter of its prefix in the policy tables where it is
+        the first candidate (`show ip fib table <t> <prefix>`, `to:[n:...]`).
+        Returns (conf, rows, why, classifier hits).
+        """
+        conf = steering_mod.read_conf()
+        state, why = steering_mod.read_state()
+        counts, hits = {}, {}
+        plan_ = conf.get("plan") or {}
+        if plan_.get("families"):
+            for fam, f in sorted(plan_["families"].items()):
+                for e in f["entries"]:
+                    if not e["candidates"]:
+                        continue
+                    rc, out = self.dp.run(f"show ip{'6' if fam == '6' else ''}"
+                                          f" fib table {e['table']} "
+                                          f"{e['prefix']}")
+                    if rc == 0:
+                        n = e["candidates"][0]["rule"]
+                        counts[n] = counts.get(n, 0) + \
+                            steering_mod.route_packets(out)
+            rc, out = self.dp.run("show classify tables verbose")
+            got = steering_mod.hits_by_match(out) if rc == 0 else {}
+            for fam, rec in sorted((conf.get("applied") or {})
+                                   .get("classify", {}).items()):
+                for sess in plan_["families"].get(fam, {}).get("sessions",
+                                                               []):
+                    m = steering_mod.match_hex(int(fam), sess["dscp"])
+                    k = (rec.get(sess["table"]), m)
+                    if k in got:
+                        label = (f"IPv{fam} "
+                                 + ("any" if sess["dscp"] is None
+                                    else f"dscp {sess['dscp']}"))
+                        hits[label] = got[k]
+        rows = steering_mod.rule_rows(conf, state, why, counts or None)
+        return conf, rows, why, hits
+
+    def show_steering(self):
+        """`show traffic-steering` (#642): the interfaces and each rule -
+        what it matches, its tunnel, the packets it matched, and whether it
+        steers or has fallen back to the routing table and why."""
+        conf, rows, why, hits = self.steering_data()
+        for line in steering_mod.show_rows(conf, rows, why, hits):
+            print(line)
+
+    def device_steering(self) -> dict:
+        """
+        The `traffic-steering` block the dataplane holds (#642): the
+        statements the commit wrote, when the dataplane still has each
+        interface's input table and the policy tables (steering.
+        held_by_dataplane); nothing otherwise.
+        """
+        import copy
+        conf = steering_mod.read_conf()
+        if steering_mod.is_empty(conf["held"]):
+            return steering_mod.empty()
+        index_of = steering_mod.index_map(self.api)
+        if not steering_mod.held_by_dataplane(self.api, conf, index_of):
+            return steering_mod.empty()
+        return copy.deepcopy(conf["held"])
+
+    def check_steering(self, target) -> bool:
+        """
+        `commit check`'s half for steering (#642): steering.check() - a rule
+        with no match or no tunnel, a tunnel missing or without the rule's
+        family, two rules with one match, an interface that is not a LAN's,
+        a table of the policy tables' range in use. False on a refusal.
+        """
+        ok = True
+        for verdict, prose in steering_mod.check(target.steering, target):
+            self.err_prose(verdict, prose)
+            ok = False
+        return ok
+
+    def apply_steering(self, target) -> bool:
+        """
+        The `traffic-steering` block into the dataplane (#642), rebuilt
+        whole: what the last commit applied taken out (steering.teardown),
+        the plan built (steering.build) - without the paths over a tunnel
+        the prober has taken them off, so a commit neither undoes a
+        demotion nor puts traffic back on a dead path - and the record
+        written for the prober and the read-back.
+        """
+        conf = steering_mod.read_conf()
+        index_of = steering_mod.index_map(self.api)
+        failed = steering_mod.teardown(self.api, conf.get("applied"),
+                                       index_of)
+        plan_, applied = {}, {}
+        if not steering_mod.is_empty(target.steering):
+            plan_ = steering_mod.plan(target.steering, target,
+                                      self.device_addresses())
+            state, why = steering_mod.read_state()
+            applied, more = steering_mod.build(
+                self.api, plan_, index_of,
+                steering_mod.suppressed_now(state, why))
+            failed += more
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            ok, why = steering_mod.write_conf(steering_mod.conf_record(
+                target.steering, plan_, applied))
+        finally:
+            os.umask(old_umask)
+        if not ok:
+            failed.append(why)
+        if failed:
+            self.err_prose(f"{steering_mod.HIERARCHY}: not all of it was "
+                           "applied", "; ".join(failed))
+            return False
+        return True
 
     def show_quality(self):
         """`show quality` (#630): one row per measured path - what probed

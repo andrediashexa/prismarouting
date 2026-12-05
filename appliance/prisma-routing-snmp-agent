@@ -221,6 +221,9 @@ class Values:
             # (0644 under /run/prisma-routing, as sas.json is).
             "quality": quality_rows(read_ike_state(QUALITY_STATE),
                                     time.time()),
+            # #642: the steering rules, off the same prober's other file.
+            "steering": steering_rows(read_ike_state(STEERING_STATE),
+                                      time.time()),
             # #631: a leased address is ipAddressOrigin dhcp, not manual.
             "ip": ip_rows(prefixes, if_indexes(sorted(prefixes)),
                           parse_dhcp_leased(vppctl("show dhcp client") or "")),
@@ -533,6 +536,15 @@ def more_rows(base, extra):
                           (12, "integer", "age")):
         for n, r in enumerate(extra.get("quality", []), 1):
             out.append((f"{base}.23.3.1.{col}.{n}", typ, r[key]))
+    for col, typ, key in ((2, "string", "name"),
+                          (3, "string", "destination"),
+                          (4, "string", "dscp"),
+                          (5, "string", "via"),
+                          (6, "integer", "state"),
+                          (7, "string", "reason"),
+                          (8, "integer", "age")):
+        for n, r in enumerate(extra.get("steering", []), 1):
+            out.append((f"{base}.23.4.1.{col}.{n}", typ, r[key]))
     ident = extra.get("identity")
     if ident is not None:
         out += [(f"{base}.15.1.0", "gauge", ident["entries"]),
@@ -644,6 +656,34 @@ def quality_rows(state, now):
             "local_pref": int((p.get("action") or {})
                               .get("local_preference") or 0),
             "age": int(p.get("age") or 0)})
+    return rows
+
+
+#: The prober's account of the steering rules (#642), written by the same
+#: `prismash --watch-quality`.
+STEERING_STATE = os.environ.get("PRISMA_STEERING_STATE",
+                                "/run/prisma-routing/steering.json")
+#: prSteeringRuleState's numbers.
+STEERING_STATES = {"steering": 1, "fallen back": 2, "not applied": 3}
+
+
+def steering_rows(state, now):
+    """
+    [{name, destination, dscp, via, state, reason, age}] for
+    prSteeringRuleTable (#642), one per rule sorted by name. A stale or
+    missing state serves no row, as quality_rows: a prober that stopped
+    must not read as rules that steer.
+    """
+    if not state or now - float(state.get("at", 0)) > QUALITY_STALE:
+        return []
+    rows = []
+    for name in sorted(state.get("rules") or {}):
+        r = state["rules"][name]
+        rows.append({"name": name, "destination": r.get("destination", ""),
+                     "dscp": r.get("dscp", ""), "via": r.get("via", ""),
+                     "state": STEERING_STATES.get(r.get("status", ""), 3),
+                     "reason": r.get("reason", ""),
+                     "age": int(r.get("age") or 0)})
     return rows
 
 
