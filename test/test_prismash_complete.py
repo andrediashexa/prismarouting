@@ -8,6 +8,7 @@ checked here.
 """
 import ast
 import contextlib
+import copy
 import io
 import os, re, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "prismash"))
@@ -202,6 +203,37 @@ _s.mode = "config"
 _s.frr_ctx = ["interface ens19"]
 _o = set(_s._options("ipv6 nd ", False)[0])
 check({"suppress-ra", "nat64"} <= _o, f"nat64 offered under nd: {_o}")
+
+print("\n=== a commit that applied everything leaves nothing outstanding (#648) ===")
+# A typed FRR statement is a block of its own at the end of the candidate;
+# frr-reload merges it, and FRR's running configuration read back has it
+# inside the block it already had. The texts never met again, so `exit` after
+# every commit that touched FRR warned "uncommitted changes were discarded"
+# (EVE-NG lab, 0.157.7). The running side here is FRR's merged form.
+_s = prismash.Shell()
+_s.mode = "config"
+_run = _config.Config()
+_run.routing = ["router bgp 65001", " address-family ipv4 unicast",
+                "  neighbor HUBS maximum-prefix 100", " exit-address-family",
+                "exit"]
+_s.candidate = _config.Config()
+_s.candidate.routing = ["router bgp 65001", "exit", "router bgp 65001",
+                        "address-family ipv4 unicast",
+                        "neighbor HUBS maximum-prefix 100", "exit", "exit"]
+check(_s.unapplied(_run), "a candidate no commit applied is outstanding")
+_s.committed = (_s.candidate, _s.candidate.text())
+check(not _s.unapplied(_run),
+      "the candidate a commit applied whole was still called outstanding")
+_s.candidate.routing.append("router ospf")
+check(_s.unapplied(_run), "a statement typed after the commit is outstanding")
+_s.candidate = copy.deepcopy(_s.candidate)
+_s.candidate.routing.pop()
+check(_s.unapplied(_run), "a candidate replaced since the commit (a rollback, "
+      "a load) was taken for the one committed")
+check(not _s.unapplied(_s.candidate),
+      "a candidate the running configuration matches is not outstanding")
+print("  committed whole: nothing outstanding; typed after, or replaced: "
+      "outstanding")
 
 print("\n=== the parser rejects an out-of-range mtu, not the device ===")
 # Refusing it here means the operator is told at the point of typing, instead
