@@ -29,6 +29,11 @@ selection by measured quality** followed in 0.156.16
 STAMP between Prisma boxes and ICMP toward third parties, a path past its
 thresholds for the hold time demoted by local preference, AS-path prepend
 and the graceful-shutdown community, through FRR route-maps the box makes.
+**Steering by prefix and DSCP** followed in 0.157.4
+([#642](https://github.com/andrediashexa/hexarouting/issues/642), sections
+2.4 and 6.2): a LAN's traffic sent over a named tunnel by its destination,
+its DSCP or both, through the classifier and policy tables, back to the
+routing table when the tunnel is down, demoted or its BFD session is.
 Prisma Routing will connect a company's headquarters and branches
 with **route-based IPsec IKEv2** (any vendor) and **WireGuard**, run **eBGP**
 inside the tunnels with BFD, and move traffic off a link whose measured loss,
@@ -449,6 +454,74 @@ taken at the prompt and refused at `commit check` with the reason; a branch
 whose link is PPPoE puts a modem or a router in front of the box and takes
 its address from it by DHCP.
 
+### 2.4 Measured for #642, on 2026-12-04: steering by prefix and DSCP
+
+[#642](https://github.com/andrediashexa/hexarouting/issues/642) asked for
+traffic matched by prefix and DSCP to be sent over a named tunnel, and to
+fall back to the routing table when that tunnel cannot carry it.
+`lab/sdwan-steer-study.sh` (a measurement, not in the suite) measured VPP
+26.06's two candidates on one dataplane: a LAN (`pg0`, frames into
+`ethernet-input`), two GRE tunnels to a Linux peer, a default route over
+`tun0`, and which tunnel carried 1000 packets of each stream, read off the
+tunnels' counters. Same image and host as section 2.1.
+
+| Row | `abf` (ACL-based forwarding) | The classifier into a policy table |
+|---|---|---|
+| Matches a destination prefix | yes | as a route in the table (below) |
+| Matches DSCP | **no**: VPP 26.06's `acl_rule` has no DSCP field | yes, `set-ip4-fib-id`/`set-ip6-fib-id` from a hex mask on the frame |
+| ECN bits set on an EF packet (TOS 185) | - | missed with the `l3 ip4 tos` mask (the whole byte); **matched with a mask of `0xfc`** |
+| The steered tunnel admin down, a lower-preference path "lookup in table 0" | back to the table's tunnel | back to the table's tunnel |
+| The same with **no** fallback path | **dropped**: 0 of 1000 on either tunnel | - |
+| The far end dead, the tunnel still up | blackholed, as anything routed over it is; removing the steered path from the policy took 6 ms at the CLI | blackholed; removing its three routes took 17-20 ms |
+| Both on one interface, a packet both match | `abf` decides: it runs after `ip4-inacl` on `ip4-unicast` | - |
+| IPv6 | **the preference is ignored**: both paths became ECMP buckets (`buckets:2`), so no fallback by preference | yes, mask `0x0fc0` over bytes 14-15 |
+| A policy naming an ACL that does not exist | accepted, silently | - |
+| A "permit dst" IPv6 ACL with no `src` | an ACL of **no** rules, silently | - |
+| Cost per packet (clocks, 100-byte frames, one core) | `abf-input-ip4` 270-320, the same with 1 or 101 prefixes | `ip4-inacl` 120-160 |
+
+Measured on the way, each one a requirement on the build:
+
+* **The classifier reads the frame, not the packet.** Its `l3` masks start
+  14 bytes into the frame; a stream sent straight into `ip4-input`, with no
+  Ethernet header, missed every packet. A LAN delivers frames, so this binds
+  the lab and not the product.
+* **A policy table with a default over a tunnel takes the box's own
+  traffic.** A packet to the LAN address of the box itself, EF, went into the
+  tunnel. The box's own and connected prefixes MUST be routes in every policy
+  table that look up table 0; with them, it was delivered locally.
+* **An interface holds one input classifier table per family**: attaching a
+  second left the first in place.
+* **A mask of nothing is refused** (`-7`), so "any DSCP" is a second table
+  chained on a miss, matching the IP version nibble.
+
+**Chosen: one mechanism, the classifier and the FIB.** Table A matches the
+DSCP bits (`0xfc`), one session per DSCP a rule names, each sending to that
+DSCP's policy table; a miss chains to table B, which matches every packet of
+the family and sends it to the "any DSCP" policy table. A rule's prefix is a
+route in the policy table of its DSCP (and a rule for any DSCP is a route in
+all of them), so **the most specific prefix decides between rules**, as it
+does everywhere else on a router. Every steered path is followed by the same
+prefix "lookup in table 0" at preference 1, and every table ends in a
+default that looks up table 0 - so a tunnel that goes down falls back to the
+routing table, and a demotion or a BFD failure removes the steered paths.
+Measured with three overlapping rules:
+
+| Stream | Rule | Tunnel |
+|---|---|---|
+| plain to 198.51.100.10 | none | tun0, the table's |
+| plain to 203.0.113.10 | R1: 203.0.113.0/24, any DSCP, via tun1 | tun1 |
+| EF to 198.51.100.10 | R2: EF, any destination, via tun1 | tun1 |
+| EF to 198.51.100.200 | R3: 198.51.100.128/25 and EF, via tun0 (more specific than R2) | tun0 |
+| EF with ECT(1) to 198.51.100.10 | R2 | tun1 |
+| AF41 to 203.0.113.10 | R1 | tun1 |
+| EF to the box's own address | none: a connected route in the table | delivered locally |
+| tun1 admin down: EF, and plain to 203.0.113.10 | fallback | tun0 |
+| IPv6: EF, and EF with ECT(1) | R2's IPv6 twin | tun1 |
+
+`abf` was rejected: it cannot match DSCP, it overrides the classifier on any
+packet both match, its preference does not hold for IPv6, and with no fallback
+path it drops.
+
 ## 3. Topology
 
 Hub-and-spoke with up to two hubs. Each site has one or more WAN links, and a
@@ -791,8 +864,10 @@ flowchart LR
   prefer the same one; a third party that ignores it MAY return traffic by
   another path, and the documentation MUST say so.
 * Load sharing over equal paths uses BGP multipath.
-* Steering by prefix or DSCP MAY follow (`abf` is in the image). Steering by
-  application is **out of scope**: it needs the deep packet inspection that
+* Steering by prefix or DSCP MAY follow - **delivered in 0.157.4**
+  ([#642](https://github.com/andrediashexa/hexarouting/issues/642), section
+  6.2), by the classifier and the FIB rather than `abf` (section 2.4).
+  Steering by application is **out of scope**: it needs the deep packet inspection that
   [roadmap.md](roadmap.md) section 4 refuses.
 
 ### 6.1 As built in 0.156.16 ([#630](https://github.com/andrediashexa/hexarouting/issues/630))
@@ -818,7 +893,7 @@ branch's own prober steers what the hub sends back (each end chooses its own
 outbound path, as planned). **A third party that ignores the community and
 the prepend MAY return traffic by the demoted path**; a third-party branch
 measured by ICMP is demoted on this box's side only. Steering by prefix or
-DSCP was not built: `abf` remains in the image for it.
+DSCP was not built in that release; section 6.2 is how it was.
 
 Measured, `lab/sdwan-quality.sh` (docs/routing.md has the table): with a hold
 of 5 s, +80 ms on one WAN moved the traffic in 10.7 s - 4.8 s for the 5 s
@@ -826,6 +901,31 @@ window's figure to cross 60 ms, the hold, and 0.9 s for FRR and the FIB - and
 back 9.6 s after the WAN recovered (10.5 s and 9.7 s in a second run); 10 %
 loss moved it in 19.1 s and 8.7 s (the 5 s figure of 10 % loss can dip under
 5 % and the hold restarts); two bad paths whose order swapped, 10.2 s.
+
+### 6.2 As built in 0.157.4 ([#642](https://github.com/andrediashexa/hexarouting/issues/642))
+
+docs/routing.md, *Steering by prefix and DSCP*, has the statements, the
+screen and the lab's table; this is the design and why. It is section 2.4's
+chosen design, built over the binary API.
+
+| Question | Decided | Why, measured |
+|---|---|---|
+| The mechanism | The classifier on the LAN's input into policy tables, per family: table A on the DSCP bits (`0xfc` at frame offset 15, `0x0fc0` over 14-15), one session per DSCP a rule names; on a miss table B on the IP version nibble, into the "any DSCP" table | Section 2.4: `abf` cannot match DSCP, overrides the classifier, ignores preference for IPv6 and drops with no fallback; ECN missed with a mask of the whole byte |
+| How rules combine | A rule's prefix is a route in its DSCP's table, and a rule for any DSCP is one in every table; candidates for one prefix by preference, the DSCP's rule first, then the lookup in the interfaces' table | The most specific prefix decides, as everywhere on a router; with three overlapping rules every stream landed where section 2.4's table says, in `lab/sdwan-steer.sh` as in the study |
+| The box's own traffic | Every address network of the interfaces' table - the configuration's and, at the commit, a lease's - a lookup there from every policy table | Without them a rule for any destination tunnelled a packet to the box's own address (2.4) |
+| The table ids | 2147483000 + the DSCP, and 2147483064 for any; a VRF in 2147483000-2147483646 refused at `commit check` | Under 2^31: VPP 26.06's CLI reads a table id as a signed int, and `show ip fib table 4294967046` printed every table instead of that one |
+| A rebuild | Every commit that changes the plan takes the classifier out and refills the policy tables; the tables are never deleted | Measured: a table deleted and made again at the same index forwarded nothing - its mtrie held no leaf for the default route that `show ip fib` showed |
+| A tunnel down | The dataplane's own fallback, by preference | Section 2.4; measured again here, both families |
+| Demoted, or BFD down | The path prober takes the tunnel's steered paths out of the policy tables, reading them back first, and puts them back; a commit builds without them | The prober already decides the demotion (6.1), so one process owns both; a tunnel whose BFD session has never come up is not steered over |
+| Where the interface may be | A port or a bundle, untagged; not a tunnel, a loopback, a VLAN sub-interface or an interface with CGNAT | The classifier reads the frame at fixed offsets, and a VLAN tag moves the IP header 4 bytes; CGNAT and the classifier on one interface were not measured together. Choosing the conservative answer where 2.4 measured nothing |
+| Visible | `show traffic-steering`, `show log kind steering`, `prSteeringRuleTable`, `ListSteeringRules`, GetConfig area `steering` | A rule's state is the tunnel's reason: down, demoted with its figure, or BFD |
+
+Measured in `lab/sdwan-steer.sh`, three runs: +100 ms on the steered
+tunnel's WAN removed its paths in 7.5-7.7 s with a 3 s hold, and recovery
+put them back in 7.0-8.1 s; the far end's BFD silent removed them in
+0.5-1.3 s (0.3 s of BFD, then up to the prober's next second) and back in
+1.5-1.8 s. The prober used 4.7 % of a core keeping three rules and probing
+one path, most of it a vtysh run each second for BFD's state.
 
 ## 7. What every part must carry
 
@@ -860,6 +960,7 @@ These bind each sub-issue and are not a phase of their own.
 | 5 | [#629](https://github.com/andrediashexa/hexarouting/issues/629) | BGP over tunnels, BFD, two hubs - **delivered in 0.156.13** (`bgp listen range` and `bgp listen limit` on the hub; the design, the anti-leak policy and the failover times in section 5.1; `lab/sdwan-hubs.sh`) | 3 or 4 |
 | 6 | [#630](https://github.com/andrediashexa/hexarouting/issues/630) | Path selection by quality - **delivered in 0.156.16** (`quality probe stamp\|icmp`, thresholds, hold and hysteresis under `interface tun<n>`; a STAMP reflector on every tunnel; demotion by local preference, prepend and `65535:0` through `PQ-` route-maps; `show quality`, `show tunnel`, `show log`, `prPathQualityTable`, `ListTunnels`; section 6.1, `lab/sdwan-quality.sh`) | 5 |
 | 7 | [#631](https://github.com/andrediashexa/hexarouting/issues/631) | DHCP client; PPPoE client study - **delivered in 0.156.14** (`ipv4 address dhcp` with `dhcp default-route distance`, `tunnel source <interface>` followed by the host's watcher, `show dhcp client`; a PPPoE client measured and refused, section 2.3; docs/routing.md, *A branch's WAN*) | 1 |
+| 9 | [#642](https://github.com/andrediashexa/hexarouting/issues/642) | Steering by prefix and DSCP - **delivered in 0.157.4** (`traffic-steering` with its interfaces and `rule <name>`: `match destination`, `match dscp`, `via tun<n>`; the classifier into policy tables, fallback by preference, the prober taking a demoted or BFD-down tunnel's paths off; `show traffic-steering`, `show log kind steering`, `prSteeringRuleTable`, `ListSteeringRules`; sections 2.4 and 6.2, `lab/sdwan-steer.sh`) | 6 |
 | 8 | [#635](https://github.com/andrediashexa/hexarouting/issues/635) | The medium: `vpp-crypto-engines` on the host, `prisma-ike` among its images, the IKE directories in `install.sh` - **delivered in 0.157.0** | 1-7 |
 
 ```mermaid

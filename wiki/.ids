@@ -92,6 +92,7 @@ reference/prismash-vty-user-guide/routing-policy-policy-options.md 006a32e2-e962
 reference/prismash-vty-user-guide/routing-ssh-users-and-snmp.md a9141f17-ca69-4fe1-8e31-a91931f42539
 reference/prismash-vty-user-guide/sd-wan-hub-and-branches-with-bgp.md 265218f4-2bef-4b17-9b64-2ef4068ce8dd
 reference/prismash-vty-user-guide/sd-wan-path-selection-by-link-quality.md 29df4c99-9035-4bcd-a8e7-832594e87cf5
+reference/prismash-vty-user-guide/sd-wan-traffic-steering-by-prefix-and-dscp.md 0695548b-eeb9-44aa-b562-a343f8f0b73a
 reference/prismash-vty-user-guide/show-commands.md 5a6aab07-0dbe-4fe1-a356-9e35a5994025
 reference/prismash-vty-user-guide/wireguard-tunnels.md 97250da8-f88e-41c5-b220-df64742bf3a3
 reference/timeouts-and-the-rfc-floors.md 52ec307f-bbb8-4ef1-ba85-83e7a1f70574
@@ -111,6 +112,7 @@ referencia-2/vty-prismash-guia-de-uso/configuracion-de-pppoe.md 54695167-4078-47
 referencia-2/vty-prismash-guia-de-uso/enrutamiento-ssh-usuarios-y-snmp.md 6ddf963e-a42a-44a8-a88d-7fc6e5379a58
 referencia-2/vty-prismash-guia-de-uso/index.md c841489f-199f-4251-901b-acdaad10267d
 referencia-2/vty-prismash-guia-de-uso/politica-de-enrutamiento-policy-options.md f876eb15-1b05-475d-8ba0-d848ac26d1fc
+referencia-2/vty-prismash-guia-de-uso/sd-wan-desvio-de-trafico-por-prefijo-y-dscp.md 0b88da34-5043-4be0-bbb8-49b0c3406263
 referencia-2/vty-prismash-guia-de-uso/sd-wan-hub-y-sucursales-con-bgp.md dda79457-a51d-4f6b-8cb9-61c0b64d6553
 referencia-2/vty-prismash-guia-de-uso/sd-wan-seleccion-de-camino-por-calidad-del-enlace.md a853144e-de7e-40c5-af2d-9debf63a1365
 referencia-2/vty-prismash-guia-de-uso/tuneles-gre-e-ipip.md dd7cc1d6-d7e0-4c55-93b2-941ccc4838a9
@@ -131,6 +133,7 @@ referencia/vty-prismash-guia-de-uso/configuracao-de-pppoe.md 71d55f70-dffb-43e4-
 referencia/vty-prismash-guia-de-uso/index.md 76bf5603-f7ce-417c-84fa-afb2fb9fac3b
 referencia/vty-prismash-guia-de-uso/politica-de-roteamento-policy-options.md 1c72d22f-ce14-4ad8-8c65-7f57a72744b1
 referencia/vty-prismash-guia-de-uso/roteamento-ssh-usuarios-e-snmp.md 33f47432-7dcc-4a28-a19c-3bbc281871cc
+referencia/vty-prismash-guia-de-uso/sd-wan-desvio-de-trafego-por-prefixo-e-dscp.md 2ce410aa-72c6-49a1-906f-937e83eb43da
 referencia/vty-prismash-guia-de-uso/sd-wan-escolha-de-caminho-pela-qualidade-do-link.md fe44b91e-1bef-4972-ae3d-f7500300cee3
 referencia/vty-prismash-guia-de-uso/sd-wan-hub-e-filiais-com-bgp.md f27c5350-fdc9-43c7-8101-214e836e9fa8
 referencia/vty-prismash-guia-de-uso/tuneis-gre-e-ipip.md 072d4b45-257d-468c-b7f0-05079ec1610d

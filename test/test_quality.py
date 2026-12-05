@@ -744,6 +744,31 @@ pr.received("tun0", echo, 70.03)
 check(pr.paths["tun0"]["records"][seq].get("t4") == 70.03,
       "received: an ICMP echo reply of ours")
 
+# Steering's second (#642): told the demoted paths, and never the prober's
+# end when it raises.
+check(pr2.demoted() == {"tun0": pr2.states["tun0"].get("reason", "")},
+      "demoted: the paths demoted now, with why")
+check(pr.steer_tick(1.0) == [], "steer_tick: no Steerer, nothing")
+
+
+class _Steer:
+    def __init__(self, boom=False):
+        self.boom, self.told = boom, None
+
+    def tick(self, now, demoted):
+        if self.boom:
+            raise RuntimeError("x")
+        self.told = demoted
+        return ["did"]
+
+
+pr2.steer = _Steer()
+check(pr2.steer_tick(2.0) == ["did"] and "tun0" in pr2.steer.told,
+      "steer_tick: the Steerer told the demoted paths")
+pr2.steer = _Steer(boom=True)
+check(pr2.steer_tick(3.0) == [], "steer_tick: a Steerer that raises is "
+      "the next second's")
+
 print()
 print("ALL TESTS PASSED" if not fail else f"{fail} FAILURES")
 sys.exit(1 if fail else 0)

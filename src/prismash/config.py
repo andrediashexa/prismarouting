@@ -21,6 +21,7 @@ import hashlib
 import policy as policy_mod
 import eventfwd
 import aaa as aaa_mod
+import steering as steering_mod
 import pppoe as pppoe_mod
 
 from system import (SSH_FIELDS, SSH_DEFAULTS, User, validate_ssh,
@@ -5020,6 +5021,10 @@ class Config:
         # RADIUS (#607): aaa.empty()'s shape, the `aaa` > `radius` block,
         # read back from aaa.conf. PPPoE authenticates against it.
         self.aaa: dict = aaa_mod.empty()
+        # Steering by prefix and DSCP (#642): steering.empty()'s shape, the
+        # `traffic-steering` block, read back from what the commit wrote
+        # (steering.CONF_PATH) while the dataplane holds it.
+        self.steering: dict = steering_mod.empty()
         # 0.154.0's `pppoe radius ...` lines a file held, read into `aaa`
         # (#607): (lineno, the line, what it is now). Said at load, like
         # `dropped`, and the next `save` writes the new block.
@@ -5221,6 +5226,7 @@ class Config:
         out += policy_mod.nest(self.policy)
         out += aaa_mod.nest(self.aaa)
         out += pppoe_mod.nest(self.pppoe)
+        out += steering_mod.nest(self.steering)
         if self.hostname:
             out.append(f"hostname {self.hostname}")
         for k in SSH_FIELDS:
@@ -5742,6 +5748,9 @@ class Config:
             numbered, refused = denest_pppoe(numbered)
             cfg.unknown += refused
             cfg.n_statements += len(refused)
+            numbered, refused = steering_mod.denest(numbered)
+            cfg.unknown += refused
+            cfg.n_statements += len(refused)
         for lineno, raw in numbered:
             line = raw.rstrip()
             # A configuration display marks routing statements this VTY did
@@ -5926,6 +5935,13 @@ class Config:
                     s.startswith(f"no {aaa_mod.AAA_HIERARCHY} "):
                 # The `aaa` block (#607), by the prompt's rule.
                 why = aaa_mod.stage(cfg.aaa, s.split())
+                if why:
+                    cfg.unknown.append((lineno, s, why))
+                continue
+            if s.split()[:1] == [steering_mod.HIERARCHY] or \
+                    s.split()[:2] == ["no", steering_mod.HIERARCHY]:
+                # The `traffic-steering` block (#642), by the prompt's rule.
+                why = steering_mod.stage(cfg.steering, s.split())
                 if why:
                     cfg.unknown.append((lineno, s, why))
                 continue
@@ -7275,6 +7291,16 @@ class Config:
             "pppoe_changed": self.pppoe != other.pppoe,
             # And RADIUS's (#607): the same files, and aaa.conf.
             "aaa_changed": self.aaa != other.aaa,
+            # Steering (#642), rebuilt whole when the plan moved - the
+            # statements, or the box's own prefixes and the tunnels' ends it
+            # is made of - or a tunnel it steers over was made again, which
+            # takes every path over the old one with it.
+            "steering_changed": (self.steering != other.steering
+                                 or steering_mod.plan(self.steering, self)
+                                 != steering_mod.plan(other.steering, other)
+                                 or bool(set(tunnel_add) & set(
+                                     steering_mod.plan(other.steering, other)
+                                     ["tunnels"]))),
             # The VRF's table is part of the setting: `vrf mgmt table 101`
             # over 100 moves the box's own traffic to another table.
             "management_changed": (self.management != other.management

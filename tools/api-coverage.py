@@ -216,6 +216,9 @@ OPERATIONAL_RULES = [
      "Interface.dhcp, the lease (#631)"),
     # #630: the measured paths are ListTunnels' quality_* fields.
     (["show", "quality"], "typed", "OperationalService.ListTunnels", "#630"),
+    # #642: each steering rule and whether it steers or fell back.
+    (["show", "traffic-steering"], "typed",
+     "OperationalService.ListSteeringRules", "#642"),
     # #628: the IPsec tunnels' IKE and CHILD SAs are ListTunnels' fields;
     # the certificate store has its own three.
     (["show", "ipsec", "pki"], "typed", "OperationalService.ListIpsecPki",
@@ -459,9 +462,12 @@ TYPED_PHASE4 = {
                            ("tunnel", "tunnels", False),
                            # #630: TunnelConfig.quality_*.
                            ("quality", "tunnels", False)),
+    # #642: the `traffic-steering` block and its rules, area steering.
+    "traffic-steering": (("*", "steering", False),),
+    "steering rule": (("*", "steering", False),),
 }
 #: An area added after phase 4, and the release it was first read in.
-PHASE4_SINCE = {"tunnels": "0.156.10"}
+PHASE4_SINCE = {"tunnels": "0.156.10", "steering": "0.157.4"}
 #: Why a phase-4 area is written as lines, by area.
 PHASE4_LINES_WHY = {
     "system": "a community or trap host carries a secret; system > memory, "
@@ -477,6 +483,7 @@ PHASE4_LINES_WHY = {
     "vrrp": "written as lines, read as fields",
     "bundles": "written as lines, read as fields",
     "tunnels": "written as lines, read as fields",
+    "steering": "written as lines, read as fields",
 }
 
 
@@ -486,7 +493,10 @@ PHASE4_LINES_WHY = {
 BLOCK_ENTRIES = {"config": ("nat", "rpki", "bfd", "router", "interface",
                             "system",
                             "policy-options", "user", "snmp-user",
-                            "route-map", "pppoe", "aaa"),
+                            "route-map", "pppoe", "aaa",
+                            # #642: the block, and a rule in it.
+                            "traffic-steering"),
+                 "traffic-steering": ("rule",),
                  # #597: `aaa` holds one level, `radius`.
                  "aaa": ("radius",),
                  # `vrf <name>` (FRR's block) vs `vrf <name> table <id>`:

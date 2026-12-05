@@ -32,13 +32,18 @@ IMPORTS
         FROM ENTITY-MIB;
 
 prismaRouting MODULE-IDENTITY
-    LAST-UPDATED "202612020000Z"
+    LAST-UPDATED "202612040000Z"
     ORGANIZATION "NetConfig"
     CONTACT-INFO "https://prismarouting.com.br"
     DESCRIPTION
         "Prisma Routing's CGNAT, the transports of its connection records,
         and the build the box runs. Read-only: every object is
         read-only, and the agent refuses every SET."
+    REVISION "202612040000Z"
+    DESCRIPTION
+        "Steering rules under prTunnel: what each matches, the tunnel it
+        steers over, and whether it steers or has fallen back to the
+        routing table and why (#642)."
     REVISION "202612020000Z"
     DESCRIPTION
         "Measured paths under prTunnel: each tunnel's loss, latency and
@@ -2312,6 +2317,104 @@ prPathQualityStateAge OBJECT-TYPE
     ::= { prPathQualityEntry 12 }
 
 --
+-- Tunnels: steering by prefix and DSCP (#642).
+--
+
+prSteeringRuleTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF PrSteeringRuleEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION
+        "One row per `rule` under `traffic-steering`, from the path
+        prober's own account. No row at all when the prober has not written
+        for 10 s. prSteeringRuleState fallenBack(2) is the alarm;
+        prSteeringRuleReason says why."
+    ::= { prTunnel 4 }
+
+prSteeringRuleEntry OBJECT-TYPE
+    SYNTAX      PrSteeringRuleEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One steering rule."
+    INDEX       { prSteeringRuleIndex }
+    ::= { prSteeringRuleTable 1 }
+
+PrSteeringRuleEntry ::= SEQUENCE {
+    prSteeringRuleIndex        Unsigned32,
+    prSteeringRuleName         DisplayString,
+    prSteeringRuleDestination  DisplayString,
+    prSteeringRuleDscp         DisplayString,
+    prSteeringRuleVia          DisplayString,
+    prSteeringRuleState        INTEGER,
+    prSteeringRuleReason       DisplayString,
+    prSteeringRuleStateAge     Integer32
+}
+
+prSteeringRuleIndex OBJECT-TYPE
+    SYNTAX      Unsigned32 (1..4294967295)
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "The row's position, by the rule's name."
+    ::= { prSteeringRuleEntry 1 }
+
+prSteeringRuleName OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The rule's name, as `rule <name>` gives it."
+    ::= { prSteeringRuleEntry 2 }
+
+prSteeringRuleDestination OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The destination prefix it matches; empty for any."
+    ::= { prSteeringRuleEntry 3 }
+
+prSteeringRuleDscp OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The DSCP it matches as configured (ef, af41, 46); empty for any."
+    ::= { prSteeringRuleEntry 4 }
+
+prSteeringRuleVia OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The tunnel it steers over, tun<n>, as IF-MIB names it."
+    ::= { prSteeringRuleEntry 5 }
+
+prSteeringRuleState OBJECT-TYPE
+    SYNTAX      INTEGER { steering(1), fallenBack(2), notApplied(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "steering - its traffic goes over its tunnel; fallenBack - it goes
+        where the routing table sends it, because the tunnel is down,
+        demoted by its measured quality or its BFD session is down;
+        notApplied - the dataplane holds nothing of it."
+    ::= { prSteeringRuleEntry 6 }
+
+prSteeringRuleReason OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Why it fell back, in the box's words (tun1 demoted: latency 92.6
+        ms over 60 ms); empty while it steers."
+    ::= { prSteeringRuleEntry 7 }
+
+prSteeringRuleStateAge OBJECT-TYPE
+    SYNTAX      Integer32 (0..2147483647)
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Seconds the rule has been in prSteeringRuleState."
+    ::= { prSteeringRuleEntry 8 }
+
+--
 -- Conformance.
 --
 
@@ -2486,6 +2589,14 @@ prPathQualityGroup OBJECT-GROUP
     DESCRIPTION "The measured paths' quality."
     ::= { prGroups 18 }
 
+prSteeringGroup OBJECT-GROUP
+    OBJECTS { prSteeringRuleName, prSteeringRuleDestination,
+              prSteeringRuleDscp, prSteeringRuleVia, prSteeringRuleState,
+              prSteeringRuleReason, prSteeringRuleStateAge }
+    STATUS      current
+    DESCRIPTION "The steering rules and their state."
+    ::= { prGroups 19 }
+
 prCompliance MODULE-COMPLIANCE
     STATUS      current
     DESCRIPTION "What every Prisma Routing box serves."
@@ -2496,7 +2607,7 @@ prCompliance MODULE-COMPLIANCE
                            prConfigGroup, prAuditGroup,
                            prTransceiverGroup, prSensorGroup, prBngGroup,
                            prBngShaperGroup, prTunnelGroup, prIpsecGroup,
-                           prPathQualityGroup }
+                           prPathQualityGroup, prSteeringGroup }
     ::= { prCompliances 1 }
 
 END

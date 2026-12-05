@@ -1335,6 +1335,18 @@ def pki_code(grpc, got):
             else grpc.StatusCode.INVALID_ARGUMENT)
 
 
+def steering_of(sh):
+    """ListSteeringRules (#642): the rules as `show traffic-steering` reads
+    them (Shell.steering_data), the interfaces, and why the prober's state
+    could not be read."""
+    import steering
+    conf, rows, why, _hits = sh.steering_data()
+    return {"rules": steering.api_rows(rows),
+            "interfaces": list((conf.get("held") or {}).get("interfaces")
+                               or []),
+            "unreadable": why}
+
+
 READERS = {
     "interfaces": lambda sh, a: interfaces_of(sh, a or ()),
     "pools": lambda sh, a: pools_of(sh),
@@ -1347,6 +1359,8 @@ READERS = {
     "tunnels": lambda sh, a: [{k: v for k, v in r.items()
                                if not k.startswith("_")}
                               for r in sh.tunnels_data(a or "")],
+    # #642: `show traffic-steering`'s reading.
+    "steering": lambda sh, a: steering_of(sh),
     # #628: the IPsec certificate store, never a key; and its two changes,
     # which ipsec_pki_change() holds to the account's role.
     "ipsec_pki": lambda sh, a: ipsec_pki_items(),
@@ -3444,7 +3458,9 @@ OTHER_FIELDS = {"system": ("system", "SystemConfig", False),
                 "bundles": ("bundles", "BundleConfig", True),
                 "tunnels": ("tunnels", "TunnelConfig", True),
                 "cgnat_globals": ("cgnat_globals", "CgnatGlobalsConfig",
-                                  False)}
+                                  False),
+                # #642: the `traffic-steering` block.
+                "steering": ("steering", "SteeringConfig", False)}
 
 
 def other_areas_pb(pb, out, d):
@@ -4372,6 +4388,14 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                                   for c in r.get("child_sas", [])]
             return pb.ListTunnelsResponse(
                 tunnels=[pb.Tunnel(**r) for r in rows])
+
+        # not a unit: an rpc, driven by lab/api-grpc.sh and
+        # lab/sdwan-steer.sh.
+        def ListSteeringRules(self, req, context):
+            got = self._ask(context, "steering")
+            return pb.ListSteeringRulesResponse(
+                rules=[pb.SteeringRule(**r) for r in got["rules"]],
+                interfaces=got["interfaces"], unreadable=got["unreadable"])
 
         # not a unit: an rpc, driven by lab/api-grpc.sh and lab/ipsec.sh.
         def ListIpsecPki(self, req, context):

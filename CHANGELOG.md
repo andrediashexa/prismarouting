@@ -77,6 +77,28 @@ version has a chance of seeing it.
 
 ### Added
 
+- **SD-WAN: traffic steered over a tunnel by prefix and DSCP**,
+  [#642](https://github.com/andrediashexa/hexarouting/issues/642).
+  `traffic-steering` in configuration mode lists the LAN interfaces the
+  rules apply to, and each `rule <name>` takes `match destination
+  <prefix>`, `match dscp <0-63|ef|af11..af43|cs0..cs7|default>` or both, and
+  `via tun<n>`. The most specific prefix decides between rules; the box's
+  own and connected prefixes stay local; IPv4 and IPv6. Built as
+  docs/sdwan.md 2.4 measured it - the classifier on the LAN's input into
+  policy tables (2147483000 + the DSCP, refused as a VRF), not `abf`, which
+  cannot match DSCP - with every steered path followed by a lookup in the
+  interfaces' table, so a tunnel that goes down falls back by preference in
+  the dataplane. A tunnel demoted by its measured quality or with its BFD
+  session down has its steered paths taken off by the path prober and put
+  back when it recovers: measured in `lab/sdwan-steer.sh`, 7.5-7.7 s after
+  +100 ms on its WAN with a 3 s hold, 0.5-1.3 s after BFD went silent. `show
+  traffic-steering` says each rule's state and why and the packets it
+  matched; `show log kind steering`, PRISMA-ROUTING-MIB's
+  `prSteeringRuleTable` with a Zabbix discovery, the API's
+  `ListSteeringRules` and GetConfig area `steering` (additive). Found on the
+  way: a VPP 26.06 FIB table deleted and made again forwards nothing, so the
+  policy tables are refilled and never deleted.
+
 ### Fixed
 
 ## 0.157.3 - The README describes SD-WAN, the API and prisma-web
