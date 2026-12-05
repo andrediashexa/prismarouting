@@ -1361,6 +1361,7 @@ class Prober:
         self.mtime = None
         self.paths = {}       # name -> {"sock", "seq", "records", "next", ..}
         self.reflectors = {}  # name -> socket
+        self.ifindex = {}     # name -> the device's index its sockets have
         self.reflector = Reflector()
         self.answered = {}
         self.states = {}
@@ -1377,22 +1378,46 @@ class Prober:
 
     def load(self, now, devices=None):
         """Answer STAMP on every tunnel device there is (`devices`, the
-        box's when None); read the conf when it changed, and open and close
-        the probes to match. True when the conf was read."""
+        box's when None: names, or {name: index}); read the conf when it
+        changed, and open and close the probes to match. True when the conf
+        was read."""
         import socket
         if devices is None:
             try:
-                devices = [n for _, n in socket.if_nameindex()]
+                devices = {n: i for i, n in socket.if_nameindex()}
             except OSError:
                 devices = list(self.reflectors)
-        want = set(tunnel_devices(devices))
+        index = devices if isinstance(devices, dict) \
+            else {n: None for n in devices}
+        want = set(tunnel_devices(index))
+        # A DEVICE MADE AGAIN UNDER ITS NAME is another device. A tunnel that
+        # follows a DHCP or PPPoE WAN is rebuilt when its address arrives, and
+        # its Linux side with it; a socket bound to the old one is bound to an
+        # index nothing has (`ss` printed `*%if13:862`), so it hears nothing.
+        # On the EVE-NG lab's branch (0.157.7) both its WireGuard tunnels went
+        # that way: the hub's probes reached the branch, nothing reflected
+        # them, and the hub held two live paths demoted as "no probe answered".
+        moved = {n for n in want if index.get(n) is not None
+                 and self.ifindex.get(n) not in (None, index[n])}
         for name in list(self.reflectors):
-            if name not in want:
+            if name not in want or name in moved:
                 self.reflectors.pop(name).close()
+        for name in sorted(moved & set(self.paths)):
+            path = self.paths[name]
+            path["sock"].close()
+            s = self.open_probe(name, path["conf"])
+            if s is None:
+                self.paths.pop(name)
+                self.mtime = None       # opened again with the conf's next read
+            else:
+                path["sock"] = s
         for name in sorted(want - set(self.reflectors)):
             s = self.open_reflector(name)
             if s is not None:
                 self.reflectors[name] = s
+        for name in want:
+            if index.get(name) is not None:
+                self.ifindex[name] = index[name]
         try:
             m = os.stat(self.conf_path).st_mtime
         except OSError:
