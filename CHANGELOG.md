@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.157.4 - Traffic steered over a tunnel by prefix and DSCP
+
+### Added
+
 - **SD-WAN: traffic steered over a tunnel by prefix and DSCP**,
   [#642](https://github.com/andrediashexa/hexarouting/issues/642).
   `traffic-steering` in configuration mode lists the LAN interfaces the
@@ -98,8 +104,6 @@ version has a chance of seeing it.
   `ListSteeringRules` and GetConfig area `steering` (additive). Found on the
   way: a VPP 26.06 FIB table deleted and made again forwards nothing, so the
   policy tables are refilled and never deleted.
-
-### Fixed
 
 ## 0.157.3 - The README describes SD-WAN, the API and prisma-web
 
