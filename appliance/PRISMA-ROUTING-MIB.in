@@ -2375,7 +2375,49 @@ prSteeringRuleDestination OBJECT-TYPE
     ::= { prSteeringRuleEntry 3 }
 
 prSteeringRuleDscp OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The DSCP it matches as configured (ef, af41, 46); empty for any."
+    ::= { prSteeringRuleEntry 4 }
 
+prSteeringRuleVia OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The tunnel it steers over, tun<n>, as IF-MIB names it."
+    ::= { prSteeringRuleEntry 5 }
+
+prSteeringRuleState OBJECT-TYPE
+    SYNTAX      INTEGER { steering(1), fallenBack(2), notApplied(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "steering - its traffic goes over its tunnel; fallenBack - it goes
+        where the routing table sends it, because the tunnel is down,
+        demoted by its measured quality or its BFD session is down;
+        notApplied - the dataplane holds nothing of it."
+    ::= { prSteeringRuleEntry 6 }
+
+prSteeringRuleReason OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Why it fell back, in the box's words (tun1 demoted: latency 92.6
+        ms over 60 ms); empty while it steers."
+    ::= { prSteeringRuleEntry 7 }
+
+prSteeringRuleStateAge OBJECT-TYPE
+    SYNTAX      Integer32 (0..2147483647)
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Seconds the rule has been in prSteeringRuleState."
+    ::= { prSteeringRuleEntry 8 }
+
+--
 -- A branch's WAN: a PPPoE client's session (#643).
 --
 
@@ -2459,43 +2501,6 @@ prPppoeClientAddress OBJECT-TYPE
     MAX-ACCESS  read-only
     STATUS      current
     DESCRIPTION
-        "The DSCP it matches as configured (ef, af41, 46); empty for any."
-    ::= { prSteeringRuleEntry 4 }
-
-prSteeringRuleVia OBJECT-TYPE
-    SYNTAX      DisplayString
-    MAX-ACCESS  read-only
-    STATUS      current
-    DESCRIPTION "The tunnel it steers over, tun<n>, as IF-MIB names it."
-    ::= { prSteeringRuleEntry 5 }
-
-prSteeringRuleState OBJECT-TYPE
-    SYNTAX      INTEGER { steering(1), fallenBack(2), notApplied(3) }
-    MAX-ACCESS  read-only
-    STATUS      current
-    DESCRIPTION
-        "steering - its traffic goes over its tunnel; fallenBack - it goes
-        where the routing table sends it, because the tunnel is down,
-        demoted by its measured quality or its BFD session is down;
-        notApplied - the dataplane holds nothing of it."
-    ::= { prSteeringRuleEntry 6 }
-
-prSteeringRuleReason OBJECT-TYPE
-    SYNTAX      DisplayString
-    MAX-ACCESS  read-only
-    STATUS      current
-    DESCRIPTION
-        "Why it fell back, in the box's words (tun1 demoted: latency 92.6
-        ms over 60 ms); empty while it steers."
-    ::= { prSteeringRuleEntry 7 }
-
-prSteeringRuleStateAge OBJECT-TYPE
-    SYNTAX      Integer32 (0..2147483647)
-    UNITS       "seconds"
-    MAX-ACCESS  read-only
-    STATUS      current
-    DESCRIPTION "Seconds the rule has been in prSteeringRuleState."
-    ::= { prSteeringRuleEntry 8 }
         "The address IPCP gave this end, on the session's interface
         (pppoe-client<n>); empty with no session up."
     ::= { prPppoeClientEntry 6 }
@@ -2715,6 +2720,7 @@ prSteeringGroup OBJECT-GROUP
               prSteeringRuleReason, prSteeringRuleStateAge }
     STATUS      current
     DESCRIPTION "The steering rules and their state."
+    ::= { prGroups 19 }
 
 prPppoeClientGroup OBJECT-GROUP
     OBJECTS { prPppoeClientInterface, prPppoeClientState,
