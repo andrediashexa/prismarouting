@@ -572,7 +572,14 @@ bpa_show_pppoe_access_command_fn (vlib_main_t *vm, unformat_input_t *input,
   held = bpa_pppoe_held_count (gm->held, BPA_PPPOE_HOLD_SETS_LOG2,
 			       (u32) vlib_time_now (vm), gm->hold);
   clib_spinlock_unlock (&gm->lock);
-  vlib_cli_output (vm, "pppoe-access:%v", names ? names : (u8 *) " none");
+  /* " none" is a C string, not a vector: printed with %v it was read with
+   * a vector's length header, and on a box where a PPPoE client hooked the
+   * guard with no access interface at all it took VPP down (os_panic in
+   * clib_mem_heap_realloc_aligned, measured on 0.157.5, #645). */
+  if (names)
+    vlib_cli_output (vm, "pppoe-access:%v", names);
+  else
+    vlib_cli_output (vm, "pppoe-access: none");
   vlib_cli_output (vm, "hold %u s, macs held %u", gm->hold, held);
   vlib_cli_output (
     vm, "discovery passed %lu not-access %lu held %lu",

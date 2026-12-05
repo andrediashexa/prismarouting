@@ -2572,6 +2572,7 @@ interface ens19
   dhcp default-route distance 10
   exit
 interface ens20
+  no shutdown
   ipv4 address dhcp
   dhcp default-route distance 20
   exit
@@ -2758,6 +2759,7 @@ routes off before it deletes a WireGuard tunnel.
 
 ```
 interface ens19
+  no shutdown
   ipv4 address pppoe
   pppoe username branch1
   pppoe password <set, not shown>
@@ -2776,6 +2778,11 @@ interface ens20
 | `pppoe password <password>` | its password: masked on every screen, write-only in the API | none, required |
 | `pppoe service-name <name>` | dial only a concentrator offering this service | any |
 | `pppoe default-route distance <1-255>` | the distance of the session's default route, against every other route to 0.0.0.0/0 | 254, as a lease's |
+
+**A WAN is shut like any interface until `no shutdown`** (#645): a WAN
+left shut never dials, and `show pppoe client` says `Unable to complete
+PPPoE Discovery`. Measured on an installed box against RouterOS 7.24.5: with
+`no shutdown` the session came up 25 s after the commit.
 
 `pppoe ...` comes after `ipv4 address pppoe`, as `dhcp default-route
 distance` comes after `ipv4 address dhcp`, and `no ipv4 address pppoe`
@@ -2909,11 +2916,21 @@ onlink, which zebra installs the same way and which left the same stale
 path; and the interface taken down before the session, which Linux
 answered the same way.
 
+**The default goes through the concentrator's address, onlink** (#645),
+since 0.157.6. 0.157.5 gave FRR an interface route, `ip route 0.0.0.0/0
+pppoe-client0`, which reaches VPP as an ATTACHED default - and on an
+installed box, against RouterOS 7.24.5, VPP put an exclusive drop at
+preference 0 beside its path: the default forwarded nothing, while the
+box's own pings (which leave by the Linux pair, not the FIB) went through.
+The same interface route to any other prefix forwarded, and so did the
+default through the peer onlink, which the flush above now takes out as
+the session ends like any other path through the interface.
+
 | What | Measured |
 |---|---|
 | From the commit to the dataplane carrying the session | 9.0-11.0 s (the container started, discovery, PAP, IPCP, the watcher) |
 | From pppd's ip-up to the session in the dataplane / FRR's default in its FIB | 1.7-4.0 s / 3.1-5.4 s |
-| FRR's defaults | `[10/0] is directly connected, pppoe-client0` selected, `[20/0] via 198.51.100.1, ens20` standing by; the FIB's lcp-rt default leaves by pppoe-client0 |
+| FRR's defaults | `[10/0] via 100.64.0.1, pppoe-client0 onlink` selected, `[20/0] via 198.51.100.1, ens20` standing by; the FIB's lcp-rt default leaves by pppoe-client0 |
 | Traffic sent by VPP through the session | 5/5, PPPoE session frames from WAN1's MAC at the concentrator |
 | The concentrator restarted: the session in the dataplane again / traffic through it again | 6.9-10.0 s / 8.9-12.0 s after the concentrator went, pppd's 5 s holdoff included (session id 1 again: rp-pppoe numbers from 1) |
 | A wrong password | `last failure  PAP authentication failed` on `show pppoe client`, the default on WAN2, `could not dial` in `show log`; put right, the default back on the session in 3.7-7.8 s |

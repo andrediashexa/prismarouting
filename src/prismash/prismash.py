@@ -11726,10 +11726,12 @@ class Shell:
                  for w, h in cfg.pppoe_client.items()} if cfg is not None \
             else wan.read_wan()["pppoe"]
         if pppoe:
+            peers = {w: l.get("remote")
+                     for w, l in self.pppoe_links(pppoe).items()}
             for vrf, lines in pppoeclient.route_lines(
                     self.device_pppoe_clients(), self.device_addresses(),
                     pppoe, linux, wan.DHCP_ROUTE_TAG,
-                    PPPOE_DISTANCE_DEFAULT).items():
+                    PPPOE_DISTANCE_DEFAULT, peers).items():
                 want.setdefault(vrf, []).extend(lines)
         for args in wan.route_changes(self.frr.lease_routes(), want):
             self.frr.apply_lines(args)
@@ -17549,8 +17551,17 @@ class Shell:
             if not self.write_wan_config(target):
                 return False
         # The PPPoE client's container told what dials (#643): its files,
-        # and started or stopped.
-        if d.get("pppoe_client_changed"):
+        # and started or stopped. AT BOOT ALWAYS (#645): the files are the
+        # last commit's, not the saved configuration's, and a box that
+        # rebooted on a file with no PPPoE - a commit never saved - kept a
+        # WAN's options and its container redialling an interface the box
+        # no longer had ("unrecognized option 'nic-ens3'", every 5 s, on an
+        # installed box). The boot's diff, from an empty dataplane, could not
+        # see it; the files themselves can.
+        if d.get("pppoe_client_changed") or (
+                self.booting and pppoeclient.files_disagree(
+                    pppoeclient.config_names(),
+                    target.pppoe_client)):
             if not self.apply_pppoe_client(target):
                 return False
         if d.get("dhcp_changed") or d.get("pppoe_client_changed"):
