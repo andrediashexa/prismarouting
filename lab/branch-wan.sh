@@ -375,7 +375,7 @@ expect_in "FRR has WAN1's lease route at distance 10" "[10/0] via 192.0.2.1, hos
 # Each tunnel's far end out of its own WAN (#646): the tunnels name
 # host-a-w1 as their source, so 203.0.113.2/32 goes by WAN1's lease router
 # whatever the default does - in FRR, and in the dataplane.
-pin_ok() { vt a "show ip route 203.0.113.2/32" | grep -q "via 192.0.2.1, host-a-w1"; }
+pin_ok() { vt a "show ip route 203.0.113.2/32" | grep -q "192.0.2.1, via host-a-w1"; }
 wait_for 20 pin_ok
 PIN=$(vt a "show ip route 203.0.113.2/32"); echo "$PIN" | grep -E "via|Known" | sed 's/^/  pin: /'
 expect "the tunnels' far end is pinned to WAN1, the WAN they name (#646)" pin_ok
