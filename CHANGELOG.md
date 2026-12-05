@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.157.5 - A PPPoE client on a branch's WAN
+
+### Added
+
 - **A PPPoE client on a branch's WAN**
   ([#643](https://github.com/andrediashexa/hexarouting/issues/643)).
   `ipv4 address pppoe` under a WAN, with `pppoe username`, `pppoe password`
@@ -117,8 +123,6 @@ version has a chance of seeing it.
   interface`, `show log kind pppoe-client`, `prPppoeClientTable` and IP-MIB
   origin other(1) for the session's address, `InterfaceConfig.ipv4_pppoe`
   and `pppoe_*`, `Interface.pppoe` in `ListInterfaces`.
-
-### Fixed
 
 ## 0.157.4 - Traffic steered over a tunnel by prefix and DSCP
 
