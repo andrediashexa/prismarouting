@@ -91,6 +91,15 @@ version has a chance of seeing it.
   full commit applied, and both `exit` and `commit` count it as nothing
   outstanding. Found in the EVE-NG SD-WAN lab, on all three boxes;
   lab/sdwan-quality.sh exits after its commits and checks for the warning.
+- **A tunnel made again under its name is measured and answered again**
+  ([#649](https://github.com/andrediashexa/hexarouting/issues/649)). The
+  prober kept its STAMP sockets by device name; a tunnel that follows a DHCP or
+  PPPoE WAN is rebuilt when the address arrives, its Linux side with it, and
+  the sockets stayed bound to an index no device had (`ss`: `*%if13:862`). The
+  far end's probes arrived and nothing reflected them: on the EVE-NG lab's hub
+  both WireGuard paths to the PPPoE/DHCP branch read `DEMOTED: no probe
+  answered in 5 s` with BGP and BFD up over them. The prober now keeps each
+  device's index with its sockets and opens them again when it changes.
 
 ## 0.157.7 - A tunnel leaves by the WAN it names
 
