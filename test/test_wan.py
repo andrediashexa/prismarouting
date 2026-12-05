@@ -249,11 +249,12 @@ with open(p, "w") as f:
                        {"w1": 0, "w2": 7, "x": 9}, {7: "red"}))
 got = W.read_wan(p)
 check(got == {"dhcp": {"w1": 10, "w2": 0}, "sources": {"tun0": "w1"},
-              "tables": {"w2": 7}, "vrf_names": {7: "red"}, "pppoe": {}},
+              "tables": {"w2": 7}, "vrf_names": {7: "red"}, "pppoe": {},
+              "destinations": {}},
       "what is written is what is read; table 0 and a stranger left out")
 check(W.read_wan(os.path.join(d, "none")) == {"dhcp": {}, "sources": {},
                                                "tables": {}, "vrf_names": {},
-                                               "pppoe": {}},
+                                               "pppoe": {}, "destinations": {}},
       "no file, nothing")
 with open(p, "w") as f:
     f.write(W.wan_text({}, {}, pppoe={"ens19": 10, "ens20": 0}))
@@ -263,6 +264,43 @@ with open(p, "w") as f:
     f.write("[1, 2]")
 check(W.read_wan(p)["dhcp"] == {}, "a file that is not ours, nothing")
 json.loads(W.wan_text({}, {}))
+
+with open(p, "w") as f:
+    f.write(W.wan_text({}, {"tun1": "w2"}, destinations={"tun1": "198.18.2.2"}))
+check(W.read_wan(p)["destinations"] == {"tun1": "198.18.2.2"},
+      "each tunnel's far end (#646)")
+
+print("\n=== pin_lines (#646) ===")
+# Mutations shown red: the far end left to the default (no line); the same
+# far end pinned to two WANs (ECMP across them); `onlink` before the tag,
+# which is not FRR's order and would be taken away and given again on
+# every pass.
+T = W.DHCP_ROUTE_TAG
+LEASES = {"ens4": {"state": "BOUND", "address": "198.18.4.50/24",
+                   "router": "198.18.4.1"}}
+r = W.pin_lines({"tun0": "ens3", "tun1": "ens4"},
+                {"tun0": "198.18.1.2", "tun1": "198.18.2.2"},
+                LEASES, {"ens4": 20},
+                {"ens3": (10, "198.18.3.1", "pppoe-client0")},
+                {"ens3": "ens3", "ens4": "ens4"}, 254)
+check(r == [f"ip route 198.18.1.2/32 198.18.3.1 pppoe-client0 tag {T} 10 "
+             "onlink",
+            f"ip route 198.18.2.2/32 198.18.4.1 ens4 tag {T} 20"],
+      f"each far end out of its own WAN, in FRR's order: {r}")
+check(W.pin_lines({"tun1": "ens4"}, {"tun1": "198.18.2.2"}, {}, {"ens4": 20},
+                  {}, {"ens4": "ens4"}, 254) == [],
+      "no lease yet: no route, the default carries it until there is one")
+check(W.pin_lines({"tun0": "ens3", "tun1": "ens4"},
+                  {"tun0": "198.18.2.2", "tun1": "198.18.2.2"},
+                  LEASES, {"ens4": 0},
+                  {"ens3": (10, "198.18.3.1", "pppoe-client0")},
+                  {"ens3": "ens3", "ens4": "ens4"}, 254)
+      == [f"ip route 198.18.2.2/32 198.18.3.1 pppoe-client0 tag {T} 10 "
+          "onlink"],
+      "a far end two tunnels share: the first tunnel's WAN, once")
+check(W.pin_lines({"tun2": "ens3"}, {"tun2": "198.18.1.2"}, {}, {},
+                  {}, {"ens3": "ens3"}, 254) == [],
+      "a WAN with a typed address: the operator's routing, not pinned here")
 
 print("\n=== route_tag_refusal ===")
 check(W.route_tag_refusal([f"ip route 1.0.0.0/8 2.2.2.2 tag {tag}"])[0]
@@ -397,6 +435,13 @@ check("source_if" not in C.tunnel_dataplane(tt), "tunnel_dataplane: not "
 check(C.tunnel_source_held(None, tt), "tunnel_source_held: followed")
 check(C.tunnel_sources({"tun0": tt, "tun1": C.new_tunnel()})
       == {"tun0": "w1"}, "tunnel_sources")
+# #646: an IPv4 far end of a tunnel that follows a WAN; an IPv6 one (tt),
+# a typed source, and no destination are not pinned.
+t4 = dict(tt, destination="198.18.2.2")
+check(C.tunnel_destinations({"tun0": tt, "tun1": t4,
+                             "tun2": dict(t4, source_if="", source="x"),
+                             "tun3": dict(t4, destination="")})
+      == {"tun1": "198.18.2.2"}, "tunnel_destinations")
 check(C.tunnel_source_address(tt, ["192.0.2.1/24", "fe80::1/64",
                                    "2001:db8::1/64"]) == "2001:db8::1",
       "tunnel_source_address: the destination's family")

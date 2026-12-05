@@ -451,6 +451,15 @@ expect "the dataplane's default leaves by pppoe-client0" via_pppoe
 FWD=$(vb a show ip fib 0.0.0.0/0 | sed -n '/forwarding:/,$p')
 expect "and the dataplane's default forwards, not a drop" \
   sh -c "! printf '%s' \"\$1\" | grep -q 'dpo-drop'" _ "$FWD"
+# tun0's far end out of WAN1, the WAN it names (#646), through the
+# concentrator onlink as the default is.
+pin_ok() { vt a "show ip route 203.0.113.2/32" | grep -q "100.64.0.1, via pppoe-client0 onlink"; }
+wait_for 20 pin_ok
+expect "tun0's far end is pinned to the PPPoE WAN it names (#646)" pin_ok
+if ! pin_ok; then
+  vt a "show ip route 203.0.113.2/32" | sed 's/^/    pin: /'
+  tail -30 /tmp/pc/watch-a.log | sed 's/^/    watch: /'
+fi
 RC=$(hx a -c "show running-config" 2>&1)
 echo "$RC" | sed -n '/^interface host-a-w1/,/exit/p' | sed 's/^/  /'
 expect_in "the running configuration says ipv4 address pppoe" " ipv4 address pppoe" "$RC"

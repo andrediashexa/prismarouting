@@ -43,7 +43,10 @@ _PREFIX = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b")
 # 26.06, table 10 is fib_index:1.
 _VRF = re.compile(r"^ipv4-VRF:(\d+)")
 _NAMED = re.compile(r"^(\S+), fib_index:(\d+)")
-_VIA = re.compile(r"ipv4 via (\d{1,3}(?:\.\d{1,3}){3}) ([^:\s]+)")
+# `[features]` is VPP's mark on an adjacency with output features - a
+# tunnel's midchain on an installed box carries it (#647).
+_VIA = re.compile(r"ipv4 (?:\[features\] )?via (\d{1,3}(?:\.\d{1,3}){3}) "
+                  r"([^:\s]+)")
 _GLEAN = re.compile(r"ipv4-glean: \[src:([^\]]+)\] ([^:\s]+)")
 _RECEIVE = re.compile(r"dpo-receive: (\d{1,3}(?:\.\d{1,3}){3}) on (\S+)")
 
@@ -92,7 +95,19 @@ def parse_fib(text: str, names: dict = None) -> dict:
     vrf = 0
     prefix = None
 
+    # The lines under a `stacked-on` - a tunnel's midchain resting on the
+    # underlay's adjacency - are the WAN's hop, not the route's. Read as
+    # the route's, `show route` printed 10.11.0.0/24 (over WireGuard tun0)
+    # as `198.18.1.1 ens3`, the WAN, with traffic crossing tun0 (#647).
+    stacked = None
     for raw in text.splitlines():
+        indent = len(raw) - len(raw.lstrip())
+        if stacked is not None and raw.strip() and indent > stacked:
+            continue
+        stacked = None
+        if "stacked-on" in raw:
+            stacked = indent
+            continue
         m = _VRF.match(raw)
         if m:
             vrf = int(m.group(1))

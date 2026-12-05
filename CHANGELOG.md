@@ -79,6 +79,22 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A tunnel sourced from a DHCP or PPPoE WAN left by the default route, so
+  it failed with the other WAN**,
+  [#646](https://github.com/andrediashexa/hexarouting/issues/646). Found in
+  an EVE-NG lab of three MikroTik ISPs in eBGP, a hub and two branches: a
+  branch with WAN1 by PPPoE and WAN2 by DHCP, WAN1 cut at its ISP, lost 92%
+  of a branch-to-branch ping - WAN2's tunnel went on leaving by WAN1. A
+  tunnel whose `tunnel source` names such a WAN now gets a /32 to its far
+  end through it (the lease's router, or the session's peer onlink), kept
+  by the same watcher as the lease routes. A branch with that route lost 8
+  packets on the same cut, BFD's time.
+- **`show route` printed a tunnel route's underlay hop instead of the
+  tunnel**, [#647](https://github.com/andrediashexa/hexarouting/issues/647):
+  a branch LAN over WireGuard read `198.18.1.1 ens3`, the WAN, while the
+  dataplane sent it by tun0. The parse took the `stacked-on` adjacency's
+  line, and did not read VPP's `[features]` mark on the tunnel's own.
+
 ## 0.157.6 - A WAN dials by PPPoE on an installed box too
 
 ### Fixed

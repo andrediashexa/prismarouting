@@ -98,7 +98,8 @@ from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
                     unresolved_source, is_unresolved_source,
                     pppoe_client_errors, new_pppoe_client,
                     PPPOE_DISTANCE_DEFAULT,
-                    tunnel_source_errors, tunnel_sources)
+                    tunnel_source_errors, tunnel_sources,
+                    tunnel_destinations)
 import wan
 import pppoeclient
 import doors
@@ -11583,7 +11584,8 @@ class Shell:
                     target.vrfs, {t: n for n, t in
                                   target.vrf_devices.items()},
                     {w: int(h.get("distance") or 0)
-                     for w, h in target.pppoe_client.items()}))
+                     for w, h in target.pppoe_client.items()},
+                    tunnel_destinations(target.tunnels)))
             os.replace(tmp, wan.WAN_PATH)
         except OSError as e:
             self.err_prose("what the WAN needs kept could not be written",
@@ -11725,6 +11727,7 @@ class Shell:
         pppoe = {w: int(h.get("distance") or 0)
                  for w, h in cfg.pppoe_client.items()} if cfg is not None \
             else wan.read_wan()["pppoe"]
+        peers = {}
         if pppoe:
             peers = {w: l.get("remote")
                      for w, l in self.pppoe_links(pppoe).items()}
@@ -11733,6 +11736,24 @@ class Shell:
                     pppoe, linux, wan.DHCP_ROUTE_TAG,
                     PPPOE_DISTANCE_DEFAULT, peers).items():
                 want.setdefault(vrf, []).extend(lines)
+        # Each tunnel's far end out of its own WAN (#646), tagged the same.
+        kept_t = wan.read_wan() if cfg is None else None
+        sources = kept_t["sources"] if cfg is None \
+            else tunnel_sources(cfg.tunnels)
+        dests = kept_t["destinations"] if cfg is None \
+            else tunnel_destinations(cfg.tunnels)
+        if dests:
+            sess = {}
+            if pppoe:
+                for w, d in self.device_pppoe_clients().items():
+                    if d.get("up") and d.get("ifname") in linux \
+                            and peers.get(w):
+                        sess[w] = (int(pppoe.get(w) or
+                                       PPPOE_DISTANCE_DEFAULT),
+                                   peers[w], linux[d["ifname"]])
+            want.setdefault("", []).extend(wan.pin_lines(
+                sources, dests, leases, dhcp, sess, linux,
+                DHCP_DISTANCE_DEFAULT))
         for args in wan.route_changes(self.frr.lease_routes(), want):
             self.frr.apply_lines(args)
         return True
@@ -17564,7 +17585,8 @@ class Shell:
                     target.pppoe_client)):
             if not self.apply_pppoe_client(target):
                 return False
-        if d.get("dhcp_changed") or d.get("pppoe_client_changed"):
+        if d.get("dhcp_changed") or d.get("pppoe_client_changed") \
+                or d.get("tunnel_sources_changed"):
             self.wan_sync(target)
         # The prober's file (#630): which tunnels it answers STAMP on and
         # which paths it measures, after FRR took the PQ-IN hook.

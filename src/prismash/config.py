@@ -4765,6 +4765,18 @@ def tunnel_sources(tunnels: dict) -> dict:
             if t.get("source_if")}
 
 
+def tunnel_destinations(tunnels: dict) -> dict:
+    """{tun<n>: destination} for each tunnel of `tunnels` whose source
+    follows an interface and whose far end is a typed IPv4 address (#646):
+    what WAN_PATH keeps so the watcher can pin each one to its WAN."""
+    out = {}
+    for n, t in sorted(tunnels.items()):
+        d = t.get("destination") or ""
+        if t.get("source_if") and d and ":" not in d:
+            out[n] = d
+    return out
+
+
 def tunnel_source_errors(cfg) -> list:
     """
     [(verdict, prose)] for each tunnel of `cfg` whose source names an
@@ -7530,9 +7542,12 @@ class Config:
             "pppoe_client_add": pppoe_add,
             "pppoe_client_del": pppoe_del,
             "pppoe_client_changed": self.pppoe_client != other.pppoe_client,
-            # Where each tunnel's source follows (#631), written whole.
-            "tunnel_sources_changed": tunnel_sources(self.tunnels)
-            != tunnel_sources(other.tunnels),
+            # Where each tunnel's source follows (#631), written whole -
+            # and its far end, pinned to that WAN (#646).
+            "tunnel_sources_changed": (tunnel_sources(self.tunnels),
+                                       tunnel_destinations(self.tunnels))
+            != (tunnel_sources(other.tunnels),
+                tunnel_destinations(other.tunnels)),
             # A tunnel's quality statements (#630): the prober's file,
             # written whole when they changed or a tunnel came or went.
             "quality_changed": (self.quality != other.quality
