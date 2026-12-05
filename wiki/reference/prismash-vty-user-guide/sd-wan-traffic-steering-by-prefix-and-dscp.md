@@ -52,9 +52,9 @@ Each statement is taken out with `no` in front: `no interface <interface>`, `no 
 
 | The tunnel | What happens | How long it takes (measured) |
 |------------|--------------|------------------------------|
-| went down (`shutdown`, or the dataplane sees it go) | the traffic follows the routing table | at once |
+| went down (`shutdown`, or the dataplane sees it go) | the traffic follows the routing table | at once                      |
 | demoted by its measured quality | the paths steered over it are taken out, and come back when it is good again | the quality hold time and a second more: 7.5 to 7.7 s with +100 ms on the link and `quality hold 3` |
-| its BFD session went down | the steered paths are taken out, and come back when it is up | 0.5 to 1.3 s after the far end stopped answering |
+| its BFD session went down | the steered paths are taken out, and come back when it is up | 0\.5 to 1.3 s after the far end stopped answering |
 
 A tunnel with a BFD session configured that never came up is not steered over. A `commit` in the middle of a demotion does not put the traffic back on the bad path.
 

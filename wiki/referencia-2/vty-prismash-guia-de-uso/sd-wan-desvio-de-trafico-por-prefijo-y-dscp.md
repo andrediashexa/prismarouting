@@ -52,7 +52,7 @@ El `commit check` rechaza, antes de tocar el dataplane: una regla que no toma na
 
 | El túnel | Qué pasa | Cuánto tarda (medido) |
 |----------|----------|-----------------------|
-| se cayó (`shutdown`, o el dataplane lo ve caer) | el tráfico sigue la tabla de enrutamiento | en el acto |
+| se cayó (`shutdown`, o el dataplane lo ve caer) | el tráfico sigue la tabla de enrutamiento | en el acto            |
 | degradado por la calidad medida | los caminos desviados por él salen, y vuelven cuando vuelve a ser bueno | el tiempo de espera de la calidad y un segundo más: 7,5 a 7,7 s con +100 ms en el enlace y `quality hold 3` |
 | su sesión BFD se cayó | los caminos desviados salen, y vuelven cuando sube | 0,5 a 1,3 s después de que la otra punta dejó de responder |
 
