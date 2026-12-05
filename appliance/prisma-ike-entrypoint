@@ -5,6 +5,13 @@
 # every SA into the dataplane (src/ike/ikesync.py). SIGTERM reaches it and
 # it stops charon, which says DELETE to every peer on its way out.
 set -eu
+# THE SAME IMAGE RUNS A WAN's PPPoE CLIENT (#643), as compose.yaml's
+# pppoe-client service, which says so in the environment rather than by
+# overriding the entrypoint: an `entrypoint:` in compose.yaml is what
+# test/test_image_pins.py refuses, for the dataplane's sake.
+if [ "${PRISMA_IKE_ROLE:-}" = pppoe-client ]; then
+  exec /usr/local/bin/prisma-pppoe-client-entrypoint
+fi
 mkdir -p /run/prisma-routing/ike /var/log/prisma-routing/ike
 exec python3 /usr/lib/prisma-ike/ikesync.py \
   --charon /usr/lib/ipsec/charon \

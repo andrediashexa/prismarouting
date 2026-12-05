@@ -61,6 +61,7 @@ case "$*" in
   "show bond") cat "$D/bond" ;;
   "show bpa identity") cat "$D/identity" ;;
   "show bpa wireguard") cat "$D/wireguard" ;;
+  "show bpa pppoe-client") cat "$D/pppoe-client" ;;
   "show bpa drops") cat "$D/drops" ;;
   "show bpa pool history verify") cat "$D/history" ;;
   "bpa nosuch") echo "bpa: unknown input 'nosuch'" ;;
@@ -179,6 +180,21 @@ w(f"{BOX}/steering.json", json.dumps({
         "status": "fallen back", "via": "tun1", "dscp": "ef",
         "destination": "", "age": 4, "reason": "tun1 is down"}}}))
 os.environ["PRISMA_STEERING_STATE"] = f"{BOX}/steering.json"
+# #643: the pppoe-client container's account, fresh, with every column of
+# prPppoeClientTable to serve: a WAN up, and one refused.
+os.makedirs(f"{BOX}/pppoe-state", exist_ok=True)
+w(f"{BOX}/pppoe-state/w1.state", json.dumps({
+    "pid": 40, "session": 7, "concentrator": "02:fe:4c:1a:2b:3c",
+    "written": _time.time()}))
+w(f"{BOX}/pppoe-state/w1.ipcp", json.dumps({
+    "up": True, "pid": 40, "local": "100.64.0.10", "remote": "100.64.0.1",
+    "at": _time.time() - 60}))
+w(f"{BOX}/pppoe-state/w2.state", json.dumps({
+    "pid": 41, "phase": "failed", "reason": "PAP authentication failed",
+    "reason_at": _time.time() - 5, "written": _time.time()}))
+w(f"{BOX}/pppoe-client", "pppoe-client0 wan w1 pair tap1 up\n"
+  "  session 7 peer 02:fe:4c:1a:2b:3c\n")
+os.environ["PRISMA_PPPOE_STATE"] = f"{BOX}/pppoe-state"
 os.environ["PRISMA_VERSION_FILE"] = f"{BOX}/VERSION"
 ONE_SUB = STATS.replace("[0 @ 1]: 2 packets /bpa/pool/subscribers",
                         "[0 @ 1]: 0 packets /bpa/pool/subscribers")
@@ -727,6 +743,42 @@ check(_ms.get(f"{P}.23.4.1.2.2") == ("string", "VOICE")
                                                  "92.6 ms over 60 ms")
       and _ms.get(f"{P}.23.4.1.8.1") == ("integer", 9),
       "prSteeringRuleTable's rows")
+# #643: the WANs that dial by PPPoE - w1 up, w2 refused, w3 a container
+# that stopped writing. Mutations shown red: up from ip-up alone, with the
+# dataplane not carrying the session; a stale state believed.
+_PS = {"w1": ({"pid": 40, "session": 7, "concentrator": "02:fe:4c:1a:2b:3c",
+               "written": 1000},
+              {"up": True, "pid": 40, "local": "100.64.0.10",
+               "remote": "100.64.0.1", "at": 900}),
+       "w2": ({"pid": 41, "phase": "failed",
+               "reason": "PAP authentication failed", "reason_at": 990,
+               "written": 1000}, {}),
+       "w3": ({"pid": 42, "written": 100}, {})}
+_SHOWPC = ("pppoe-client0 wan w1 pair tap1 up\n  session 7 peer "
+           "02:fe:4c:1a:2b:3c\npppoe-client1 wan w2 pair tap2 down\n")
+_pr = agent.pppoe_client_rows(_PS, _SHOWPC, 1001)
+check([(r["interface"], r["state"]) for r in _pr]
+      == [("w1", 1), ("w2", 3), ("w3", 5)]
+      and _pr[0]["session"] == 7 and _pr[0]["uptime"] == 101
+      and _pr[1]["failure"] == "PAP authentication failed"
+      and _pr[1]["failure_age"] == 11 and _pr[1]["address"] == "",
+      f"the PPPoE client's rows (#643): {_pr}")
+check(agent.pppoe_client_rows(_PS, "", 1001)[0]["state"] == 2,
+      "ip-up alone, the dataplane not carrying it: dialling")
+_psd = f"{BOX}/pppoe"
+os.makedirs(_psd, exist_ok=True)
+w(f"{_psd}/w1.state", json.dumps(_PS["w1"][0]))
+w(f"{_psd}/w1.ipcp", json.dumps(_PS["w1"][1]))
+check(agent.read_pppoe_states(_psd) == {"w1": _PS["w1"]}
+      and agent.read_pppoe_states(f"{BOX}/none") == {},
+      "read_pppoe_states: the container's files, or nothing")
+_mp = {o: (t, v) for o, t, v in agent.more_rows(P, {"pppoe": _pr})}
+check(_mp.get(f"{P}.24.1.1.2.1") == ("string", "w1")
+      and _mp.get(f"{P}.24.1.1.3.2") == ("integer", 3)
+      and _mp.get(f"{P}.24.1.1.6.1") == ("string", "100.64.0.10")
+      and _mp.get(f"{P}.24.1.1.9.2") == ("string",
+                                        "PAP authentication failed"),
+      "prPppoeClientTable's rows")
 print("  [ ok ] the parsers read the screens a lab printed")
 
 print("\n=== the box's own state: tuning, self-test, commits, trail (#524) ===")
@@ -1080,6 +1132,18 @@ check(_ip.get(f"{I}.34.1.6.1.4.100.64.3.254") == ("integer", 4)
       "a leased address: origin dhcp, storage volatile, its prefix dhcp")
 check(_ip.get(f"{I}.34.1.6.2.16.32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.1")
       == ("integer", 2), "a typed one beside it stays manual")
+# #643: a PPPoE session's address - origin other(1), volatile. Mutation
+# shown red: the session's address read as typed.
+_neg = agent.negotiated_addresses({"pppoe-client0": [("100.64.0.10", 32)],
+                                   "pg0": [("100.64.3.254", 22)]})
+check(_neg == {"100.64.0.10"}, f"negotiated_addresses: {_neg}")
+_ip = {o: (t, v) for o, t, v in agent.ip_rows(
+    {"pppoe-client0": [("100.64.0.10", 32)]}, {"pppoe-client0": 11}, (),
+    _neg)}
+check(_ip.get(f"{I}.34.1.6.1.4.100.64.0.10") == ("integer", 1)
+      and _ip.get(f"{I}.34.1.11.1.4.100.64.0.10") == ("integer", 2)
+      and _ip.get(f"{I}.32.1.5.11.1.4.100.64.0.10.32") == ("integer", 1),
+      "a session's address: origin other, storage volatile")
 # Every column served is one IP-MIB defines, with the type it declares.
 _IM = open(os.path.join(os.path.dirname(AGENT), "..", "test", "mibs",
                         "IP-MIB.txt")).read()

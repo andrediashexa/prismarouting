@@ -43,7 +43,10 @@ prismaRouting MODULE-IDENTITY
     DESCRIPTION
         "Steering rules under prTunnel: what each matches, the tunnel it
         steers over, and whether it steers or has fallen back to the
-        routing table and why (#642)."
+        routing table and why (#642). A WAN that dials by PPPoE, under
+        prWan: each one's session, the concentrator, the address IPCP
+        gave, how long it has been up, and the last failure pppd
+        reported (#643)."
     REVISION "202612020000Z"
     DESCRIPTION
         "Measured paths under prTunnel: each tunnel's loss, latency and
@@ -2372,6 +2375,86 @@ prSteeringRuleDestination OBJECT-TYPE
     ::= { prSteeringRuleEntry 3 }
 
 prSteeringRuleDscp OBJECT-TYPE
+
+-- A branch's WAN: a PPPoE client's session (#643).
+--
+
+prWan OBJECT IDENTIFIER ::= { prObjects 24 }
+
+prPppoeClientTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF PrPppoeClientEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION
+        "One row per WAN that dials its address by PPPoE (`ipv4 address
+        pppoe`), from the pppoe-client container's own account and the
+        dataplane's. prPppoeClientState up(1) is a session the dataplane
+        carries; anything else is the alarm, and prPppoeClientLastFailure
+        says why in pppd's words."
+    ::= { prWan 1 }
+
+prPppoeClientEntry OBJECT-TYPE
+    SYNTAX      PrPppoeClientEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One WAN that dials."
+    INDEX       { prPppoeClientIndex }
+    ::= { prPppoeClientTable 1 }
+
+PrPppoeClientEntry ::= SEQUENCE {
+    prPppoeClientIndex           Unsigned32,
+    prPppoeClientInterface       DisplayString,
+    prPppoeClientState           INTEGER,
+    prPppoeClientSessionId       Integer32,
+    prPppoeClientConcentrator    DisplayString,
+    prPppoeClientAddress         DisplayString,
+    prPppoeClientPeer            DisplayString,
+    prPppoeClientUptime          Integer32,
+    prPppoeClientLastFailure     DisplayString,
+    prPppoeClientLastFailureAge  Integer32
+}
+
+prPppoeClientIndex OBJECT-TYPE
+    SYNTAX      Unsigned32 (1..4294967295)
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "The row's position, by the WAN's name."
+    ::= { prPppoeClientEntry 1 }
+
+prPppoeClientInterface OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The WAN, as IF-MIB's ifDescr names it."
+    ::= { prPppoeClientEntry 2 }
+
+prPppoeClientState OBJECT-TYPE
+    SYNTAX      INTEGER { up(1), dialling(2), refused(3), stopped(4),
+                          unknown(5) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "up: a session the dataplane carries; dialling: pppd is asking, or
+        the session is agreed and not yet handed to the dataplane; refused:
+        the last attempt failed (prPppoeClientLastFailure); stopped: no pppd
+        runs for it; unknown: the container has not said anything for 30 s."
+    ::= { prPppoeClientEntry 3 }
+
+prPppoeClientSessionId OBJECT-TYPE
+    SYNTAX      Integer32 (0..65535)
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The PPPoE session id; 0 with no session up."
+    ::= { prPppoeClientEntry 4 }
+
+prPppoeClientConcentrator OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The concentrator's MAC; empty with no session up."
+    ::= { prPppoeClientEntry 5 }
+
+prPppoeClientAddress OBJECT-TYPE
     SYNTAX      DisplayString
     MAX-ACCESS  read-only
     STATUS      current
@@ -2413,6 +2496,43 @@ prSteeringRuleStateAge OBJECT-TYPE
     STATUS      current
     DESCRIPTION "Seconds the rule has been in prSteeringRuleState."
     ::= { prSteeringRuleEntry 8 }
+        "The address IPCP gave this end, on the session's interface
+        (pppoe-client<n>); empty with no session up."
+    ::= { prPppoeClientEntry 6 }
+
+prPppoeClientPeer OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The concentrator's own address; empty with none."
+    ::= { prPppoeClientEntry 7 }
+
+prPppoeClientUptime OBJECT-TYPE
+    SYNTAX      Integer32 (-1..2147483647)
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Seconds since the session came up; -1 with none."
+    ::= { prPppoeClientEntry 8 }
+
+prPppoeClientLastFailure OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The last failure pppd reported for this WAN, in its words (PAP
+        authentication failed; Timeout waiting for PADO packets; No
+        response to 3 echo-requests); empty for none since the container
+        started."
+    ::= { prPppoeClientEntry 9 }
+
+prPppoeClientLastFailureAge OBJECT-TYPE
+    SYNTAX      Integer32 (-1..2147483647)
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Seconds since prPppoeClientLastFailure; -1 with none."
+    ::= { prPppoeClientEntry 10 }
 
 --
 -- Conformance.
@@ -2595,6 +2715,14 @@ prSteeringGroup OBJECT-GROUP
               prSteeringRuleReason, prSteeringRuleStateAge }
     STATUS      current
     DESCRIPTION "The steering rules and their state."
+
+prPppoeClientGroup OBJECT-GROUP
+    OBJECTS { prPppoeClientInterface, prPppoeClientState,
+              prPppoeClientSessionId, prPppoeClientConcentrator,
+              prPppoeClientAddress, prPppoeClientPeer, prPppoeClientUptime,
+              prPppoeClientLastFailure, prPppoeClientLastFailureAge }
+    STATUS      current
+    DESCRIPTION "The WANs that dial by PPPoE."
     ::= { prGroups 19 }
 
 prCompliance MODULE-COMPLIANCE
@@ -2607,7 +2735,8 @@ prCompliance MODULE-COMPLIANCE
                            prConfigGroup, prAuditGroup,
                            prTransceiverGroup, prSensorGroup, prBngGroup,
                            prBngShaperGroup, prTunnelGroup, prIpsecGroup,
-                           prPathQualityGroup, prSteeringGroup }
+                           prPathQualityGroup, prSteeringGroup,
+                           prPppoeClientGroup }
     ::= { prCompliances 1 }
 
 END

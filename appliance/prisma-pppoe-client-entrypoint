@@ -1,0 +1,12 @@
+#!/bin/sh
+# PID 1 of the pppoe-client container (#643), under docker's init: the
+# directories, then the daemon that runs one pppd per WAN that dials and
+# writes what each says for the host's watcher (src/ike/pppoed.py). SIGTERM
+# reaches it and it stops every pppd, each sending PADT on its way out.
+set -eu
+mkdir -p /run/prisma-routing/pppoe /var/log/prisma-routing/pppoe-client /etc/ppp
+exec python3 /usr/lib/prisma-ike/pppoed.py run \
+  --conf-dir "${PRISMA_PPPOE_CLIENT_DIR:-/etc/prisma-routing/pppoe-client}" \
+  --state-dir "${PRISMA_PPPOE_STATE:-/run/prisma-routing/pppoe}" \
+  --log-dir "${PRISMA_PPPOE_LOG:-/var/log/prisma-routing/pppoe-client}" \
+  --pppd "${PRISMA_PPPD:-/usr/sbin/pppd}"

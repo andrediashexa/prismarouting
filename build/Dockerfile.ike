@@ -24,6 +24,7 @@ RUN apt-get update -qq \
     && apt-get install -y --no-install-recommends \
         strongswan-charon strongswan-swanctl libstrongswan-standard-plugins \
         python3 python3-vpp-api=${VPP_VERSION} \
+        ppp iproute2 \
     && rm -rf /var/lib/apt/lists/*
 # Debian's charon reads /etc/strongswan.d; this file is the product's
 # settings for it (the vici socket where the daemon and nothing else asks,
@@ -31,5 +32,16 @@ RUN apt-get update -qq \
 COPY appliance/strongswan-prisma.conf /etc/strongswan.d/zz-prisma.conf
 COPY src/ike/ /usr/lib/prisma-ike/
 COPY appliance/prisma-ike-entrypoint /usr/local/bin/prisma-ike-entrypoint
-RUN chmod 0755 /usr/local/bin/prisma-ike-entrypoint
+# THE PPPOE CLIENT (#643), the same image in another role
+# (PRISMA_IKE_ROLE=pppoe-client, read by prisma-ike-entrypoint): pppd
+# with rp-pppoe (Debian 12's ppp 2.4.9, the version lab/wan-pppoe-client-
+# study.sh measured) and src/ike/pppoed.py, which runs one pppd per WAN that
+# dials. Not an image of its own: about a megabyte of packages on an image
+# every box already carries, against a second copy of the dataplane's base
+# in the upgrade artifact; and not on the host, whose packages only a
+# medium changes. iproute2 is what its ip-up takes Linux's ppp<n> address
+# off with.
+COPY appliance/prisma-pppoe-client-entrypoint /usr/local/bin/prisma-pppoe-client-entrypoint
+RUN chmod 0755 /usr/local/bin/prisma-ike-entrypoint \
+        /usr/local/bin/prisma-pppoe-client-entrypoint
 ENTRYPOINT ["/usr/local/bin/prisma-ike-entrypoint"]

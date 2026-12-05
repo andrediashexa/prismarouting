@@ -452,6 +452,26 @@ message InterfaceConfig {
   // route the lease gives, against every other route to 0.0.0.0/0. 0 is no
   // statement, which is 254: any route configured wins.
   uint32 dhcp_distance = 19;
+  // `ipv4 address pppoe` (#643): the IPv4 address, the default route and
+  // the resolvers come from a PPPoE session this box dials on the
+  // interface. The session's address is NOT in ipv4, as a lease's is not
+  // (Interface.pppoe has it). An interface's IPv4 address is dialled,
+  // leased or typed - one of them.
+  bool ipv4_pppoe = 20;
+  // `pppoe username <name>`: what the concentrator authenticates.
+  string pppoe_username = 21;
+  // `pppoe password <password>`: WRITE-ONLY. GetConfig never returns it -
+  // it is empty there, and pppoe_password_set says whether one is held. A
+  // SetConfig that leaves it empty keeps the password the box holds for
+  // that interface; to change it, send the new one.
+  string pppoe_password = 22;
+  // Read-only, from GetConfig: whether the interface holds a password.
+  bool pppoe_password_set = 23;
+  // `pppoe service-name <name>`: dial only a concentrator offering it.
+  string pppoe_service_name = 24;
+  // `pppoe default-route distance <1-255>`: as dhcp_distance, for the
+  // session's default route. 0 is no statement, which is 254.
+  uint32 pppoe_distance = 25;
 }
 
 message PortForwardConfig {
@@ -3608,6 +3628,39 @@ message Interface {
   // Its DHCP client (#631), unset when it has none: the lease as
   // `show dhcp client` shows it.
   DhcpLease dhcp = 11;
+  // Its PPPoE client (#643), unset when it does not dial: the session as
+  // `show pppoe client` shows it.
+  PppoeClient pppoe = 12;
+}
+
+// A WAN that dials its address by PPPoE (#643). Never a credential.
+message PppoeClient {
+  // "up" (a session the dataplane carries), "dialling", "failed" (the last
+  // attempt refused: last_failure), "stopped" (no pppd runs) or "unknown"
+  // (the pppoe-client container has said nothing for 30 s).
+  string state = 1;
+  uint32 session_id = 2;
+  // The concentrator's MAC, and the addresses IPCP gave: this end's (on
+  // session_interface) and the concentrator's. Empty when not up.
+  string concentrator = 3;
+  string address = 4;
+  string peer = 5;
+  repeated string dns = 6;
+  uint32 uptime_seconds = 7;
+  // The dataplane's interface the session is carried on, pppoe-client<n>.
+  string session_interface = 8;
+  // The distance of the default route it gives, and whether that route is
+  // the preferred one among the sessions' and the leases'.
+  uint32 distance = 9;
+  bool preferred = 10;
+  string username = 11;
+  string service_name = 12;
+  // The last failure pppd reported, in its words, and how long ago; ""
+  // and -1 with none.
+  string last_failure = 13;
+  int64 last_failure_seconds = 14;
+  // The tunnels whose source follows this interface.
+  repeated string followed_by = 15;
 }
 
 // A DHCP lease on a dataplane interface (#631).

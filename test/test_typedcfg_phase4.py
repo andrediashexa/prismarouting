@@ -310,6 +310,28 @@ check(T.interface_lines(None, dict(T.interface_typed_blank("w2"),
                                       dhcp_distance=0))
       == ["no ipv4 address dhcp", "no dhcp default-route distance"],
       "the lines: the lease before its distance, and both taken off")
+# #643: a WAN's PPPoE client as fields - the password never read back,
+# only whether one is held - and the lines each writes: the password only
+# when one is sent, nothing of `pppoe` on an interface that stops dialling.
+# Mutation shown red: pppoe_password returned as held.
+_tc.pppoe_client = {"w2": {"user": "bob", "password": "pw", "service": "",
+                           "distance": 0}}
+_w2 = T.interface_typed(_tc, "w2")
+check(_w2["ipv4_pppoe"] and _w2["pppoe_username"] == "bob"
+      and _w2["pppoe_password"] == "" and _w2["pppoe_password_set"]
+      and T.pppoe_client_typed(None)["ipv4_pppoe"] is False,
+      "pppoe_client_typed: the statements as fields, the password write-only")
+check(T.interface_lines(_w2, dict(_w2, pppoe_distance=10)) ==
+      ["pppoe default-route distance 10"]
+      and T.interface_lines(_w2, dict(_w2, pppoe_password="new"))
+      == ["pppoe password new"]
+      and T.interface_lines(_w2, dict(_w2, ipv4_pppoe=False,
+                                      pppoe_username=""))
+      == ["no ipv4 address pppoe"],
+      "the lines: a distance, a password sent, and dialling stopped whole")
+check(T.shown_lines(["pppoe password new"]) ==
+      ["pppoe password <set, not shown>"],
+      "and the reply's lines never echo the password")
 check(T.quality_typed({"probe": "stamp", "destination": "", "loss": 5,
                        "latency": None, "jitter": 30, "hold": 0,
                        "hysteresis": None})

@@ -156,6 +156,10 @@ WRITE_MESSAGES = frozenset({
     # operational consequence - detaching stops translation for everyone
     # behind it - so it names who did it like the rest (#124).
     "bpa_interface_add_del_feature",
+    # A WAN that dials by PPPoE (#643): its session's interface made or
+    # removed, and a session given to the dataplane or taken from it.
+    "bpa_pppoe_client_add_del",
+    "bpa_pppoe_client_session_set",
 })
 
 
@@ -1084,6 +1088,11 @@ VTY_MESSAGES = frozenset({
     "classify_add_del_table", "classify_add_del_session",
     "classify_table_by_interface", "input_acl_set_interface",
     "ip_route_dump",
+    # A WAN that dials by PPPoE (#643): the session's interface, the session
+    # the host's watcher hands it, and the dump the running configuration
+    # and `show pppoe client` read.
+    "bpa_pppoe_client_add_del", "bpa_pppoe_client_session_set",
+    "bpa_pppoe_client_dump",
 })
 
 #: The definition sections vpp_papi reads, and how a type is named in each.

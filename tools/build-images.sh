@@ -118,11 +118,13 @@ cp "$REPO/appliance/prisma-bng-entrypoint" "$REPO/appliance/prisma-bng-cli" \
    "$CTX/appliance/"
 
 # The IKE container's (#628): its daemon, strongSwan's settings, the
-# entrypoint.
+# entrypoint - and the PPPoE client's (#643), which is the same image under
+# its own entrypoint (src/ike/pppoed.py is copied with the rest).
 mkdir -p "$CTX/src/ike"
 cp "$REPO"/src/ike/*.py "$CTX/src/ike/"
 cp "$REPO/appliance/strongswan-prisma.conf" \
-   "$REPO/appliance/prisma-ike-entrypoint" "$CTX/appliance/"
+   "$REPO/appliance/prisma-ike-entrypoint" \
+   "$REPO/appliance/prisma-pppoe-client-entrypoint" "$CTX/appliance/"
 
 echo "==> dataplane image, VPP $VPP_VERSION with this tree's plugin"
 docker build -q -f "$REPO/build/Dockerfile.vpp" \
@@ -372,6 +374,22 @@ CONF
     ok "the IKE image runs charon with AES-GCM, AES-CBC, SHA-2, ECP and Curve25519, and its daemon imports"
   else
     bad "the IKE image is incomplete: $(echo "$ikeout" | tr '\n' ' ')"
+  fi
+
+  echo "==> the PPPoE client in the IKE image (#643)"
+  # pppd and rp-pppoe where the daemon looks for them, the daemon imports,
+  # its entrypoint is there, and `ip` for its ip-up.
+  pcout=$(docker run --rm --entrypoint sh "prisma-ike:$VERSION" -c '
+    test -x /usr/sbin/pppd || echo "no pppd"
+    ls /usr/lib/pppd/*/rp-pppoe.so >/dev/null 2>&1 || echo "no rp-pppoe.so"
+    command -v ip >/dev/null 2>&1 || echo "no ip"
+    python3 -c "import sys; sys.path.insert(0, \"/usr/lib/prisma-ike\"); import pppoed" 2>&1 | tail -1
+    test -x /usr/local/bin/prisma-pppoe-client-entrypoint || echo "no entrypoint"
+    echo done' 2>&1)
+  if [ "$(echo "$pcout" | tail -1)" = done ] && [ "$(echo "$pcout" | wc -l)" -eq 1 ]; then
+    ok "the IKE image carries pppd with rp-pppoe, ip, and the PPPoE client's daemon"
+  else
+    bad "the PPPoE client is incomplete in the IKE image: $(echo "$pcout" | tr '\n' ' ')"
   fi
 
   echo "==> the PPPoE image (#597), started"
@@ -753,6 +771,13 @@ drain below cannot take the branch a box in service takes" ;;
     bad "the PPPoE container's limits reached the engine as '$lim'"
   fi
   ccompose --profile bng rm -f bng >/dev/null 2>&1 || true
+  # And the PPPoE client's (#643), profiled the same way: a box whose WANs
+  # do not dial never runs it.
+  if [ -z "$(ccompose ps -aq pppoe-client 2>/dev/null)" ]; then
+    ok "'up' left the PPPoE client's container out: its profile is not active"
+  else
+    bad "'up' started the PPPoE client's container on a box with no WAN dialling"
+  fi
 
   echo "==> and stopped, which is the question"
   docker compose -p prismacheck -f "$REPO/appliance/compose.yaml" \

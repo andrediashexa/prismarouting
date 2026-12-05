@@ -226,7 +226,14 @@ class Values:
                                       time.time()),
             # #631: a leased address is ipAddressOrigin dhcp, not manual.
             "ip": ip_rows(prefixes, if_indexes(sorted(prefixes)),
-                          parse_dhcp_leased(vppctl("show dhcp client") or "")),
+                          parse_dhcp_leased(vppctl("show dhcp client") or ""),
+                          negotiated_addresses(prefixes)),
+            # #643: each WAN that dials by PPPoE, off the pppoe-client
+            # container's state files (0644 under /run/prisma-routing, as
+            # sas.json is; no credential is in them) and the plugin's screen.
+            "pppoe": pppoe_client_rows(read_pppoe_states(),
+                                       vppctl("show bpa pppoe-client") or "",
+                                       time.time()),
         }
         self.data = d
         self.at = time.time()
@@ -545,6 +552,17 @@ def more_rows(base, extra):
                           (8, "integer", "age")):
         for n, r in enumerate(extra.get("steering", []), 1):
             out.append((f"{base}.23.4.1.{col}.{n}", typ, r[key]))
+    for col, typ, key in ((2, "string", "interface"),
+                          (3, "integer", "state"),
+                          (4, "integer", "session"),
+                          (5, "string", "concentrator"),
+                          (6, "string", "address"),
+                          (7, "string", "peer"),
+                          (8, "integer", "uptime"),
+                          (9, "string", "failure"),
+                          (10, "integer", "failure_age")):
+        for n, r in enumerate(extra.get("pppoe", []), 1):
+            out.append((f"{base}.24.1.1.{col}.{n}", typ, r[key]))
     ident = extra.get("identity")
     if ident is not None:
         out += [(f"{base}.15.1.0", "gauge", ident["entries"]),
@@ -608,6 +626,97 @@ def ipsec_rows(state, now):
             "out_packets": sum(int(c.get("packets_out", 0)) for c in sas),
             "failure": f.get("text", ""),
             "failure_age": int(now - f["t"]) if f.get("t") else -1})
+    return rows
+
+
+#: Where the pppoe-client container says what each WAN's pppd does (#643):
+#: <wan>.state (the daemon's) and <wan>.ipcp (pppd's ip-up and ip-down).
+PPPOE_STATE_DIR = os.environ.get("PRISMA_PPPOE_STATE",
+                                 "/run/prisma-routing/pppoe")
+#: A state older than this is a daemon that stopped (src/ike/pppoed.py
+#: rewrites it every second): its row reads unknown.
+PPPOE_STALE = 30
+#: prPppoeClientState's numbers.
+PPPOE_STATES = {"up": 1, "dialling": 2, "refused": 3, "stopped": 4,
+                "unknown": 5}
+
+
+def read_pppoe_states(path=None):
+    """{wan: (state, ipcp)} out of the container's directory; {} when it
+    cannot be read."""
+    import json
+    d = path or PPPOE_STATE_DIR
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return {}
+    out = {}
+    for name in names:
+        if not name.endswith(".state") or name.startswith("."):
+            continue
+        wan = name[:-6]
+        got = []
+        for ext in ("state", "ipcp"):
+            try:
+                with open(os.path.join(d, f"{wan}.{ext}")) as f:
+                    v = json.load(f)
+            except (OSError, ValueError):
+                v = {}
+            got.append(v if isinstance(v, dict) else {})
+        out[wan] = tuple(got)
+    return out
+
+
+def pppoe_client_rows(states, show, now):
+    """
+    [{interface, state, session, concentrator, address, peer, uptime,
+    failure, failure_age}] for prPppoeClientTable (#643), one per WAN the
+    container has a state for, sorted by name. Up only when pppd's ip-up
+    is the running pppd's AND the dataplane carries the session (`show`,
+    the plugin's `show bpa pppoe-client`) - what the VTY's `show pppoe
+    client` says; a state nobody rewrote for PPPOE_STALE seconds is
+    unknown, as a stopped container is.
+    """
+    carried = set()
+    for line in (show or "").splitlines():
+        w = line.split()
+        if len(w) == 6 and w[1] == "wan" and w[5] == "up":
+            carried.add(w[2])
+    rows = []
+    for wan in sorted(states):
+        st, ip = states[wan]
+        try:
+            at = float(st.get("written") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        pid = int(st.get("pid") or 0) if str(st.get("pid") or "0") \
+            .isdigit() else 0
+        if at <= 0 or now - at > PPPOE_STALE:
+            state = "unknown"
+        elif not pid:
+            state = "stopped"
+        elif ip.get("up") and int(ip.get("pid") or 0) == pid \
+                and int(st.get("session") or 0) and wan in carried:
+            state = "up"
+        elif st.get("phase") == "failed":
+            state = "refused"
+        else:
+            state = "dialling"
+        up = state == "up"
+        try:
+            fat = float(st.get("reason_at") or 0)
+        except (TypeError, ValueError):
+            fat = 0.0
+        rows.append({
+            "interface": wan, "state": PPPOE_STATES[state],
+            "session": int(st.get("session") or 0) if up else 0,
+            "concentrator": str(st.get("concentrator") or "") if up else "",
+            "address": str(ip.get("local") or "") if up else "",
+            "peer": str(ip.get("remote") or "") if up else "",
+            "uptime": int(now - float(ip.get("at") or now)) if up else -1,
+            "failure": str(st.get("reason") or ""),
+            "failure_age": int(now - fat) if st.get("reason") and fat
+            else -1})
     return rows
 
 
@@ -1489,7 +1598,14 @@ def parse_dhcp_leased(text):
     return out
 
 
-def ip_rows(prefixes, indexes, leased=()):
+def negotiated_addresses(prefixes):
+    """The addresses a PPPoE session gave (#643): those on the plugin's
+    session interfaces, pppoe-client<n>, as a set of "a.b.c.d"."""
+    return {a for n, ps in (prefixes or {}).items()
+            if re.match(r"^pppoe-client\d+$", n) for a, _ in ps}
+
+
+def ip_rows(prefixes, indexes, leased=(), negotiated=()):
     """
     IP-MIB's forwarding scalars and address rows for `prefixes`
     (parse_interface_prefixes), under `indexes` (the agent's ifIndex file).
@@ -1497,7 +1613,9 @@ def ip_rows(prefixes, indexes, leased=()):
     by vpp_cards' rule. An address in `leased` (#631) came from a DHCP
     lease: its origin is dhcp(4) and its storage volatile(2), its prefix's
     origin dhcp(4) - a lease is not configuration, and an NMS that reads
-    origin tells a WAN's moving address from a typed one.
+    origin tells a WAN's moving address from a typed one. One in
+    `negotiated` (#643) a PPPoE session's IPCP gave: origin other(1), which
+    is what IP-MIB has for it, and volatile(2) too.
     """
     import ipaddress
     out = [(f"{IP_MIB}.1.0", "integer", 1),          # ipForwarding: forwarding
@@ -1520,9 +1638,9 @@ def ip_rows(prefixes, indexes, leased=()):
             nkey = (f"{i}.{t}.{len(b)}."
                     + ".".join(str(x) for x in net.network_address.packed)
                     + f".{plen}")
-            dhcp = a in leased
-            addr.append((key, i, nkey, dhcp))
-            pfx[nkey] = pfx.get(nkey) or dhcp
+            origin = 4 if a in leased else 1 if a in negotiated else 2
+            addr.append((key, i, nkey, origin))
+            pfx[nkey] = origin if pfx.get(nkey, 2) == 2 else pfx[nkey]
     for col, typ, f in ((1, "ipaddress", lambda r: r[0]),
                         (2, "integer", lambda r: r[1]),
                         (3, "ipaddress", lambda r: r[2]),
@@ -1534,14 +1652,14 @@ def ip_rows(prefixes, indexes, leased=()):
                         (4, "integer", lambda r: 1),       # unicast
                         (5, "objectid",
                          lambda r: f".{IP_MIB}.32.1.5.{r[2]}"),
-                        # manual, or dhcp (#631)
-                        (6, "integer", lambda r: 4 if r[3] else 2),
+                        # manual, dhcp (#631) or other (#643)
+                        (6, "integer", lambda r: r[3]),
                         (7, "integer", lambda r: 1),       # preferred
                         (8, "timeticks", lambda r: 0),
                         (9, "timeticks", lambda r: 0),
                         (10, "integer", lambda r: 1),      # active
-                        # nonVolatile, or a lease's volatile (#631)
-                        (11, "integer", lambda r: 2 if r[3] else 3)):
+                        # nonVolatile, or a lease's or a session's volatile
+                        (11, "integer", lambda r: 3 if r[3] == 2 else 2)):
         for r in addr:
             out.append((f"{IP_MIB}.34.1.{col}.{r[0]}", typ, f(r)))
     for col, typ, v in ((5, "integer", None),              # manual or dhcp
@@ -1551,7 +1669,7 @@ def ip_rows(prefixes, indexes, leased=()):
                         (9, "gauge", 4294967295)):
         for k in sorted(pfx):
             out.append((f"{IP_MIB}.32.1.{col}.{k}", typ,
-                        v if v is not None else (4 if pfx[k] else 2)))
+                        v if v is not None else pfx[k]))
     return out
 
 
