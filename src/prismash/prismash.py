@@ -10582,6 +10582,12 @@ class Shell:
         self.user = None               # user being edited
         self.snmp_user = None          # SNMP v3 user being edited
         self.candidate = None          # Config being edited
+        # (candidate, its text) as the last commit that applied all of it left
+        # them (#648): what `exit` and `commit` compare to when the running
+        # configuration, read back from FRR, is written another way. The
+        # object is kept so that a candidate replaced since - a rollback, a
+        # load, a new `configure` - is never taken for the one committed.
+        self.committed = None
         # A static route parsed by hierarchy_rewrite and waiting for FRR's
         # answer before it is staged: (key, description) or None (#436).
         self.static_pending = None
@@ -18684,7 +18690,7 @@ class Shell:
                             "'rollback 0' and commit again, or remove that "
                             "file")
 
-        if running.is_same(self.candidate):
+        if not self.unapplied(running):
             if not confirmed:
                 print("no changes to commit")
             return
@@ -19115,9 +19121,29 @@ class Shell:
                         "expected")
         else:
             print("commit complete")
+            self.committed = (self.candidate, self.candidate.text())
 
         if confirm_min:
             self.arm_confirm(confirm_min, backup)
+
+    def unapplied(self, running) -> bool:
+        """
+        Does the candidate hold something no commit has applied (#648)?
+
+        Not "is it the running configuration". A typed FRR statement is a
+        block of its own at the end of the candidate's routing text, and
+        frr-reload merges it: read back after the commit, `neighbor HUBS
+        maximum-prefix 100` is inside the `router bgp` block FRR already had.
+        The two texts could never be the same again, so every `exit` after a
+        commit that touched FRR said "uncommitted changes were discarded"
+        about a change that was in effect (EVE-NG lab, 0.157.7, three boxes),
+        and a second `commit` handed FRR the same statements again. What the
+        last full commit left is the other answer to "nothing outstanding".
+        """
+        if running.is_same(self.candidate):
+            return False
+        return not (self.committed and self.committed[0] is self.candidate
+                    and self.committed[1] == self.candidate.text())
 
     def arm_confirm(self, minutes, backup):
         """
@@ -21541,10 +21567,11 @@ class Shell:
                 self.frr_ctx.pop()
                 return True
             running = self.running_config()
-            if self.candidate is not None and not running.is_same(self.candidate):
+            if self.candidate is not None and self.unapplied(running):
                 print("warning: uncommitted changes were discarded "
                       "(use 'commit' to apply them)")
             self.candidate = None
+            self.committed = None
             self.mode = "operational"
             self.nat_ctx = []
             return True
