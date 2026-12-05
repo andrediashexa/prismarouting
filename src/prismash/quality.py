@@ -1347,8 +1347,12 @@ class Prober:
     """
 
     def __init__(self, frr, record=None, conf_path=None, state_path=None,
-                 clock=time.time):
+                 clock=time.time, steer=None):
         self.frr = frr
+        # Steering by prefix and DSCP (#642): steering.Steerer, told each
+        # second which paths are demoted - the same process, so a demotion
+        # and the steered paths it takes off are one decision.
+        self.steer = steer
         self.record = record or (lambda ev: None)
         self.conf_path = conf_path or CONF_PATH
         self.state_path = state_path or STATE_PATH
@@ -1644,6 +1648,22 @@ class Prober:
         except OSError:
             pass
 
+    def demoted(self) -> dict:
+        """{path: why} of the paths demoted now."""
+        return {n: s.get("reason", "") for n, s in self.states.items()
+                if s.get("status") == "demoted"}
+
+    def steer_tick(self, now):
+        """The Steerer's second (#642), after the demotions were judged;
+        what it did. An exception is the next second's to retry, never the
+        prober's end: the probes and the BGP half go on."""
+        if self.steer is None:
+            return []
+        try:
+            return self.steer.tick(now, self.demoted())
+        except Exception:      # noqa: BLE001 - see the docstring
+            return []
+
     def adopt(self, now):
         """A restarted prober keeps what the last one demoted, when its
         state is fresh: the demotion is still in FRR, and measuring again
@@ -1677,6 +1697,7 @@ class Prober:
                     self.reconcile(now)
                 except Exception:      # noqa: BLE001 - next second again
                     pass
+                self.steer_tick(now)
                 self.write(now)
                 next_eval = now + 1.0
                 if once:

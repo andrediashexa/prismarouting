@@ -287,6 +287,7 @@ Nada do que você digita chega a um shell: a caixa monta a lista de argumentos e
 | `interface tun<n>` com `tunnel mode ipsec` — túnel IKEv2 para outros fabricantes: chaves, certificados, propostas | [Túneis IPsec](/s/wiki/doc/tuneis-ipsec-dtBd8shjfW) |
 | `router bgp` com `bgp listen range` — hub e filiais do SD-WAN, BFD, dois hubs e a política contra vazamento | [SD-WAN: hub e filiais com BGP](/s/wiki/doc/sd-wan-hub-e-filiais-com-bgp-h51eoJcmc2) |
 | `quality` em `interface tun<n>` — mede perda, latência e jitter e rebaixa o caminho ruim no BGP | [SD-WAN: escolha de caminho pela qualidade do link](/s/wiki/doc/sd-wan-escolha-de-caminho-pela-qualidade-do-link-kT0Hu3ukIi) |
+| `traffic-steering` — manda por um túnel escolhido o tráfego de um prefixo ou de uma marca DSCP, e volta para a tabela de roteamento quando o túnel não pode levá-lo | [SD-WAN: desvio de tráfego por prefixo e DSCP](/s/wiki/doc/sd-wan-desvio-de-trafego-por-prefixo-e-dscp-HOMi2r7wC8) |
 | `router static` | entra no bloco das rotas estáticas |
 | `router bgp <AS>` / `router ospf [vrf <nome>]` / `router ospf6` / `router isis <nome>` | protocolos de roteamento (FRR) |
 | `rpki`  | validação de origem: os caches que esta caixa consulta |

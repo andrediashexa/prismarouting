@@ -11468,8 +11468,9 @@ _qp = []
 
 
 class _FakeProber:
-    def __init__(self, frr, record=None):
+    def __init__(self, frr, record=None, steer=None):
         _qp.append((frr, record))
+        _qp.append(steer)
 
     def run(self, once=False):
         _qp.append(once)
@@ -11481,8 +11482,10 @@ try:
     _sh.watch_quality(once=True)
 finally:
     _q.Prober = _qold_p
-check(_qp and _qp[-1] is True and _qp[0][0] == _sh.frr._exec,
-      f"watch_quality: the prober over this VTY's vtysh: {_qp}")
+check(_qp and _qp[-1] is True and _qp[0][0] == _sh.frr._exec
+      and _qp[1].vpp is _sh.api,
+      f"watch_quality: the prober over this VTY's vtysh, steering over its "
+      f"API: {_qp}")
 _q.CONF_PATH = os.path.join(_qtmp, "quality.json")
 _qsold = _q.STATE_PATH
 _q.STATE_PATH = os.path.join(_qtmp, "none.json")

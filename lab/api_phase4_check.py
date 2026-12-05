@@ -283,14 +283,27 @@ def check_tunnel():
                               # #630: a measured path, read as fields.
                               "quality probe stamp",
                               "quality threshold loss 5 latency 60",
-                              "quality hold 5"])], [mssreq])
+                              "quality hold 5"]),
+        # #642: a steering rule over it, read as SteeringConfig.
+        (["traffic-steering"], ["interface pg0"]),
+        (["traffic-steering", "rule V"], ["match dscp ef", "via tun7"])],
+        [mssreq])
     try:
         tl = lines_of(text)
         tu = [x for x in t.tunnels if x.name == "tun7"]
         ifc = [x for x in t.interfaces if x.name == "tun7"]
         ops = rpc.OperationalServiceStub(root)
         listed = ops.ListTunnels(pb.ListTunnelsRequest(), timeout=30)
+        steer = ops.ListSteeringRules(pb.ListSteeringRulesRequest(),
+                                      timeout=30)
         checks = {
+            "SteeringConfig (#642): pg0, rule V matching EF via tun7":
+                list(t.steering.interfaces) == ["pg0"]
+                and [(r.name, r.destination, r.dscp, r.via)
+                     for r in t.steering.rules] == [("V", "", "ef", "tun7")]
+                and " rule V" in text,
+            "ListSteeringRules answers from what is committed: none here":
+                not steer.rules,
             "TunnelConfig tun7: gre, its ends and table, not encrypted":
                 bool(tu) and tu[0].mode == "gre"
                 and tu[0].source == "192.0.2.1"
@@ -314,7 +327,8 @@ def check_tunnel():
         }
         bad = [k for k, v in checks.items() if not v]
         result("phase4-tunnel", not bad, f"failed: {bad}" if bad else
-               "TunnelConfig, InterfaceConfig kind and tcp_mss, ListTunnels")
+               "TunnelConfig, InterfaceConfig kind and tcp_mss, ListTunnels; "
+               "SteeringConfig, ListSteeringRules")
     finally:
         close(cid)
 

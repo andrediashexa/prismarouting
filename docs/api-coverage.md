@@ -21,10 +21,10 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1032 |
+| typed | 1044 |
 | text | 4 |
 | none | 0 |
-| n/a | 59 |
+| n/a | 61 |
 
 Configuration statements are counted one per grammar path. Every one
 is written as the line it is at the prompt, at the level `path`
@@ -198,6 +198,7 @@ screen as text, for a console.
 | `show tunnel <tunnel>` | typed | OperationalService.ListTunnels | every account | #626 |
 | `show dhcp client <interface>` | typed | OperationalService.ListInterfaces | every account | Interface.dhcp, the lease (#631) |
 | `show quality` | typed | OperationalService.ListTunnels | every account | #630 |
+| `show traffic-steering` | typed | OperationalService.ListSteeringRules | every account | #642 |
 | `show ipsec pki` | typed | OperationalService.ListIpsecPki | every account | never a key (#628) |
 | `show policy [<policy> \| route <prefix>]` | typed | OperationalService.ListPolicies / GetPolicyCounters / TestPolicy | every account |  |
 | `show system cpu [cores]` | typed | OperationalService.GetSystem | every account | worker_load per worker; `cores`: cpu_topology, cpu_usage per CPU and cpu_cores_text, GetHistory cpus (#598) |
@@ -269,6 +270,7 @@ Entered with `configure`; `EditRequest.path` = `[]`; changed by: administrator.
 | `pppoe` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `aaa` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `policy-options` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
+| `traffic-steering` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `hostname <name>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | area system: read and written as fields (0.149.24) |
 | `dns server <address>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | area system: read and written as fields (0.149.24) |
 | `ssh port <1-65535>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | area system: read and written as fields (0.149.24) |
@@ -1492,4 +1494,30 @@ Entered with `aaa > radius`; `EditRequest.path` = `["aaa","radius"]`; changed by
 | `no dynamic-authorization listen` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (#597) |
 | `no dynamic-authorization client <A.B.C.D>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (#597) |
 | `no rate-profile <name>` | typed | ConfigService.GetConfig / SetConfig / DeleteConfig | and as lines through Edit; GetSchema/ValidateLines check a line (#597) |
+| `exit` | n/a | - | the session's |
+
+## Configuration: traffic-steering
+
+Entered with `traffic-steering`; `EditRequest.path` = `["traffic-steering"]`; changed by: administrator.
+
+| Statement | Class | API | Notes |
+|---|---|---|---|
+| `interface <interface>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area steering: read as fields since 0.157.4; written as lines - written as lines, read as fields |
+| `rule <name>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
+| `no interface <interface>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area steering: read as fields since 0.157.4; written as lines - written as lines, read as fields |
+| `no rule <name>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area steering: read as fields since 0.157.4; written as lines - written as lines, read as fields |
+| `exit` | n/a | - | the session's |
+
+## Configuration: steering rule
+
+Entered with `traffic-steering > rule <name>`; `EditRequest.path` = `["traffic-steering","rule <name>"]`; changed by: administrator.
+
+| Statement | Class | API | Notes |
+|---|---|---|---|
+| `match destination <A.B.C.D/M \| X:X::/M>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area steering: read as fields since 0.157.4; written as lines - written as lines, read as fields |
+| `match dscp <0-63> \| ef \| af11..af43 \| cs0..cs7 \| default` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area steering: read as fields since 0.157.4; written as lines - written as lines, read as fields |
+| `via <tunnel>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area steering: read as fields since 0.157.4; written as lines - written as lines, read as fields |
+| `no match destination` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area steering: read as fields since 0.157.4; written as lines - written as lines, read as fields |
+| `no match dscp` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area steering: read as fields since 0.157.4; written as lines - written as lines, read as fields |
+| `no via` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area steering: read as fields since 0.157.4; written as lines - written as lines, read as fields |
 | `exit` | n/a | - | the session's |

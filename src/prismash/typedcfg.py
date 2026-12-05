@@ -39,7 +39,7 @@ ROUTING_AREAS = ("static", "bgp", "ospf", "ospf6", "isis", "interface_routing",
 #: in step with SYSTEM_AREAS below, which the readers are keyed by.
 OTHER_AREAS = ("system", "users", "snmp_users", "policy", "route_maps",
                "frr_lists", "rpki", "routing_attachments", "vrfs", "vrrp",
-               "bundles", "tunnels", "cgnat_globals")
+               "bundles", "tunnels", "cgnat_globals", "steering")
 #: The BNG's blocks (#597, docs/bng.md 0.4 item 2): `pppoe` and `aaa`.
 BNG_AREAS = ("pppoe", "aaa")
 AREAS = CONFIG_AREAS + ROUTING_AREAS + OTHER_AREAS + BNG_AREAS
@@ -1358,7 +1358,7 @@ def routing_typed(cfg, areas):
 
 SYSTEM_AREAS = ("system", "users", "snmp_users", "policy", "route_maps",
                 "frr_lists", "rpki", "routing_attachments", "vrfs", "vrrp",
-                "bundles", "tunnels", "cgnat_globals")
+                "bundles", "tunnels", "cgnat_globals", "steering")
 
 
 def _kv(d):
@@ -1870,7 +1870,21 @@ SYSTEM_READERS = {"system": system_typed, "users": users_typed,
                   "routing_attachments": routing_attachments_typed,
                   "vrfs": vrfs_typed, "vrrp": vrrp_typed,
                   "bundles": bundles_typed, "tunnels": tunnels_typed,
-                  "cgnat_globals": cgnat_globals_typed}
+                  "cgnat_globals": cgnat_globals_typed,
+                  "steering": lambda cfg: steering_typed(cfg)}
+
+
+def steering_typed(cfg):
+    """
+    SteeringConfig (#642), area "steering": the `traffic-steering` block as
+    fields - its interfaces and each rule, a match not said "" - read from
+    the model steering.stage() builds; written as lines through Edit.
+    """
+    held = getattr(cfg, "steering", None) or {}
+    return {"interfaces": list(held.get("interfaces") or []),
+            "rules": [{"name": n, "destination": r.get("destination", ""),
+                       "dscp": r.get("dscp", ""), "via": r.get("via", "")}
+                      for n, r in sorted((held.get("rules") or {}).items())]}
 
 
 def system_areas_typed(cfg, areas):
@@ -2709,6 +2723,12 @@ def config_modes(P):
         ("aaa", "aaa", '["aaa"]', P.TREE["aaa"], adm, ["aaa"]),
         ("aaa radius", "aaa > radius", '["aaa","radius"]', P.TREE["radius"],
          adm, ["aaa", "radius"]),
+        # #642: steering by prefix and DSCP, and its rules.
+        ("traffic-steering", "traffic-steering", '["traffic-steering"]',
+         P.TREE["traffic-steering"], adm, ["traffic-steering"]),
+        ("steering rule", "traffic-steering > rule <name>",
+         '["traffic-steering","rule <name>"]', P.TREE["rule"], adm,
+         ["traffic-steering", "rule <name>"]),
     ]
 
 
@@ -2749,7 +2769,9 @@ READ_MODES = {"config": "system", "router static": "static",
               "user": "users", "snmp-user": "snmp_users",
               "policy-options": "policy", "prefix-list": "policy",
               "policy-statement": "policy", "term": "policy",
-              "route-map": "route_maps", "rpki": "rpki", "vrf": "static"}
+              "route-map": "route_maps", "rpki": "rpki", "vrf": "static",
+              # #642: the `traffic-steering` block and its rules.
+              "traffic-steering": "steering", "steering rule": "steering"}
 
 
 def dynamic_sources(P):
