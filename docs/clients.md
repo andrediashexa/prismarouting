@@ -27,6 +27,13 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.157.4 - Traffic steered over a tunnel by prefix and DSCP
+
+* **Contract:** additive (`prisma.proto` sha256 `c44170be3767b582714dfa326ac5d82a9a3f53e4ff461ce8cbc50429154847df`; 0.157.0's was `d6dfe41bb51e95360624e4de12d7eb497005a8e84f348beacd0ddca316fc85fc`). New only, no number reused or renumbered: the rpc `OperationalService.ListSteeringRules` with `ListSteeringRulesRequest`, `ListSteeringRulesResponse` and `SteeringRule`; `TypedConfig.steering` (34) with `SteeringConfig` and `SteeringRuleConfig`. A client built on 0.157.0's proto keeps working: it does not see them.
+* **Steering** (#642): the `traffic-steering` block - `interface <name>` (repeatable), and `rule <name>` with `match destination <prefix>`, `match dscp <0-63|ef|af11..af43|cs0..cs7|default>` and `via tun<n>` - written as lines through `Edit` at path `["traffic-steering"]` and `["traffic-steering", "rule <name>"]`, read as fields in GetConfig area `"steering"`: a match not said is `""` (any destination, any DSCP); `dscp` is as written (`"ef"`, `"46"`).
+* **`ListSteeringRules`** is `show traffic-steering` typed: per rule `state` `"steering"`, `"fallen back"` or `"not applied"`, and `""` when the path prober cannot be read - `unreadable` says why, and a rule is then NOT known to steer. `reason` is the box's sentence for a fall back (`"tun1 is down"`, `"tun1 demoted: latency 92.6 ms over 60 ms"`, `"tun1's BFD session to 10.255.1.2 is down"`), `state_seconds` how long it has been in that state, `packets` a counter of the packets its routes matched since the policy tables were last rebuilt (a commit that changes the block rebuilds them), -1 when not read. Poll it no faster than every 5 s: it reads the dataplane's counters per rule.
+* **Behaviour:** `ListEvents` gains the kind `"steering"` (a rule fallen back, with why, or steering again). `Show` of `show traffic-steering` is the screen. A VRF numbered 2147483000-2147483646 is now refused at `commit check`: those are the policy tables'. A patch release: the API is down only for the usual upgrade window.
+
 ## 0.157.0 - SD-WAN on the medium
 
 * **Contract:** unchanged (`prisma.proto` sha256 `d6dfe41bb51e95360624e4de12d7eb497005a8e84f348beacd0ddca316fc85fc`, the same as 0.156.18). No message, field or number changes, and no screen a client reads changed.

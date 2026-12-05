@@ -753,6 +753,18 @@ loss, latency and jitter, and raises a warning for a demoted path - a warning
 and not more, because a demoted path still carries traffic when nothing
 better is there.
 
+`prSteeringRuleTable` (`.1.23.4.1.<column>.<n>`, #642, `prSteeringGroup`),
+one row per `rule` under `traffic-steering`, numbered by the rule's name:
+the rule (2), the destination it matches and the DSCP as configured (3, 4;
+empty for any), the tunnel it steers over (5), its state (6: steering(1),
+fallenBack(2), notApplied(3)), why it fell back in the box's words (7, "tun1
+demoted: latency 92.6 ms over 60 ms", "tun1 is down", "tun1's BFD session
+to 10.255.1.2 is down") and the seconds in its state (8). Read from the same
+prober's `/run/prisma-routing/steering.json`; **no row at all** while that
+file is older than 10 s. The Zabbix template discovers it and raises a
+warning for a rule fallen back - a warning, because its traffic still goes
+where the routing table sends it.
+
 ## Notifications (#507)
 
 The box tells the NMS when something changes, rather than waiting for the

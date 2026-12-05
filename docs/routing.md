@@ -2417,6 +2417,151 @@ times a second and answering two, used 0.9 to 1.0 % of a core. A node in
 the dataplane would save that fraction of a millisecond and cost a graph
 node, a clock and C to maintain.
 
+### Steering by prefix and DSCP (#642)
+
+```
+traffic-steering
+ interface ens20
+ rule BRANCH-B
+  match destination 203.0.113.0/24
+  via tun1
+  exit
+ rule VOICE
+  match dscp ef
+  via tun1
+  exit
+ rule VOICE-HQ
+  match destination 198.51.100.128/25
+  match dscp ef
+  via tun0
+  exit
+ exit
+```
+
+What the routing table does with a destination, `traffic-steering` overrides
+for the traffic a rule matches: a packet that arrives on a listed interface
+and matches a rule's destination prefix, its DSCP, or both, leaves by the
+rule's tunnel. When that tunnel cannot carry it - down, demoted by its
+measured quality (above), or with its BFD session down - the traffic goes
+where the routing table sends it. docs/sdwan.md section 2.4 is the
+measurement the design comes from, and 6.2 the design as built.
+
+| Statement | Where | What it is |
+|---|---|---|
+| `traffic-steering` | configuration mode | the level; `no traffic-steering` takes the block whole |
+| `interface <interface>` | under it | a LAN the rules apply to, as its traffic arrives; repeatable |
+| `rule <name>` | under it | a rule, made by being entered: 1-32 letters, digits, `.`, `_`, `-` |
+| `match destination <A.B.C.D/M \| X:X::/M>` | under a rule | the destination prefix it takes; absent is any destination |
+| `match dscp <0-63 \| ef \| af11..af43 \| cs0..cs7 \| default>` | under a rule | the DSCP it takes; the two ECN bits are not read; absent is any DSCP |
+| `via tun<n>` | under a rule | the tunnel its traffic is sent over |
+
+Each `no` form takes its statement out: `no interface <interface>`, `no rule
+<name>`, and under a rule `no match destination`, `no match dscp`, `no via`.
+
+**The most specific prefix decides between rules**, as everywhere else on a
+router, because a rule's prefix is a route: in the example an EF packet to
+198.51.100.200 leaves by tun0 (VOICE-HQ's /25), any other EF packet by tun1
+(VOICE), and anything to 203.0.113.0/24 by tun1 whatever its DSCP
+(BRANCH-B). Where a rule for one DSCP and a rule for any DSCP name the same
+prefix, the one for the DSCP is used first and the other is its fallback.
+The box's own addresses and every subnet it is connected to in the
+interfaces' table stay where the routing table sends them, whatever a rule
+says: a packet for the box's LAN address with EF is delivered to the box,
+not tunnelled (measured, docs/sdwan.md 2.4).
+
+**IPv4 and IPv6.** A rule with a destination steers its family; one with
+only a DSCP steers each family its tunnel has an address of.
+
+**What `commit check` refuses**, before anything reaches the dataplane: a
+rule that matches nothing (neither a destination nor a DSCP) or names no
+tunnel; a tunnel the configuration has not got, or without an address of
+the rule's family; two rules with the same match (`dscp ef` and `dscp 46`
+are one); a rule for a destination inside a subnet the box is connected to;
+an interface that is a tunnel, a loopback or a VLAN sub-interface (the
+classifier reads the frame at a fixed offset, and a tag moves the IP header
+by four bytes), or one CGNAT is attached to (the two on one interface were
+not measured together); interfaces in two tables, or a rule's tunnel in a
+table other than theirs; rules and no interface, or an interface and no
+rule; and a VRF numbered 2147483000-2147483646, the policy tables' range.
+
+**What the dataplane holds.** Per family, a classifier table on each
+listed interface's input that matches the DSCP bits and sends a packet to
+that DSCP's policy table, chained to one that sends everything else to the
+"any DSCP" table; in each policy table, every rule's prefix with its tunnel
+first and a lookup in the interfaces' own table at the next preference,
+and a default route that looks up that table. A tunnel that goes down falls
+back by that preference in the dataplane itself. A tunnel demoted by its
+quality or with a BFD session down is still up to the dataplane, so the path
+prober takes its steered paths out of the policy tables and puts them back
+when it recovers - the same process that demotes it, a second apart at
+most. A commit while a path is off keeps it off. The policy tables are
+2147483000 plus the DSCP (EF's is 2147483046) and 2147483064 for any DSCP:
+`show ip fib table 2147483046` reads one.
+
+From the lab below, whose LAN is the packet generator's pg0 and whose R1,
+R2 and R3 are the example's three rules, with tun1 demoted:
+
+```
+prisma> show traffic-steering
+  interfaces  pg0
+  families    IPv4, IPv6
+  rule R1     203.0.113.0/24, any DSCP, via tun1
+              FALLEN BACK 5 s ago: tun1 demoted: latency 104.6 ms over 60 ms;
+              4000 packets matched
+  rule R2     any destination, DSCP ef, via tun1
+              FALLEN BACK 5 s ago: tun1 demoted: latency 104.6 ms over 60 ms;
+              9000 packets matched
+  rule R3     198.51.100.128/25, DSCP ef, via tun0
+              steering for 46 s; 2000 packets matched
+  classifier  IPv4 dscp 46 9000 packets, IPv4 any 5000 packets, IPv6 dscp 46
+              5000 packets, IPv6 any 1000 packets
+```
+
+A rule's state is `steering`, or `FALLEN BACK` with why: `tun1 is down`,
+`tun1 demoted: <the figure>`, or `tun1's BFD session to <address> is down`.
+Its packets are what its routes counted in the policy tables, and the
+classifier's what each DSCP's session matched. `show log kind steering`
+says each fall back and each return ("rule R2 fell back to the routing
+table: tun1 is down", "rule R2 steers over tun1 again"). SNMP:
+PRISMA-ROUTING-MIB's `prSteeringRuleTable` (`prTunnel 4`,
+docs/snmp-mib.md), and the Zabbix template raises a problem for a rule
+fallen back. The API: `ListSteeringRules`, and GetConfig's area `steering`
+(`SteeringConfig`), written as lines.
+
+#### Measured (`lab/sdwan-steer.sh`)
+
+One Prisma box, a packet generator as its LAN, two GRE tunnels over two
+WANs to Linux, the routing table's default over tun0, tun1 measured by ICMP
+(latency 60 ms, `quality hold 3`) and watched by BFD (100 ms x 3), and the
+three rules of the example; which tunnel a stream of 1000 packets left by,
+off each tunnel's counter. Every rule landed on its tunnel, EF with ECT(1)
+too, in both families; the box's own addresses and WAN2's connected subnet
+stayed off both tunnels. Three runs on 2026-12-04:
+
+| Change | tun1's steered paths |
+|---|---|
+| tun1 shut down | the traffic on tun0 at once, by the dataplane's preference |
+| +100 ms on WAN2 | removed after 7.5 s, 7.6 s, 7.7 s: the 5 s window's figure past 60 ms, the 3 s hold, then the prober's second |
+| WAN2 back | back after 8.1 s, 7.3 s, 7.0 s |
+| the far end's bfdd killed | removed after 1.3 s, 1.3 s, 0.5 s: 0.3 s for BFD, then up to the prober's next second and its question to FRR |
+| bfdd back | back after 1.6 s, 1.8 s, 1.5 s |
+
+A commit that rebuilt the block while tun1 was demoted left its paths off,
+the new rule's too. `save`, both daemons stopped and started empty, and
+`prismash --load` steered as before; `no traffic-steering` and `rollback 1`
+too. The off run leaves the block out and turns 33 of the 60 checks red.
+The prober, probing tun1 ten times a second and keeping three rules - a
+dump of the interfaces and a BFD question to FRR each second, the policy
+tables read back every 5 s - used 4.7 % of a core over 20 s, against 0.9
+to 1.0 % for three paths with no steering (above): the question to FRR is
+a vtysh run each second.
+
+One thing the lab had to learn about VPP 26.06, and the build keeps: **a
+policy table deleted and made again forwarded nothing.** The new table's
+mtrie held no leaf for its default route - `show ip fib` showed the route
+and every packet looked up there was dropped - so a commit empties the
+policy tables and refills them, and never deletes one.
+
 ## A branch's WAN: an address by DHCP, and tunnels that follow it (#631)
 
 ```
