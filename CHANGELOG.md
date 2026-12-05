@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.157.6 - A WAN dials by PPPoE on an installed box too
+
+### Fixed
+
 - **A WAN that dials by PPPoE did not work on an installed box**,
   [#645](https://github.com/andrediashexa/hexarouting/issues/645) - found by
   running 0.157.5 on a box installed from the medium, against MikroTik
