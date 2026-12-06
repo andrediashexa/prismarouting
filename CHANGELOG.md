@@ -79,6 +79,16 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`docs/sdwan.md`: the IOS-XE interop column is measured, FortiOS is
+  said to be untestable** ([#651](https://github.com/andrediashexa/hexarouting/issues/651)).
+  The table of the shipped product against third parties said "not tested"
+  for both. A Cisco CSR1000v (IOS-XE 17.3.8a) on EVE-NG agreed IKEv2 and ESP
+  AES-256-GCM over a VTI with eBGP and BFD inside, and lost one packet per
+  CHILD rekey on 0.157.9; the rows not exercised say "not tried". An
+  unlicensed FortiGate-VM 7.2.4 offers only DES, which the box refuses. Two
+  Prisma boxes that both initiate keep two IKE SAs per tunnel by design; on
+  EVE-NG that cost nothing at a rekey (3598 of 3600 pings).
+
 ## 0.157.9 - An IKE SA the peer deleted after a collision stays deleted
 
 ### Fixed
