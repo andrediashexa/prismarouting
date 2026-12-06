@@ -2014,8 +2014,16 @@ What strongSwan is told, and why each:
 * `retransmit_tries = 3`, `retransmit_timeout = 2`: a peer that stopped
   answering is declared dead about 24 s after the first unanswered message,
   not charon's 165 s.
-* `dpd_action = restart`, `close_action = start`, `start_action = start`
-  with a destination; `clear` and nothing to start without one.
+* `dpd_action = restart` and `start_action = start` with a destination;
+  `clear` and nothing to start without one. `close_action = none`: a tunnel
+  with a destination that is left with no IKE SA at all - the peer deleted
+  it, or the last attempt gave up - is started again by the IKE daemon
+  within about two seconds, and one that still has an IKE SA is not.
+  Measured against a Cisco CSR1000v (IOS-XE 17.3) whose VTI keeps one SA
+  pair: both ends initiated at once, the CSR deleted the IKE SA it had
+  initiated, and charon's `close_action = start` made a second one at once;
+  at a rekey of that duplicate the CSR dropped its SAs and the box sent on
+  them for 30 s, until DPD.
 * `keyingtries = 0` (for ever) with a destination.
 * The preshared key's secret names both ends' identities - the peer's being
   its remote id, else its destination, else any. A responder looks its key
