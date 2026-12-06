@@ -376,20 +376,27 @@ against RouterOS 7.25.2 (`lab/ipsec-chr.sh`, MikroTik's CHR image from
 download.mikrotik.com, SHA-256 checked, unlicensed: 1 Mbit/s), RouterOS
 policy-based with 10.20.0.0/24 <-> 10.1.0.0/24 as it is usually set up.
 
-| Row | strongSwan 5.9.8 | RouterOS 7.25.2 | IOS-XE | FortiOS |
+| Row | strongSwan 5.9.8 | RouterOS 7.25.2 | IOS-XE 17.3.8a | FortiOS 7.2.4 |
 |---|---|---|---|---|
-| PSK, the box initiates | yes | **with the default selectors (everything) no**: RouterOS "no policy found/generated", TS_UNACCEPTABLE to charon; **yes** with `local-selector 10.1.0.0/24`, `remote-selector 10.20.0.0/24` | not tested - needs equipment | not tested - needs equipment |
-| PSK, the peer initiates, the box with no destination | yes | yes (charon narrows to RouterOS's selectors) | not tested - needs equipment | not tested - needs equipment |
-| Certificates (RSA, a lab CA), either end initiating | yes | yes | not tested - needs equipment | not tested - needs equipment |
-| ESP AES-256-GCM | yes, agreed first | **no**: RouterOS answered "no policy found/generated" to `aes-256-gcm` (with `auth-algorithms` sha256 and null); AES-256-CBC with SHA-256 is agreed instead | not tested - needs equipment | not tested - needs equipment |
-| CHILD SA rekeyed by the peer | yes: every 20 s, 597/600 pings | yes: CHILD 1 min, IKE 3 min, 240/240 | not tested - needs equipment | not tested - needs equipment |
-| CHILD SA rekeyed by the box | yes: every 30 s, 600/600 (box to box) | yes: every 60 s, 240/240 | not tested - needs equipment | not tested - needs equipment |
-| The peer's DPD answered | yes (5 s, 30 s) | yes (8 s, 40 s) | not tested - needs equipment | not tested - needs equipment |
-| The box's DPD: path cut 60 s, then back | yes: dead in 21 s, back 3 s after | yes: dead in 18 s, back 2 s after | not tested - needs equipment | not tested - needs equipment |
-| The peer restarted | yes, 0 s | not tried | not tested - needs equipment | not tested - needs equipment |
-| NAT-T, the box behind NAT | yes (keepalive 10 s held a 20 s NAT through 50 s idle) | yes | not tested - needs equipment | not tested - needs equipment |
-| The peer behind NAT: its port, then its address, changes | yes: 12 s, 45 s | not tried | not tested - needs equipment | not tested - needs equipment |
-| Prisma to Prisma | PSK and GRE over IPsec, both ends initiating (two IKE SAs kept), rekeys, an IKE daemon restarted, save and load: yes | - | - | - |
+| PSK, the box initiates | yes | **with the default selectors (everything) no**: RouterOS "no policy found/generated", TS_UNACCEPTABLE to charon; **yes** with `local-selector 10.1.0.0/24`, `remote-selector 10.20.0.0/24` | yes: a VTI (`tunnel mode ipsec ipv4`), selectors any; IKE AES-256-GCM, PRF SHA-384, ECP-384; ESP AES-256-GCM | no: unlicensed, see below |
+| PSK, the peer initiates, the box with no destination | yes | yes (charon narrows to RouterOS's selectors) | not tried | no: unlicensed, see below |
+| Certificates (RSA, a lab CA), either end initiating | yes | yes | not tried | no: unlicensed, see below |
+| ESP AES-256-GCM | yes, agreed first | **no**: RouterOS answered "no policy found/generated" to `aes-256-gcm` (with `auth-algorithms` sha256 and null); AES-256-CBC with SHA-256 is agreed instead | yes, agreed first | no: unlicensed, see below |
+| CHILD SA rekeyed by the peer | yes: every 20 s, 597/600 pings | yes: CHILD 1 min, IKE 3 min, 240/240 | not tried: the CSR's lifetime was its default 3600 s, and the hub's 120 s rekeyed first | no: unlicensed, see below |
+| CHILD SA rekeyed by the box | yes: every 30 s, 600/600 (box to box) | yes: every 60 s, 240/240 | yes after 0.157.9: every 120 s, 3597/3600, one packet per rekey. 0.157.8 lost 326 in one gap after an IKE collision (#650) | no: unlicensed, see below |
+| The peer's DPD answered | yes (5 s, 30 s) | yes (8 s, 40 s) | not tried | no: unlicensed, see below |
+| The box's DPD: path cut 60 s, then back | yes: dead in 21 s, back 3 s after | yes: dead in 18 s, back 2 s after | not tried | no: unlicensed, see below |
+| The peer restarted | yes, 0 s | not tried | not tried | no: unlicensed, see below |
+| NAT-T, the box behind NAT | yes (keepalive 10 s held a 20 s NAT through 50 s idle) | yes | not tried | no: unlicensed, see below |
+| The peer behind NAT: its port, then its address, changes | yes: 12 s, 45 s | not tried | not tried | no: unlicensed, see below |
+| Prisma to Prisma | PSK and GRE over IPsec, both ends initiating (two IKE SAs kept), rekeys, an IKE daemon restarted, save and load: yes. On EVE-NG, both initiating at boot: two IKE SAs and two CHILD lineages per tunnel; CHILD lifetime 120 s, 3598/3600 across two tunnels - the duplicate costs nothing at a rekey | - | - | - |
+
+IOS-XE is a Cisco CSR1000v (17.3.8a) on EVE-NG, on a direct link to a hub
+on 0.157.9: a VTI with eBGP and BFD inside, both ends initiating, the CHILD
+lifetime 120 s on the hub, pings at 10/s from the hub's loopback to the
+CSR's LAN. FortiOS is a FortiGate-VM 7.2.4 on the same EVE-NG without a
+licence: its IKE offers DES only, which the box refuses, and nothing further
+can be measured on it.
 
 ### 2.3 Measured for #631, on 2026-12-01: a branch's WAN links
 
