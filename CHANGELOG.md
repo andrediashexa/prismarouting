@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.157.9 - An IKE SA the peer deleted after a collision stays deleted
+
+### Fixed
+
 - **IPsec: an IKE SA the peer deleted after a collision stays deleted**
   ([#650](https://github.com/andrediashexa/hexarouting/issues/650)). Two
   ends that both have a destination initiate at once; a Cisco CSR1000v
