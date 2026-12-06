@@ -614,6 +614,7 @@ internet breakout at the branch is left out and is the maintainer's to decide.
 | **show route prints a tunnel route's underlay hop** - [#647](https://github.com/andrediashexa/hexarouting/issues/647), delivered in 0.157.7 | Found in the same lab: the parse read the `stacked-on` line and missed VPP's `[features]` mark. | S |
 | **`exit` after a commit says an applied change was discarded** - [#648](https://github.com/andrediashexa/hexarouting/issues/648), delivered in 0.157.8 | Found in the EVE-NG SD-WAN lab: any commit that touched FRR left the candidate as typed, which never matched FRR's merged running configuration. The session keeps what its last full commit applied. | S |
 | **SD-WAN quality: a re-created tunnel keeps STAMP sockets on the old device** - [#649](https://github.com/andrediashexa/hexarouting/issues/649), delivered in 0.157.8 | Found in the same lab: the hub read both live WireGuard paths to the PPPoE/DHCP branch as dead, the branch's reflector bound to a vanished index. The prober reopens a device's sockets when its index changes. | S |
+| **IPsec: a deleted duplicate IKE SA is not re-created** - [#650](https://github.com/andrediashexa/hexarouting/issues/650), delivered in 0.157.9 | Found on EVE-NG against a CSR1000v: after a collision `close_action = start` re-created the IKE SA the peer deleted, and the CSR's VTI kept one lineage's SAs; 32.6 s lost at a rekey. The IKE daemon restarts only a tunnel with no IKE SA. | S |
 
 ## 4. Deliberately out of scope
 
