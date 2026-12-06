@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.157.10 - The IOS-XE interop column is measured
+
+### Fixed
+
 - **`docs/sdwan.md`: the IOS-XE interop column is measured, FortiOS is
   said to be untestable** ([#651](https://github.com/andrediashexa/hexarouting/issues/651)).
   The table of the shipped product against third parties said "not tested"
