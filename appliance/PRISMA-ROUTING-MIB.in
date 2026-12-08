@@ -2729,7 +2729,7 @@ prPppoeClientGroup OBJECT-GROUP
               prPppoeClientLastFailure, prPppoeClientLastFailureAge }
     STATUS      current
     DESCRIPTION "The WANs that dial by PPPoE."
-    ::= { prGroups 19 }
+    ::= { prGroups 20 }
 
 prCompliance MODULE-COMPLIANCE
     STATUS      current

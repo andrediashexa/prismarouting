@@ -79,6 +79,23 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A box installed from the medium has the PPPoE client's script**
+  ([#644](https://github.com/andrediashexa/hexarouting/issues/644)).
+  `appliance/install.sh` installs `/usr/lib/prisma-routing/prisma-pppoe-client`;
+  0.157.5 to 0.157.10 installed it from `appliance/upgrade` only, because a
+  patch release may not change the medium's installer, so a box installed
+  from the 0.157.0 medium dialled no PPPoE WAN at boot until its first
+  `system upgrade`. `test/test_units_name_installed.sh` refuses a program a
+  systemd unit runs out of `/usr/lib/prisma-routing` that `install.sh` does
+  not install.
+- **PRISMA-ROUTING-MIB: `prPppoeClientGroup` is `{ prGroups 20 }`**
+  ([#653](https://github.com/andrediashexa/hexarouting/issues/653)).
+  0.157.5 gave it `{ prGroups 19 }`, which `prSteeringGroup` (0.157.4) already
+  held, and smilint at its strictest refused the module; a strict manager
+  refuses it or keeps one of the two groups. The objects had OIDs of their own
+  and were served correctly. `test/test_mib_oids_unique.sh` refuses an OID
+  assigned twice in `make test`, where it was seen only by `lab/snmp` before.
+
 ## 0.157.10 - The IOS-XE interop column is measured
 
 ### Fixed
