@@ -27,6 +27,13 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.158.0 - The medium dials a PPPoE WAN from its first boot
+
+* **Contract:** unchanged (`prisma.proto` sha256 `dfc628c47b307b1972c5a2142599a9cf83dd192deaec2b2a14608723570fb5b1`, the same as 0.157.5). This entry also stands for 0.157.6 to 0.157.10, which had none and changed no message, field or number either.
+* **A minor: the medium changes.** Its installer installs the PPPoE client's script (#644), so a box installed from this medium dials a WAN with `ipv4 address pppoe` at its first boot; one installed from 0.157.0 did so only after its first upgrade. Nothing in `ListInterfaces`' `pppoe` changes: on such a box it said `"stopped"` or `"unknown"` until then.
+* **Behaviour since 0.157.5, through `Show` only:** `show route` prints a tunnel route's underlay hop (0.157.7); a box with a dialling WAN no longer aborts the dataplane on `show bpa pppoe-access` (0.157.6). An IPsec tunnel whose peer deleted a duplicate IKE SA is re-established instead of staying down (0.157.9): `ListInterfaces` and `ListEvents` show it come back.
+* **The lab box** is upgraded the usual way, with the usual window (about a minute with the API gone).
+
 ## 0.157.5 - A PPPoE client on a branch's WAN
 
 * **Contract:** additive (`prisma.proto` sha256 `dfc628c47b307b1972c5a2142599a9cf83dd192deaec2b2a14608723570fb5b1`; 0.157.4's was `c44170be3767b582714dfa326ac5d82a9a3f53e4ff461ce8cbc50429154847df`). New fields and one new message only, no number reused or renumbered: `InterfaceConfig` 20-25 (`ipv4_pppoe`, `pppoe_username`, `pppoe_password`, `pppoe_password_set`, `pppoe_service_name`, `pppoe_distance`), `Interface.pppoe` (12) and the message `PppoeClient`. A client built on 0.157.4's proto keeps working: it does not see the new fields.
