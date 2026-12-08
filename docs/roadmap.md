@@ -617,6 +617,7 @@ internet breakout at the branch is left out and is the maintainer's to decide.
 | **IPsec: a deleted duplicate IKE SA is not re-created** - [#650](https://github.com/andrediashexa/hexarouting/issues/650), delivered in 0.157.9 | Found on EVE-NG against a CSR1000v: after a collision `close_action = start` re-created the IKE SA the peer deleted, and the CSR's VTI kept one lineage's SAs; 32.6 s lost at a rekey. The IKE daemon restarts only a tunnel with no IKE SA. | S |
 | **docs/sdwan.md: IOS-XE interop measured, FortiOS untestable** - [#651](https://github.com/andrediashexa/hexarouting/issues/651), delivered in 0.157.10 | The interop table said "not tested" for both. Measured against a CSR1000v on EVE-NG; an unlicensed FortiGate-VM offers DES only. | S |
 | **IOS-XE interop: the rows not tried on EVE-NG** - [#652](https://github.com/andrediashexa/hexarouting/issues/652) | Certificates, the peer initiating, the CSR's own rekey, DPD with the path cut, a peer restart and NAT-T were not exercised against the CSR1000v. Pending by the maintainer's decision of 2026-12-07. | S |
+| **PRISMA-ROUTING-MIB: prPppoeClientGroup on prSteeringGroup's OID** - [#653](https://github.com/andrediashexa/hexarouting/issues/653), delivered in 0.158.0 | Found by lab/snmp's smilint in the suite run for 0.158.0: #642 and #643 both took `{ prGroups 19 }`. The pppoe client's group moves to 20, and a unit test refuses an OID assigned twice, since smilint is in the lab's image only. | S |
 
 ## 4. Deliberately out of scope
 
