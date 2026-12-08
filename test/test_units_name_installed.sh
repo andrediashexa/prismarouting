@@ -55,5 +55,5 @@ else
   bad "install.sh without prisma-pppoe-client gave '$(missing "$CUT" | tr '\n' ' ')', not that one name"
 fi
 
-echo
-[ "$fail" = 0 ] && echo "PASS" || { echo "FAILED: $fail"; exit 1; }
+if [ "$fail" -eq 0 ]; then echo; echo "ALL TESTS PASSED"; exit 0; fi
+echo; echo "$fail FAILURES"; exit 1
