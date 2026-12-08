@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.158.0 - The medium dials a PPPoE WAN from its first boot
+
+### Fixed
+
 - **A box installed from the medium has the PPPoE client's script**
   ([#644](https://github.com/andrediashexa/hexarouting/issues/644)).
   `appliance/install.sh` installs `/usr/lib/prisma-routing/prisma-pppoe-client`;
