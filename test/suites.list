@@ -144,6 +144,7 @@ sh test/test_installer.sh
 sh test/test_install_says.sh
 sh test/test_install_containers.sh
 sh test/test_units_name_installed.sh
+sh test/test_mib_oids_unique.sh
 sh test/test_upgrade_artifact.sh
 sh test/test_no_credentials.sh
 sh test/test_lab_workers.sh
