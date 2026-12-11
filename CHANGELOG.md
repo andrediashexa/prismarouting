@@ -79,6 +79,16 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`docs/sdwan.md`: the IOS-XE rows not tried are measured, and two of the
+  RouterOS ones** ([#652](https://github.com/andrediashexa/hexarouting/issues/652)).
+  Against a Cisco CSR1000v (IOS-XE 17.3.8a) on EVE-NG: the peer initiating to
+  a box with no destination, certificates either end initiating, the CSR's
+  own CHILD rekey (3997/4000), its DPD answered, the box's DPD on a 60 s path
+  cut, the CSR reloaded, NAT-T with the box behind NAT, and the CSR behind a
+  NAT whose port and address change - all yes, with the times. RouterOS
+  7.24.5: restarted (6.4 s) and behind a NAT that moves. The measuring found
+  #654 and #655, fixed in 0.158.1 and 0.158.2.
+
 ## 0.158.2 - An IPsec peer that comes back from another address is answered
 
 ### Fixed
