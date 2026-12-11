@@ -27,6 +27,11 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.158.2 - An IPsec peer that comes back from another address is answered
+
+* **Contract:** unchanged (`prisma.proto` sha256 `dfc628c47b307b1972c5a2142599a9cf83dd192deaec2b2a14608723570fb5b1`, the same as 0.158.1).
+* **Behaviour:** an IPsec tunnel whose peer behind a NAT changes address now carries traffic again within seconds (#655); before, `ListTunnels` showed the peer at its new address with the IKE SA established while nothing crossed the tunnel until the next CHILD rekey. A patch release: the API is down only for the usual upgrade window.
+
 ## 0.158.1 - A tunnel the box starts again is accepted by IOS-XE
 
 * **Contract:** unchanged (`prisma.proto` sha256 `dfc628c47b307b1972c5a2142599a9cf83dd192deaec2b2a14608723570fb5b1`, the same as 0.158.0).
