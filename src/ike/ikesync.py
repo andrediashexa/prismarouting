@@ -311,6 +311,27 @@ def moved(old: dict, new: dict) -> bool:
         (new.get("saddr"), new.get("daddr"), new.get("encap"))
 
 
+def moved_from(installed: dict, kernel: dict, key, sa: dict):
+    """The key an SA was installed under before its peer changed address,
+    or None: an installed SA of the same SPI, protocol and tunnel to another
+    destination, which the kernel no longer holds (#655).
+
+    An SA is keyed by its destination, here as in XFRM, so when a peer
+    behind a NAT comes back from another address charon re-adds the
+    outbound SA under a new key, its replay state copied over. Added to the
+    dataplane as a new SA its ESP sequence started again at 1: measured on
+    EVE-NG against RouterOS 7.24.5, in-state-sequence-errors 887 - every
+    packet of it dropped as a replay until the next CHILD rekey. Moved in
+    place, as a new NAT port already was, the sequence goes on."""
+    spi, daddr, proto = key
+    for old_key, (_, old) in installed.items():
+        if (old_key[0] == spi and old_key[2] == proto
+                and old_key[1] != daddr and old_key not in kernel
+                and old.get("if_id") == sa.get("if_id")):
+            return old_key
+    return None
+
+
 def plan_protection(sas: dict, local: set) -> dict:
     """
     {if_id: (outbound key or None, [inbound keys])} for the SAs in `sas`
@@ -576,6 +597,7 @@ class Sync:
         have = self.vpp_sa_ids()
         if have is None:
             return False
+        restack = []
         # Lost by the dataplane (restarted): forget, add again below.
         for key in [k for k, (sid, _) in self.installed.items()
                     if sid not in have]:
@@ -590,8 +612,21 @@ class Sync:
                     self.update(sid, sa)
                 self.installed[key] = (sid, sa)
                 continue
+            was = None if inbound else moved_from(self.installed, kernel,
+                                                  key, sa)
+            if was is not None:
+                sid, _ = self.installed.pop(was)
+                self.update(sid, sa)
+                self.installed[key] = (sid, sa)
+                restack.append((tunnel_of_if_id(sa["if_id"]), sid))
+                continue
             self.add(key, sa, inbound)
         self.protect(kernel, local, configured or ())
+        # The SA kept its id, so the protection did not change and protect()
+        # had no new SA to restack the tunnel on: its adjacency still
+        # reaches the old address until the plugin moves it.
+        for name, sid in restack:
+            self.restack(name, sid)
         for key in [k for k in self.installed if k not in kernel]:
             sid, _ = self.installed.pop(key)
             r = self.dp.call("ipsec_sad_entry_del", id=sid)
@@ -638,6 +673,18 @@ class Sync:
         log(f"SA {sa['spi']:08x} moved to {sa['saddr']} -> {sa['daddr']}"
             + (f" udp {sport}->{dport}" if sa.get("encap") else "")
             + ("" if r is not None and r.retval == 0 else " (refused)"))
+
+    def restack(self, name, sa_out):
+        """VPP keeps an IPsec interface's adjacency on the far end of the
+        SA that first protected it, whatever SA protects it after and
+        wherever that SA is moved to (the plugin's bpa_ipsec.c says why and
+        how it was measured): the plugin moves it to `sa_out`'s."""
+        got = self.dp.call("cli_inband",
+                           cmd=f"bpa ipsec restack {name} sa {sa_out}")
+        log(f"{name}: the peer moved; "
+            + (" ".join((got.reply or "").split())
+               if got is not None else "the dataplane did not "
+               "answer the restack"))
 
     def peer_moved(self, current, sa_out):
         """Is the protection `current` ((out, ins) as dumped) one whose
@@ -703,17 +750,7 @@ class Sync:
             log(f"{name} protected: {said}"
                 + ("" if r is not None and r.retval == 0 else " (refused)"))
             if moved:
-                # VPP keeps an IPsec interface's adjacency on the far end
-                # of the SA that first protected it, whatever SA protects it
-                # after (the plugin's bpa_ipsec.c says why and how it was
-                # measured): the plugin moves it to this one's.
-                got = self.dp.call("cli_inband",
-                                   cmd=f"bpa ipsec restack {name} sa "
-                                       f"{sa_out}")
-                log(f"{name}: the peer moved; "
-                    + (" ".join((got.reply or "").split())
-                       if got is not None else "the dataplane did not "
-                       "answer the restack"))
+                self.restack(name, sa_out)
         for idx, (sa_out, _) in current.items():
             if idx not in wanted and ours(sa_out):
                 self.dp.call("ipsec_tunnel_protect_del", sw_if_index=idx,

@@ -192,6 +192,7 @@ class FakeDp:
             return R(retval=0)
         if message == "ipsec_sad_entry_update":
             self.sas[a["sad_id"]]["udp_dst_port"] = a["udp_dst_port"]
+            self.sas[a["sad_id"]]["moved_to"] = a["tunnel"]
             return R(retval=0)
         if message == "sw_interface_dump":
             n = a["name_filter"]
@@ -251,9 +252,45 @@ check(dp.calls[n:].count("cli_inband") == 1 and
       dp.protect[9][0] == s.installed[K.sa_key(far)][0],
       "a peer at another address: protected by the new SA, and the "
       "adjacency moved to its far end by the plugin")
+# The same peer back from another address, its SAs kept (#655): charon
+# re-adds the outbound SA under its new destination, the SPI the same. It
+# is the SA moved, not a new one: a new one starts its ESP sequence at 1
+# and the peer drops all of it as replays.
+here = dict(far, daddr="192.0.2.10", encap=(4500, 4500))
+k2 = dict(kernel)
+del k2[K.sa_key(far)]
+k2[K.sa_key(here)] = here
+far_id = s.installed[K.sa_key(far)][0]
+n = len(dp.calls)
+s.reconcile(k2, local)
+check("ipsec_sad_entry_add_v2" not in dp.calls[n:]
+      and "ipsec_sad_entry_del" not in dp.calls[n:]
+      and s.installed[K.sa_key(here)][0] == far_id
+      and K.sa_key(far) not in s.installed
+      and far_id in dp.sas,
+      "the peer at another address with the same SPI: the SA keeps its id, "
+      "neither added nor deleted")
+check(dp.sas[far_id].get("moved_to") is not None
+      and dp.clis[-1] == f"bpa ipsec restack tun4 sa {far_id}"
+      and dp.calls[n:].count("cli_inband") == 1,
+      "updated in place to the new address, and the adjacency restacked "
+      "on it once")
+del kernel[K.sa_key(far)]
+kernel[K.sa_key(here)] = here
+check(K.moved_from({K.sa_key(far): (1, far)}, {}, K.sa_key(here), here)
+      == K.sa_key(far), "moved_from: same SPI and tunnel, another address")
+check(K.moved_from({K.sa_key(far): (1, far)}, {K.sa_key(far): far},
+                   K.sa_key(here), here) is None,
+      "moved_from: not while the kernel still holds the old state")
+check(K.moved_from({K.sa_key(far): (1, far)}, {}, K.sa_key(here),
+                   dict(here, if_id=9)) is None,
+      "moved_from: not an SA of another tunnel")
+check(K.moved_from({K.sa_key(far): (1, far)}, {},
+                   K.sa_key(dict(here, spi=1)), dict(here, spi=1)) is None,
+      "moved_from: not another SPI (a rekey is a new SA)")
 check(not s.peer_moved(None, 1) and not s.peer_moved((12345, []), 1),
       "peer_moved: nothing to compare is no move")
-del kernel[K.sa_key(far)]
+del kernel[K.sa_key(here)]
 s.reconcile(kernel, local)
 dp.sas.clear()
 dp.protect.clear()
