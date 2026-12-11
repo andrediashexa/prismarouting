@@ -379,24 +379,43 @@ policy-based with 10.20.0.0/24 <-> 10.1.0.0/24 as it is usually set up.
 | Row | strongSwan 5.9.8 | RouterOS 7.25.2 | IOS-XE 17.3.8a | FortiOS 7.2.4 |
 |---|---|---|---|---|
 | PSK, the box initiates | yes | **with the default selectors (everything) no**: RouterOS "no policy found/generated", TS_UNACCEPTABLE to charon; **yes** with `local-selector 10.1.0.0/24`, `remote-selector 10.20.0.0/24` | yes: a VTI (`tunnel mode ipsec ipv4`), selectors any; IKE AES-256-GCM, PRF SHA-384, ECP-384; ESP AES-256-GCM | no: unlicensed, see below |
-| PSK, the peer initiates, the box with no destination | yes | yes (charon narrows to RouterOS's selectors) | not tried | no: unlicensed, see below |
-| Certificates (RSA, a lab CA), either end initiating | yes | yes | not tried | no: unlicensed, see below |
+| PSK, the peer initiates, the box with no destination | yes | yes (charon narrows to RouterOS's selectors) | yes: the CSR initiates and the box answers; after the CSR cleared its SA, back in 37.5 s, when the CSR initiated again (IOS-XE's own delay: the box has no address to start it from) | no: unlicensed, see below |
+| Certificates (RSA, a lab CA), either end initiating | yes | yes | yes, either end: RSA signatures both ways, FQDN identities (`local-id`, `remote-id`), the CSR's key and certificate imported as PEM | no: unlicensed, see below |
 | ESP AES-256-GCM | yes, agreed first | **no**: RouterOS answered "no policy found/generated" to `aes-256-gcm` (with `auth-algorithms` sha256 and null); AES-256-CBC with SHA-256 is agreed instead | yes, agreed first | no: unlicensed, see below |
-| CHILD SA rekeyed by the peer | yes: every 20 s, 597/600 pings | yes: CHILD 1 min, IKE 3 min, 240/240 | not tried: the CSR's lifetime was its default 3600 s, and the hub's 120 s rekeyed first | no: unlicensed, see below |
+| CHILD SA rekeyed by the peer | yes: every 20 s, 597/600 pings | yes: CHILD 1 min, IKE 3 min, 240/240 | yes: the CSR's CHILD lifetime 120 s, the box's 3600 s: 3997/4000 at 10/s over 400 s, at most one packet per rekey | no: unlicensed, see below |
 | CHILD SA rekeyed by the box | yes: every 30 s, 600/600 (box to box) | yes: every 60 s, 240/240 | yes after 0.157.9: every 120 s, 3597/3600, one packet per rekey. 0.157.8 lost 326 in one gap after an IKE collision (#650) | no: unlicensed, see below |
-| The peer's DPD answered | yes (5 s, 30 s) | yes (8 s, 40 s) | not tried | no: unlicensed, see below |
-| The box's DPD: path cut 60 s, then back | yes: dead in 21 s, back 3 s after | yes: dead in 18 s, back 2 s after | not tried | no: unlicensed, see below |
-| The peer restarted | yes, 0 s | not tried | not tried | no: unlicensed, see below |
-| NAT-T, the box behind NAT | yes (keepalive 10 s held a 20 s NAT through 50 s idle) | yes | not tried | no: unlicensed, see below |
-| The peer behind NAT: its port, then its address, changes | yes: 12 s, 45 s | not tried | not tried | no: unlicensed, see below |
+| The peer's DPD answered | yes (5 s, 30 s) | yes (8 s, 40 s) | yes: `dpd 10 3 periodic`, the IKE SA kept | no: unlicensed, see below |
+| The box's DPD: path cut 60 s, then back | yes: dead in 21 s, back 3 s after | yes: dead in 18 s, back 2 s after | yes: BFD down 11 s after the cut, the IKE SA gone within 41 s; back 6 s after the path returned | no: unlicensed, see below |
+| The peer restarted | yes, 0 s | yes (7.24.5 on EVE-NG): 6.4 s without traffic across its reboot | yes: back as soon as the CSR's IPsec was up - 189 s without traffic, all of it the CSR's reload | no: unlicensed, see below |
+| NAT-T, the box behind NAT | yes (keepalive 10 s held a 20 s NAT through 50 s idle) | yes | yes: the box initiates through a source NAT, UDP 4500, the CSR saw "NAT-T is detected outside"; 300/300 | no: unlicensed, see below |
+| The peer behind NAT: its port, then its address, changes | yes: 12 s, 45 s | yes after 0.158.2 (7.24.5 on EVE-NG): port 2.8 s, address 5.1 and 9.6 s; before it, the address change was never recovered (#655) | yes: port 6.6 s, address 1.9 and 11.3 s after 0.158.2, at the CSR's next NAT keepalive (10 s) | no: unlicensed, see below |
+| The peer deletes its IKE SA, the box with a destination | not tried | not tried | yes after 0.158.1: 3.1 s (PSK), 5.0 s (certificates); 34.3 s before, back only when the CSR initiated - the box's restart was refused as INVALID_SYNTAX (#654) | no: unlicensed, see below |
 | Prisma to Prisma | PSK and GRE over IPsec, both ends initiating (two IKE SAs kept), rekeys, an IKE daemon restarted, save and load: yes. On EVE-NG, both initiating at boot: two IKE SAs and two CHILD lineages per tunnel; CHILD lifetime 120 s, 3598/3600 across two tunnels - the duplicate costs nothing at a rekey | - | - | - |
 
 IOS-XE is a Cisco CSR1000v (17.3.8a) on EVE-NG, on a direct link to a hub
 on 0.157.9: a VTI with eBGP and BFD inside, both ends initiating, the CHILD
 lifetime 120 s on the hub, pings at 10/s from the hub's loopback to the
-CSR's LAN. FortiOS is a FortiGate-VM 7.2.4 on the same EVE-NG without a
-licence: its IKE offers DES only, which the box refuses, and nothing further
-can be measured on it.
+CSR's LAN. The rows it had not tried were measured on 2026-12-10 and 11
+([#652](https://github.com/andrediashexa/hexarouting/issues/652)) in a
+second EVE-NG lab, on its 101-R640 satellite: a box installed from the
+0.158.0 medium and upgraded through 0.158.1 and 0.158.2 by their artifacts,
+the CSR, and a RouterOS 7.24.5 between them as the internet - its source
+NAT, the path cut by disabling its port - with a second RouterOS 7.24.5 as a
+policy-based peer for the RouterOS rows it had not tried; pings at 10/s
+from the box's loopback. Two defects of the box were found there and fixed:
+a tunnel the box started again was IKE-only, which IOS-XE refuses (#654,
+0.158.1), and a peer back from another address was given a new outbound SA
+whose sequence the peer's anti-replay dropped (#655, 0.158.2). On the CSR,
+an IPsec profile's `set ikev2-profile` changed on a tunnel that is up takes
+effect only once `tunnel protection` is applied again: until then it
+refused every CHILD SA (NO_PROPOSAL_CHOSEN). Seen once and not since: after
+the CSR's first reload, an IKE SA it held with a 300 s lifetime was deleted
+at 300 s and the tunnel was down 35 s - not reproduced in a second reload,
+three collisions and two path cuts. The same box dialled a PPPoE WAN against
+RouterOS's PPPoE server at its commit and again at boot, as installed from
+the medium (#644). FortiOS is a FortiGate-VM 7.2.4 on the same EVE-NG
+without a licence: its IKE offers DES only, which the box refuses, and
+nothing further can be measured on it.
 
 ### 2.3 Measured for #631, on 2026-12-01: a branch's WAN links
 
