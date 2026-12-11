@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.158.1 - A tunnel the box starts again is accepted by IOS-XE
+
+### Fixed
+
 - **An IPsec tunnel the box starts again is started with its CHILD SA, and
   IOS-XE accepts it** ([#654](https://github.com/andrediashexa/hexarouting/issues/654)).
   The IKE daemon started a tunnel with `swanctl --initiate --ike`, which
