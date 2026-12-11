@@ -79,6 +79,18 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **An IPsec tunnel the box starts again is started with its CHILD SA, and
+  IOS-XE accepts it** ([#654](https://github.com/andrediashexa/hexarouting/issues/654)).
+  The IKE daemon started a tunnel with `swanctl --initiate --ike`, which
+  makes strongSwan open the IKE SA without a CHILD SA (RFC 6023): an
+  IKE_AUTH with no SA or traffic selectors, which a Cisco CSR1000v (IOS-XE
+  17.3.8a) refuses as INVALID_SYNTAX. So the restart of 0.157.9 (#650), for
+  a tunnel whose peer deleted its IKE SA, never worked against IOS-XE: the
+  tunnel came back only when the CSR initiated by itself. Measured on
+  EVE-NG, a `clear crypto ikev2 sa` on the CSR: 34.3 s without traffic
+  before, 3.1 s after. strongSwan accepts a childless IKE SA, which is why
+  `lab/ipsec.sh` never saw it.
+
 ## 0.158.0 - The medium dials a PPPoE WAN from its first boot
 
 ### Fixed

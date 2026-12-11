@@ -2024,6 +2024,12 @@ What strongSwan is told, and why each:
   initiated, and charon's `close_action = start` made a second one at once;
   at a rekey of that duplicate the CSR dropped its SAs and the box sent on
   them for 30 s, until DPD.
+  The daemon starts the tunnel's CHILD SA (`swanctl --initiate --child`),
+  never the IKE SA alone: `--ike` makes strongSwan open an IKE SA without a
+  CHILD SA (RFC 6023), whose IKE_AUTH carries no SA or traffic selectors,
+  and the same CSR answered every one INVALID_SYNTAX - the tunnel came back
+  only when the CSR initiated, 34 s after it cleared its SA; started with
+  its CHILD SA it was back in 3 s (#654).
 * `keyingtries = 0` (for ever) with a destination.
 * The preshared key's secret names both ends' identities - the peer's being
   its remote id, else its destination, else any. A responder looks its key

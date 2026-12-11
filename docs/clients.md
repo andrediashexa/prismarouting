@@ -27,6 +27,11 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.158.1 - A tunnel the box starts again is accepted by IOS-XE
+
+* **Contract:** unchanged (`prisma.proto` sha256 `dfc628c47b307b1972c5a2142599a9cf83dd192deaec2b2a14608723570fb5b1`, the same as 0.158.0).
+* **Behaviour:** an IPsec tunnel whose peer deleted its IKE SA is started again by the box with its CHILD SA (#654). Against IOS-XE it used to stay down until the peer initiated (34 s measured); it is now back in about 3 s. `ListTunnels` and `ListEvents` show it, as before. A patch release: the API is down only for the usual upgrade window.
+
 ## 0.158.0 - The medium dials a PPPoE WAN from its first boot
 
 * **Contract:** unchanged (`prisma.proto` sha256 `dfc628c47b307b1972c5a2142599a9cf83dd192deaec2b2a14608723570fb5b1`, the same as 0.157.5). This entry also stands for 0.157.6 to 0.157.10, which had none and changed no message, field or number either.
