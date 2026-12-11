@@ -1976,6 +1976,17 @@ asks the plugin's `bpa ipsec restack <tunnel> sa <id>`
 (`src/plugins/bpa/bpa_ipsec.c`), which removes the delegate and stacks the
 adjacency again on the new far end.
 
+**A peer that comes back from another address keeps its SAs** (#655). When
+a peer behind a NAT changes address with its SAs kept, charon re-adds the
+outbound SA in the kernel under the new destination - XFRM keys a state by
+it - with its replay state copied. The IKE daemon takes an outbound SA of
+the same SPI and tunnel whose old state is gone for that SA moved, not a
+new one: it updates it in place (`ipsec_sad_entry_update`) and restacks the
+tunnel on it. Added as a new SA its ESP sequence started at 1, and a peer
+with anti-replay dropped every packet: measured against RouterOS 7.24.5,
+`in-state-sequence-errors` 887, nothing received until the next CHILD
+rekey.
+
 **What the commit does**: the interface, renamed, blocked if GRE, up, paired
 into Linux as a TUN, addressed - as any tunnel - and then strongSwan's
 configuration, `/etc/prisma-routing/ike/swanctl.conf`, written whole with

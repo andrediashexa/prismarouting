@@ -79,6 +79,17 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **An IPsec peer that comes back from another address is answered**
+  ([#655](https://github.com/andrediashexa/hexarouting/issues/655)). A peer
+  behind a NAT whose address changed, its SAs kept, was followed by IKE
+  (`show tunnel`: `peer now` the new address) but its outbound SA was added
+  to the dataplane again as a new one, its ESP sequence back at 1, and the
+  peer dropped every packet as a replay until the next CHILD rekey.
+  Measured on EVE-NG against RouterOS 7.24.5: `in-state-sequence-errors`
+  887, nothing received for the 94 s measured. The SA is now moved in place
+  and the tunnel restacked on its new far end, as a new NAT port already
+  was.
+
 ## 0.158.1 - A tunnel the box starts again is accepted by IOS-XE
 
 ### Fixed
