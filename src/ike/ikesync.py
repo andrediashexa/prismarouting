@@ -916,6 +916,22 @@ def transport_connections(blocks: dict) -> set:
     return {n for n, text in blocks.items() if "mode = transport" in text}
 
 
+def initiate_argv(name: str, uri: str) -> list:
+    """The swanctl command that starts tunnel `name`: its CHILD SA, inside
+    the IKE connection of the same name (ipsec.py names both after the
+    tunnel).
+
+    Not `--ike` alone (#654): strongSwan then opens the IKE SA without a
+    CHILD SA (RFC 6023), an IKE_AUTH with no SA, TSi or TSr. Measured on
+    EVE-NG against IOS-XE 17.3.8a: the CSR answered INVALID_SYNTAX ("Mandatory
+    Payloads missing") every time, so the restart of #650 never brought a
+    tunnel back and the peer's own initiation did, 28 s later; with
+    `--child` the same tunnel was up at once. strongSwan accepts a childless
+    IKE SA, which is why no lab against it saw this."""
+    return ["swanctl", "--initiate", "--child", name, "--ike", name,
+            "--timeout", "1", "--uri", uri]
+
+
 def initiators(conf: str) -> list:
     """The connections of a generated swanctl.conf that initiate (a
     destination: remote_addrs is not %any)."""
@@ -1079,8 +1095,7 @@ class Ike:
         import subprocess
         self.tried[name] = time.monotonic()
         subprocess.Popen(
-            ["swanctl", "--initiate", "--ike", name, "--timeout",
-             "1", "--uri", self.uri], stdout=subprocess.DEVNULL,
+            initiate_argv(name, self.uri), stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=dict(os.environ, SWANCTL_DIR=self.a.conf_dir))
 
