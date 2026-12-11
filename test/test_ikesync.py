@@ -288,6 +288,9 @@ check(K.moved_from({K.sa_key(far): (1, far)}, {}, K.sa_key(here),
 check(K.moved_from({K.sa_key(far): (1, far)}, {},
                    K.sa_key(dict(here, spi=1)), dict(here, spi=1)) is None,
       "moved_from: not another SPI (a rekey is a new SA)")
+s.restack("tun4", 4242)
+check(dp.clis[-1] == "bpa ipsec restack tun4 sa 4242",
+      "restack: the plugin is asked to move tun4 onto SA 4242")
 check(not s.peer_moved(None, 1) and not s.peer_moved((12345, []), 1),
       "peer_moved: nothing to compare is no move")
 del kernel[K.sa_key(here)]
