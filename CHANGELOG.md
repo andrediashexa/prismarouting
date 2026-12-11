@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.158.3 - The IOS-XE interop rows are measured
+
+### Fixed
+
 - **`docs/sdwan.md`: the IOS-XE rows not tried are measured, and two of the
   RouterOS ones** ([#652](https://github.com/andrediashexa/hexarouting/issues/652)).
   Against a Cisco CSR1000v (IOS-XE 17.3.8a) on EVE-NG: the peer initiating to
