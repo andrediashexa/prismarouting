@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.158.2 - An IPsec peer that comes back from another address is answered
+
+### Fixed
+
 - **An IPsec peer that comes back from another address is answered**
   ([#655](https://github.com/andrediashexa/hexarouting/issues/655)). A peer
   behind a NAT whose address changed, its SAs kept, was followed by IKE
