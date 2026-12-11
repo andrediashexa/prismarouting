@@ -378,6 +378,17 @@ check(sorted(b) == ["tun0", "tun1"] and "192.0.2.2" in b["tun0"],
       "each connection's text")
 check(K.initiators(conf) == ["tun0"], "initiators: the one with an address")
 
+print("\n=== a tunnel is started with its CHILD SA, never IKE-only (#654) ===")
+_av = K.initiate_argv("tun3", "unix:///run/x.vici")
+check(_av[:2] == ["swanctl", "--initiate"]
+      and _av[_av.index("--child") + 1] == "tun3"
+      and _av[_av.index("--ike") + 1] == "tun3"
+      and _av[_av.index("--uri") + 1] == "unix:///run/x.vici",
+      "initiate_argv: --child and --ike name the tunnel, --uri the socket")
+check("--child" in _av,
+      "initiate_argv: without --child charon opens a childless IKE SA, "
+      "which IOS-XE refuses")
+
 print("\n=== orphans: an initiator with no IKE SA at all, and only that (#650) ===")
 # close_action = start re-created a duplicate the peer had deleted after a
 # collision (EVE-NG, a CSR1000v): the daemon starts a tunnel again only when
