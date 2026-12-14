@@ -184,6 +184,7 @@ Inside a block, `?` offers **only what is valid there**:
 ```
 prisma# [edit interface GigabitEthernet0/12/0] ?
   cgnat        this interface's side of the CGNAT
+  commit       apply the candidate configuration
   description  what this interface is for
   dhcp         what this interface's DHCP lease is worth
   exit         leave the interface
@@ -199,6 +200,8 @@ prisma# [edit interface GigabitEthernet0/12/0] ?
   ping         send echo requests and say what came back
   pppoe        this interface's PPPoE session, as a client
   replace      a regular expression substituted across this level
+  rollback     load a committed revision into the candidate
+  save         write the running configuration to disk
   show         display information
   shutdown     take the interface administratively down
   tcp-mss      lower the MSS of TCP handshakes crossing this interface, both ways; IPv6 gets 20 less
@@ -241,6 +244,38 @@ somebody who already knows the answer.
 unusable when the dataplane is down is a VTY that cannot be used to fix it — so
 a dead or missing source leaves the `<interface>` hint in place and completes
 nothing, rather than hanging or raising.
+
+## `commit`, `rollback` and `save` at every level (#658)
+
+The three words that finish a piece of work are taken, listed by `?` and
+completed by TAB at **every** configuration level, and each answers its own `?`:
+
+```
+prisma# [edit interface ens16.3002] save ?
+  <Enter>  the command is complete: Enter runs it
+```
+
+Before this, at `interface ens16.3002` the `?` list had 26 words and none of the
+three: `commit` worked there unlisted, `rollback` was taken at some levels, and
+`save` was a word of the operational prompt only, answered inside a level with
+`not a statement FRR accepts here`. #464 had given `commit` to three block
+modes for the same reason and stopped there: *a word the handler takes and `?`
+does not offer is one the operator never learns is there.*
+
+* **`save` writes what is in effect, never the candidate**, as it does at the
+  operational prompt. When the candidate holds changes that are not committed
+  it **warns and saves**, and does not refuse: refusing would strand the work
+  the operator typed `save` to protect, and saving the candidate would write
+  something that is not in effect. The message says which of the two happened.
+* **One list.** `FINISH_WORDS` is read by `level_words()` (what `?` offers), by
+  the two grammar walks (what follows the word) and by `owns_word()` (what
+  answers it), and each description and argument is the root's own, from
+  `TREE["config"]`, so a level cannot say something different one step down.
+* **`rollback` is not offered inside a pool, an account or an SNMP user.** It
+  replaces the candidate those blocks are editing, and none of them has a
+  handler that leaves safely when it does. It is refused there as it was.
+* `save` keeps its refusal while a card the boot left out is pending (#575),
+  and its warning inside a `commit confirmed` window: it is the same function.
 
 ## `show interface` - the dataplane's own
 
@@ -901,6 +936,7 @@ outside the routing section.
 ```
 prisma# [edit interface GigabitEthernet0/12/0] ?
   cgnat        this interface's side of the CGNAT
+  commit       apply the candidate configuration
   description  what this interface is for
   dhcp         what this interface's DHCP lease is worth
   exit         leave the interface
@@ -916,6 +952,8 @@ prisma# [edit interface GigabitEthernet0/12/0] ?
   ping         send echo requests and say what came back
   pppoe        this interface's PPPoE session, as a client
   replace      a regular expression substituted across this level
+  rollback     load a committed revision into the candidate
+  save         write the running configuration to disk
   show         display information
   shutdown     take the interface administratively down
   tcp-mss      lower the MSS of TCP handshakes crossing this interface, both ways; IPv6 gets 20 less

@@ -416,7 +416,9 @@ Funciona no modo operacional — e ali ele já **entra no modo de configuração
 
 `commit` faz a configuração passar a valer. `save` grava em `/etc/prisma-routing/prisma-routing.conf` para que ela sobreviva ao reboot, e responde `configuration saved to /etc/prisma-routing/prisma-routing.conf`.
 
-`save` é um comando do **modo operacional**. Ele grava a configuração **em vigor**, não a candidata, e por isso não existe dentro do modo de configuração: saia com `exit` (de qualquer nível, `top` e depois `exit`) e digite `save` no prompt `prisma>`.
+`save` grava a configuração **em vigor**, não a candidata, e vale no prompt `prisma>` **e em qualquer nível do modo de configuração**: não é preciso sair do bloco em que você está. O `?` e o TAB o oferecem em todo nível, junto com `commit` e `rollback`, e `save ?` responde `<Enter>`.
+
+Se a candidata tem mudanças que ainda não foram commitadas, o `save` **avisa e grava só o que está em vigor**, sem elas: `the candidate holds changes that are not committed: what is saved is what is in effect, without them; 'commit' first to include them`. Ele não recusa, para não deixar de gravar o que já vale, e não grava a candidata, para não salvar por engano algo que ainda não está valendo. Dentro de um pool, de uma conta ou de um usuário SNMP o `rollback` não é oferecido, porque ele troca a candidata que o bloco está editando.
 
 **São coisas diferentes e nenhuma implica a outra.** Uma configuração commitada e não salva desaparece no próximo boot. Uma configuração salva mas com a candidata ainda modificada não é o que está valendo.
 

@@ -491,6 +491,7 @@ Dentro de um bloco, apenas o que vale ali:
 ```
 prisma# [edit interface enp1s0] ?
   cgnat        this interface's side of the CGNAT
+  commit       apply the candidate configuration
   description  what this interface is for
   dhcp         what this interface's DHCP lease is worth
   exit         leave the interface
@@ -506,6 +507,8 @@ prisma# [edit interface enp1s0] ?
   ping         send echo requests and say what came back
   pppoe        this interface's PPPoE session, as a client
   replace      a regular expression substituted across this level
+  rollback     load a committed revision into the candidate
+  save         write the running configuration to disk
   show         display information
   shutdown     take the interface administratively down
   tcp-mss      lower the MSS of TCP handshakes crossing this interface, both ways; IPv6 gets 20 less

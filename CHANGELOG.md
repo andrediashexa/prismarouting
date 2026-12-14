@@ -77,6 +77,20 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`commit`, `rollback` and `save` at every configuration level, listed by `?`
+  and completed by TAB**
+  ([#658](https://github.com/andrediashexa/hexarouting/issues/658)). At
+  `interface ens16.3002` the `?` list had 26 words and none of the three that
+  finish the work; `commit` worked there unlisted and `save` was not taken at
+  all, so an operator walked out of a level to save and back in to carry on.
+  Now all three are offered at every level, each answers its own `?` (`save ?`
+  is `<Enter>`), and `save` in configuration mode writes what is in effect and
+  **warns, rather than refusing,** when the candidate holds changes that are not
+  committed. `rollback` is still not offered inside a pool, an account or an
+  SNMP user, which it would leave in an unsafe state. `docs/routing.md` and the
+  commit page of the wiki, which said `save` does not exist in configuration
+  mode, are corrected.
+
 - **Per-interface drops, reconciled, is on the roadmap and nothing of it is
   built** ([#656](https://github.com/andrediashexa/hexarouting/issues/656)).
   `show cgnat drops` explains what the CGNAT dropped, but an interface's own
