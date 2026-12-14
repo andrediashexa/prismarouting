@@ -77,6 +77,22 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`show system load` says how hard each dataplane worker works and how
+  much more the busiest could carry**
+  ([#659](https://github.com/andrediashexa/hexarouting/issues/659)). CPU is
+  no measure of a polling dataplane, so the screen reads `show runtime` twice
+  a window apart (5 s, `seconds <1-60>`; nothing is cleared, so the API's
+  busy ratios are not disturbed) and prints, per worker, the packets a
+  second, vectors per call, loops a second and busy ratio, names the busiest
+  worker, and gives the floor of what it could carry: pps over busy. The floor
+  is not printed below 5% busy, where it would mean nothing: measured on the
+  first production box on 2026-12-14, a packet at one packet a call cost 1,090
+  to 5,580 clocks in `bpa-out2in`, against 114 for `bpa-in2out` under load.
+  Beside it, the cards' receive misses, no-buffer drops and transmit errors
+  in the window and since the dataplane started, and the buffer pool's use.
+  The ceiling itself is measured on the bench
+  ([#660](https://github.com/andrediashexa/hexarouting/issues/660)).
+
 - **Per-interface drops, reconciled, is on the roadmap and nothing of it is
   built** ([#656](https://github.com/andrediashexa/hexarouting/issues/656)).
   `show cgnat drops` explains what the CGNAT dropped, but an interface's own
