@@ -5875,6 +5875,55 @@ check(rows_of(o.getvalue()) == ["error: count must be between 1 and 120"],
       f"a count outside its range: {o.getvalue()!r}")
 ok("two counters, the time between, the difference")
 
+print("\n=== Shell.show_interface_drops: each counter against its reasons "
+      "(#656) ===")
+# Mutation shown red: read `show errors` without summing the threads.
+DROPS_IF = ("              Name               Idx    State  MTU (L3/IP4/IP6/MPLS)"
+            "     Counter          Count\n"
+            "ens16                             1      up          1500/0/0/0"
+            "     rx packets   1000\n"
+            "                                                   drops    300\n"
+            "ens16.3002                        4      up          1500/0/0/0"
+            "     rx packets   900\n"
+            "                                                   drops    100\n"
+            "ens19                             2     down         9000/0/0/0\n")
+DROPS_ERR = ("   Count    Node    Reason    Severity\n"
+             "        60  bpa-out2in    no session for destination    error\n"
+             "        40  bpa-out2in    no session for destination    error\n"
+             "       150  mpls-input    MPLS not enabled    error\n")
+dp = Dp({"show interface": DROPS_IF, "show errors": DROPS_ERR,
+         "show interface features ens16.3002": "bpa-out2in\n",
+         "show interface features ens16": "ip4-unicast\n"})
+sh = shell(dp=dp)
+with spoken() as o:
+    sh.show_interface_drops([])
+text = rows_of(o.getvalue())
+check("dropped 100 of 900 received (11.1%)" in " ".join(text)
+      and any(r.split()[:2] == ["100", "a"] for r in text),
+      f"the two threads of one reason are added, 60 + 40: {text!r}")
+check(any(r.split()[:1] == ["150"] and "labelled" in r for r in text)
+      and any(r.split()[:1] == ["50"] and "not explained" in r for r in text),
+      f"the parent's own 200 less MPLS's 150 leaves 50 on the screen: {text!r}")
+check("show interface features ens19" not in dp.commands,
+      f"an interface that dropped nothing is not asked about: {dp.commands!r}")
+with spoken() as o:
+    sh.show_interface_drops(["ens16"])
+check(rows_of(o.getvalue()) == ["error: show interface drops takes no argument"],
+      f"an argument is refused: {o.getvalue()!r}")
+with spoken() as o:
+    shell(dp=Dp({"show interface": (1, "")})).show_interface_drops([])
+check(rows_of(o.getvalue())[:1] == ["error: cannot read the interfaces: the "
+                                    "dataplane is not answering"],
+      f"a dataplane that does not answer is said, not drawn empty: "
+      f"{o.getvalue()!r}")
+with spoken() as o:
+    shell(dp=Dp({"show interface": DROPS_IF,
+                 "show errors": (1, "")})).show_interface_drops([])
+check(rows_of(o.getvalue()) == ["error: cannot read the dataplane's error "
+                                "counters"],
+      f"an unreadable error table is said: {o.getvalue()!r}")
+ok("threads summed, the parent's own drops, and a gap said as a number")
+
 print("\n=== monitor interface: the live view (#519) ===")
 _steps, _reset = prismash.interface_steps(
     {"pg0": {"rx bytes": 0, "tx bytes": 100, "rx packets": 0, "drops": 5,
