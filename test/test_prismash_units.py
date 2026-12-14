@@ -8289,17 +8289,68 @@ print("\n=== Shell.level_words: what ? offers for them ===")
 # `replace` and `rename` (#585) are offered at the top and inside `router
 # bgp`, the two places each is taken.
 check(set(at().level_words()) == set(prismash.PROBE_TOOLS)
-      | set(prismash.EDIT_WORDS),
+      | set(prismash.EDIT_WORDS) | set(prismash.FINISH_WORDS),
       f"at the top, the probes and not the two that would be refused: "
       f"{sorted(at().level_words())!r}")
 words = at(ctx=["router bgp 65000"]).level_words()
 check(set(words) == set(prismash.PROBE_TOOLS) | {"top", "up"}
-      | set(prismash.EDIT_WORDS),
+      | set(prismash.EDIT_WORDS) | set(prismash.FINISH_WORDS),
       f"inside a block, all of them: {sorted(words)!r}")
 check(words["ping"] == prismash.TREE["operational"]["ping"][0],
       f"a probe described in the tree's own words: {words['ping']!r}")
 check(all(words[k] for k in words), "and every word has something said about it")
 ok("the list an operator reads while typing, and nothing refused in it")
+
+print("\n=== commit, rollback and save at every level (#658) ===")
+# Mutation shown red: FINISH_WORDS left out of level_words(), which is the
+# list `?` read at `interface ens16.3002` when it offered none of the three.
+for _ctx in (["router bgp 65000"], ["interface ens16.3002"]):
+    _w = at(ctx=_ctx).level_words()
+    check({"commit", "rollback", "save"} <= set(_w),
+          f"{_ctx[0]}: the three that finish the work are listed: "
+          f"{sorted(_w)!r}")
+check(at().level_words()["save"] == prismash.TREE["operational"]["save"][0],
+      "and described in the tree's own words")
+sh = at(ctx=["interface ens16.3002"])
+opts, hint, _ = sh._options("save ", False)
+check(prismash.ENTER in opts, f"save ? at a level: <cr>, {opts!r} {hint!r}")
+opts, _, _ = sh._options("commit ", False)
+check("confirmed" in opts or "check" in opts or len(opts) > 1,
+      f"commit ? at a level lists what commit takes: {sorted(opts)!r}")
+opts, _, _ = sh._options("", False)
+check({"commit", "rollback", "save"} <= set(opts),
+      f"and an empty line offers them: {sorted(opts)!r}")
+sh = shell()
+sh.mode = "pool"
+sh.pool = prismash.Pool("p")
+check("rollback" not in sh.level_words() and "save" in sh.level_words()
+      and "commit" in sh.level_words(),
+      "a block entered as a mode takes commit and save, and not rollback")
+sh = at(ctx=["interface ens16.3002"])
+sh.saved = []
+sh.save_running = lambda: sh.saved.append(True)
+sh.candidate = Config.parse("interface ens16\n mtu 1500\n exit\n")
+sh.running_config = lambda: Config.parse("interface ens16\n mtu 1500\n exit\n")
+with spoken() as o:
+    check(sh.owns_word(["save"]) is True, "save is a word every level owns")
+check(sh.saved == [True] and o.getvalue() == "",
+      f"nothing pending: it saves, and says nothing: {o.getvalue()!r}")
+sh.saved.clear()
+sh.candidate = Config.parse("interface ens16\n mtu 9000\n exit\n")
+with spoken() as o:
+    sh.save_from_config([])
+check(sh.saved == [True] and "not committed" in o.getvalue()
+      and "what is in effect" in " ".join(o.getvalue().split()),
+      f"a dirty candidate: saved, and said so: {o.getvalue()!r}")
+check(all(len(r) <= 79 for r in rows_of(o.getvalue())),
+      f"in 79 columns: {[len(r) for r in rows_of(o.getvalue())]!r}")
+sh.saved.clear()
+with spoken() as o:
+    sh.save_from_config(["now"])
+check(sh.saved == [] and rows_of(o.getvalue()) == ["error: save takes no "
+                                                   "argument"],
+      f"an argument is refused and nothing is written: {o.getvalue()!r}")
+ok("listed, completed, answered with `?`, and the candidate never saved")
 
 print("\n=== unread_statements: the set a stray word lands in ===")
 # Mutation shown red: the `path is None` test dropped, which names a block's

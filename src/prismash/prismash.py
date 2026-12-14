@@ -5541,6 +5541,9 @@ TREE = {
 # TAB offer what is typed THERE, and nothing from the level above. The words
 # that work at every level - committing, reading, leaving - are the config
 # root's own entries, reused rather than copied.
+# #658: `save` at the root of configuration mode too; the levels below read it
+# from here through FINISH_WORDS.
+TREE["config"]["save"] = TREE["operational"]["save"]
 _EVERY_LEVEL = {k: TREE["config"][k] for k in ("commit", "rollback", "show")}
 TREE["nat"] = {
     "cgnat": ("carrier-grade NAT: pools, interfaces, logging, timeouts",
@@ -10472,6 +10475,15 @@ LEVEL_WORDS = {
     "top": "go to the top of the configuration",
     "up": "go up one level, or <n> levels",
 }
+
+#: The words that FINISH a piece of work, which an operator types wherever
+#: they are standing (#658). Their descriptions and their arguments are read
+#: from TREE["config"], so `?` after one of them is the root's own and cannot
+#: say something different one level down. `rollback` is not taken inside a
+#: block entered as a mode (a pool, an account, an SNMP user): it replaces the
+#: candidate that block is editing, and those blocks have no handler that
+#: leaves them safely when it does.
+FINISH_WORDS = ("commit", "rollback", "save")
 
 
 def is_pci_addr(name):
@@ -21044,7 +21056,8 @@ class Shell:
     #: The words that mean the same thing at every level of `nat`, and so are
     #: not rewritten into a CGNAT statement there: committing, reading,
     #: moving and leaving.
-    NAT_LEVEL_WORDS = ("commit", "rollback", "show", "top", "up", "exit",
+    NAT_LEVEL_WORDS = ("commit", "rollback", "save", "show", "top", "up",
+                       "exit",
                        "quit", "end", "start") + tuple(PROBE_TOOLS)
 
     def stage_policy(self, line):
@@ -21458,7 +21471,8 @@ class Shell:
         # words and this fifth path refused them, so `top` worked at every
         # level except inside `router static` - which is the copy-per-level
         # failure that issue is about, one layer further in.
-        if (w[0] in ("exit", "quit", "end", "show", "commit", "rollback")
+        if (w[0] in ("exit", "quit", "end", "show", "commit", "rollback",
+                     "save")
                 or w[0] in LEVEL_WORDS or w[0] in PROBE_TOOLS):
             return line
         # The word typed goes into the PROSE and not into the verdict: it
@@ -22916,6 +22930,26 @@ class Shell:
         servers.append(args[0])
         return True
 
+    def save_from_config(self, args):
+        """
+        `save` typed in configuration mode, at any level (#658).
+
+        It writes what is IN EFFECT, as it does at the operational prompt -
+        never the candidate. When the candidate holds changes that are not
+        committed it says so, because an operator who types `save` after a
+        long edit believes the edit is what was saved; refusing instead would
+        strand the work they came to protect, so it saves and warns.
+        """
+        if args:
+            self.err("save takes no argument")
+            return
+        cand = self.candidate
+        if cand is not None and cand.text() != self.running_config().text():
+            print_prose("the candidate holds changes that are not committed: "
+                        "what is saved is what is in effect, without them; "
+                        "'commit' first to include them", indent="  ")
+        self.save_running()
+
     def owns_word(self, w):
         """
         The words a configuration level owns, wherever the operator is
@@ -22935,6 +22969,9 @@ class Shell:
             return True
         if w[0] == "commit" and self.mode in BLOCK_MODES:
             self.commit_from_block(w[1:])
+            return True
+        if w[0] == "save" and self.mode != "operational":
+            self.save_from_config(w[1:])
             return True
         # `replace pattern` and `rename` (#585), at every level: what they
         # cover is the level they are typed at.
@@ -23005,6 +23042,11 @@ class Shell:
         already carries them, so the two readings of `ping` cannot disagree.
         """
         words = dict(LEVEL_WORDS) if self.config_depth() else {}
+        # #658: the words that finish the work, at every level.
+        for word in FINISH_WORDS:
+            if word == "rollback" and self.mode in BLOCK_MODES:
+                continue
+            words[word] = TREE["config"][word][0]
         for tool in PROBE_TOOLS:
             words[tool] = TREE["operational"][tool][0]
         # `replace` at every level and `rename` where something can be
@@ -31316,6 +31358,10 @@ class Shell:
                 and words[0] in PROBE_TOOLS:
             return TREE["operational"], words, False
         if self.mode != "operational" and words[:1] \
+                and words[0] in FINISH_WORDS \
+                and not (words[0] == "rollback" and self.mode in BLOCK_MODES):
+            return TREE["config"], words, False       # #658, as the options do
+        if self.mode != "operational" and words[:1] \
                 and words[0] in EDIT_WORDS:
             return self.edit_tree(), words, False
         if self.frr_ctx:
@@ -31399,6 +31445,13 @@ class Shell:
             # copy is what would go out of date the next time a probe grows an
             # option.
             node, hint = walk_from(TREE["operational"], words)
+        elif (self.mode != "operational" and words[:1]
+                and words[0] in FINISH_WORDS
+                and not (words[0] == "rollback" and self.mode in BLOCK_MODES)):
+            # `commit ?`, `rollback ?` and `save ?` at any level (#658): what
+            # follows them is the root's own, walked from there so that no
+            # level's grammar has to carry it.
+            node, hint = walk_from(TREE["config"], words)
         elif (self.mode != "operational" and words[:1]
                 and words[0] in EDIT_WORDS):
             # `replace` and `rename` (#585), the same at every level: a tree
