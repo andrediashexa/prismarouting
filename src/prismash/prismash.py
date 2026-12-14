@@ -2882,11 +2882,16 @@ SHOW = {
             "verify": ("check the trail's hash chain, and name the first "
                        "entry that does not match", None)})}),
     "configuration": ("candidate configuration", {
+        # #657: the block of one interface, by the sentence an operator types.
+        "interface": ("only this interface's block", {
+            ARG_INTERFACE: ("which interface", None)}),
         "compare": ("differences against the running configuration", None),
         # #575: what the boot left out for a card the box did not have.
         "pending": ("what the saved file holds for a card not on the box",
                     None)}),
-    "running-config": ("configuration in effect, CGNAT and routing", None),
+    "running-config": ("configuration in effect, CGNAT and routing", {
+        "interface": ("only this interface's block", {
+            ARG_INTERFACE: ("which interface", None)})}),
     "rollback": ("committed revisions available", None),
     "this": ("the configuration of the hierarchy you are in", None),
     "route": ("the forwarding table (what actually moves packets)", {
@@ -6945,6 +6950,23 @@ def unchecked_in(routing):
     for line, shown in zip(routing, marked):
         (unread if shown.endswith(UNCHECKED_MARK) else read).add(line.strip())
     return unread - read
+
+
+def interface_block(lines, name):
+    """
+    The block `interface <name>` opens: its line at column 0 and everything
+    indented under it, up to the next line at column 0 (#657). [] when there
+    is none. The name is matched whole, as one word, so `ens16` does not also
+    answer for `ens16.3002`: the pipe filter this reads like matches a
+    substring, which is right for a search and wrong for a name.
+    """
+    out, inside = [], False
+    for line in lines:
+        if line[:1] and not line[:1].isspace():
+            inside = line.split() == ["interface", name]
+        if inside:
+            out.append(line)
+    return out
 
 
 def mark_unchecked(lines):
@@ -25631,6 +25653,16 @@ class Shell:
         if line in ("show running-config", "show run"):
             self.print_config(self.running_config())
             return
+        # #657: one interface's block, of what is in effect or of the
+        # candidate. `show run` is the same word it is everywhere else.
+        _cw = line.split()
+        if _cw[:1] == ["show"] and (_cw[1:2] in (["running-config"], ["run"])
+                                    and _cw[2:3] == ["interface"]
+                                    or _cw[1:3] == ["configuration",
+                                                    "interface"]):
+            self.show_config_interface(
+                _cw[1] == "configuration", _cw[3:])
+            return
         if line == "show version":
             self.show_version()
             return
@@ -25683,6 +25715,57 @@ class Shell:
             self.failed += 1
 
     @staticmethod
+    def config_lines(cfg):
+        """
+        A configuration as the screens print it: the lines, every secret
+        blanked and every statement the VTY could not check marked. The ONE
+        place that chain is written, so `show running-config` and the block
+        of one interface (#657) cannot differ about what they hide.
+        """
+        return mark_unchecked(
+            aaa_mod.redact(pppoe_mod.redact(identity_redact(snmp_redact(
+                redact(cfg.text().splitlines()))))))
+
+    def show_config_interface(self, candidate, args):
+        """
+        `show running-config interface <name>` and `show configuration
+        interface <name>` (#657): that interface's block, nothing else.
+
+        The block was always one pipe away (`| section ens16.3002`), and an
+        operator who has just been told `% Unknown command` for the sentence
+        they typed does not look for a pipe. Read through the same chain as
+        the whole screen, so a secret is blanked here exactly where it is
+        blanked there. An interface with no block is refused for that
+        reason, and one that is not an interface at all for another: they
+        are different answers.
+        """
+        if len(args) != 1:
+            self.err("give one interface: show "
+                     + ("configuration" if candidate else "running-config")
+                     + " interface <name>")
+            return
+        name = args[0]
+        cfg = (self.candidate or self.running_config()) if candidate \
+            else self.running_config()
+        block = interface_block(self.config_lines(cfg), name)
+        if block:
+            print("\n".join(block))
+            return
+        rc, out = self.dp.run("show interface")
+        known = routes.parse_interfaces(out, "", "") if rc == 0 else {}
+        # The name is in the PROSE and not in the verdict: it is whatever the
+        # operator typed, so a verdict carrying it has no width at all
+        # (#363). test_prismash_refusals counts the rows that do.
+        if name in known:
+            self.err_prose("that interface has no configuration block",
+                           f"{name} is on the dataplane and nothing is set "
+                           f"on it")
+        else:
+            self.err_prose("no such interface",
+                           f"{name} is not on the dataplane and is not in "
+                           f"the configuration")
+
+    @staticmethod
     def print_config(cfg):
         """
         A configuration with the password hashes taken out.
@@ -25693,9 +25776,7 @@ class Shell:
         shared during an incident is a hash that has left the building, and it
         is crackable offline at the attacker's leisure.
         """
-        print("\n".join(mark_unchecked(
-            aaa_mod.redact(pppoe_mod.redact(identity_redact(snmp_redact(
-                redact(cfg.text().splitlines()))))))))
+        print("\n".join(Shell.config_lines(cfg)))
         note = Shell.SNMP_UNREAD_NOTE.get(getattr(cfg, "snmp_unread", ""))
         if note:
             print_prose(note)

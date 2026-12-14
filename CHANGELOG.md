@@ -77,6 +77,17 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`show running-config interface <name>`, and `show configuration interface
+  <name>`** ([#657](https://github.com/andrediashexa/hexarouting/issues/657)).
+  Reported with a screenshot from a box in production: the sentence an
+  operator types was refused with `% Unknown command`, while the same block was
+  one pipe away and nobody finds a pipe after a refusal. The block is read
+  through the one chain the whole screen uses, so a secret is blanked in it
+  exactly where it is blanked there; the name is matched whole, so `ens16` does
+  not also print `ens16.3002`; an interface with nothing set and a name that is
+  not an interface are two different refusals. `?` and TAB offer both
+  commands and complete the name. `docs/routing.md` and the wiki carry it.
+
 - **Per-interface drops, reconciled, is on the roadmap and nothing of it is
   built** ([#656](https://github.com/andrediashexa/hexarouting/issues/656)).
   `show cgnat drops` explains what the CGNAT dropped, but an interface's own
