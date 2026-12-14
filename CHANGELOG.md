@@ -77,6 +77,14 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Per-interface drops, reconciled, is on the roadmap and nothing of it is
+  built** ([#656](https://github.com/andrediashexa/hexarouting/issues/656)).
+  `show cgnat drops` explains what the CGNAT dropped, but an interface's own
+  drop counter has no screen that says why it is what it is: on the first
+  production box 1,231,331 drops on the parent interface were left with about
+  367,000 that took `vppctl show errors` summed by hand. `docs/roadmap.md`
+  section 3.3 carries the row; the issue carries the measurements.
+
 ### Fixed
 
 ## 0.158.3 - The IOS-XE interop rows are measured
