@@ -114,6 +114,31 @@ Os dois apareciam até a 0.103.0, com o argumento de que esconder o que o datapl
 
 A visão do FRR continua em `show ip interface`.
 
+### `show running-config interface <nome>` — o bloco de uma interface
+
+```
+show running-config interface <nome>
+show configuration interface <nome>
+```
+
+Mostra só o bloco da interface, em vez da configuração inteira. `show running-config interface` lê o que está em efeito; `show configuration interface`, a candidata. O nome completa com TAB.
+
+```
+prisma> show running-config interface ens16.3002
+interface ens16.3002
+ vlan 3002
+ description PUBLICA
+ ipv4 address 10.34.10.253/30
+ mtu 1500
+ cgnat outside
+ exit
+```
+
+* **O nome é comparado inteiro.** `ens16` não mostra também o bloco da `ens16.3002`.
+* **Os segredos saem mascarados** exatamente como em `show running-config`.
+* **Duas recusas, porque são duas respostas.** Uma interface que o dataplane tem e que não tem nada configurado diz `that interface has no configuration block`; um nome que não é interface alguma diz `no such interface`.
+* O filtro `| section <nome>` continua funcionando, e continua sendo o jeito de ler qualquer bloco que não seja de interface.
+
 ### `show interface terse` — administrativo e enlace, separados
 
 Uma linha por interface, com **duas** colunas de estado:
@@ -604,6 +629,7 @@ Quem confere todos é o **autoteste de boot**, uma vez por boot, contra a lista 
 | `show configuration compare` | diferenças da candidata contra a configuração em vigor, ou `no differences` |
 | `show configuration pending` | o que o arquivo salvo tem para uma placa que a caixa não tinha no boot, e que ficou esperando por ela (ver *Commit, rollback e save*) |
 | `show running-config` (ou `show run`) | a configuração em efeito, CGNAT e roteamento |
+| `show running-config interface <nome>`, `show configuration interface <nome>` | só o bloco de uma interface, no que está em efeito ou na candidata (abaixo) |
 | `show this` | a configuração do nível em que você está (acima) |
 | `show rollback` | revisões commitadas disponíveis, com data e comentário |
 | `show interface [<nome>]` (ou `show interfaces`) | as interfaces do dataplane; com o nome, uma interface em detalhe, com os contadores |

@@ -3266,6 +3266,37 @@ ignores the rest, so the value means exactly "admin down". It is written that
 way because the obvious encoding crashes the client, not because it reads well,
 and the code says so.
 
+## `show running-config interface <name>` - one interface's block (#657)
+
+```
+prisma> show running-config interface ens16.3002
+interface ens16.3002
+ vlan 3002
+ description PUBLICA
+ ipv4 address 10.34.10.253/30
+ mtu 1500
+ cgnat outside
+ exit
+```
+
+The block was always one pipe away (`show running-config | section
+ens16.3002`), and an operator who has just been told `% Unknown command` for the
+sentence they typed does not look for a pipe. `show configuration interface
+<name>` is the same for the candidate, and `show run` is the same word it is
+everywhere else. `?` and TAB offer both, and the name completes.
+
+* **Read through the one chain the whole screen uses** (`Shell.config_lines`),
+  so a secret is blanked here exactly where it is blanked in `show
+  running-config`, and a statement the VTY could not check carries the same mark.
+* **The name is matched whole.** `ens16` does not also print `ens16.3002`: the
+  pipe filter matches a substring, which is right for a search and wrong for a
+  name.
+* **Two refusals, because they are two answers.** An interface the dataplane
+  has and nothing is set on says `has no configuration block` (and the prose says nothing is set on it); a name that
+  is neither on the dataplane nor in the configuration says `no such interface`. No name
+  is refused with the form.
+* `| section` stays, and still answers for everything that is not an interface.
+
 ## `show this`
 
 The configuration of the hierarchy being edited, and nothing above it:

@@ -235,6 +235,11 @@ OPERATIONAL_RULES = [
     (["show", "running-config"], "typed", "ConfigService.GetRunning",
      "the configuration as text, with its revision"),
     (["show", "configuration", "compare"], "typed", "ConfigService.Compare", ""),
+    # #657: one interface's block. The rpcs return the whole text; the block is
+    # a selection of it, which is what the VTY does and what a client MAY do.
+    (["show", "configuration", "interface"], "typed",
+     "ConfigService.ShowCandidate",
+     "the candidate as text; one interface's block is a selection of it (#657)"),
     (["show", "this"], "typed", "ConfigService.ShowCandidate", ""),
     (["show", "rollback"], "typed", "ConfigService.ListRevisions", ""),
     (["show"], "text", "OperationalService.Show", ""),
