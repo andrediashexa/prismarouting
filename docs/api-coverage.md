@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1062 |
+| typed | 1063 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -169,9 +169,10 @@ screen as text, for a console.
 | `show pppoe history since <time>` | typed | OperationalService.ListPppoeHistory | every account | the same filters (#597) |
 | `show pppoe history last <n>` | typed | OperationalService.ListPppoeHistory | every account | the same filters (#597) |
 | `show pppoe history verify` | typed | OperationalService.VerifyPppoeHistory | every account | #597 |
+| `show configuration interface <interface>` | typed | ConfigService.ShowCandidate | every account | the candidate as text; one interface's block is a selection of it (#657) |
 | `show configuration compare` | typed | ConfigService.Compare | every account |  |
 | `show configuration pending` | typed | OperationalService.GetPendingConfiguration | every account | and the health service prisma.v1.Configuration (#575) |
-| `show running-config` | typed | ConfigService.GetRunning | every account | the configuration as text, with its revision |
+| `show running-config interface <interface>` | typed | ConfigService.GetRunning | every account | the configuration as text, with its revision |
 | `show rollback` | typed | ConfigService.ListRevisions | every account |  |
 | `show this` | typed | ConfigService.ShowCandidate | every account |  |
 | `show route verbose` | typed | RouteService.ListRoutes | every account |  |

@@ -91,6 +91,17 @@ version has a chance of seeing it.
   366,820 on that port). `docs/routing.md` has the screen. Not yet in the API or
   SNMP, and not in the wiki.
 
+- **`show running-config interface <name>`, and `show configuration interface
+  <name>`** ([#657](https://github.com/andrediashexa/hexarouting/issues/657)).
+  Reported with a screenshot from a box in production: the sentence an
+  operator types was refused with `% Unknown command`, while the same block was
+  one pipe away and nobody finds a pipe after a refusal. The block is read
+  through the one chain the whole screen uses, so a secret is blanked in it
+  exactly where it is blanked there; the name is matched whole, so `ens16` does
+  not also print `ens16.3002`; an interface with nothing set and a name that is
+  not an interface are two different refusals. `?` and TAB offer both
+  commands and complete the name. `docs/routing.md` and the wiki carry it.
+
 ### Fixed
 
 ## 0.158.3 - The IOS-XE interop rows are measured
