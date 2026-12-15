@@ -1465,6 +1465,12 @@ It is walked in the show command, over the per-subscriber port bitmaps the
 allocator maintains anyway. Nothing is counted per packet and the session table
 is never touched.
 
+`show bpa pool` also prints a `free` line - blocks, and the ports in them, that
+no subscriber holds - from the counter the SNMP agent serves as
+`prPoolBlocksFree` and `prPoolPortsFree` (#661). In a dynamic pool the number
+that runs out first is the one in a worker's own slice, which the MIB serves as
+`prWorkerBlocksFree` ([snmp-mib.md](snmp-mib.md)).
+
 `show bpa top` remains the other half of the answer — the histogram says *how
 many*, and `show bpa top` says *which*.
 

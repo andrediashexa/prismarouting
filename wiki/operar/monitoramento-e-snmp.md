@@ -221,6 +221,7 @@ Uma linha por pool, em `prPoolTable` (`.10.1.1.<coluna>.<pool>`):
 | `prPoolSubscribers`, `prPoolBlocksHeld`, `prPoolUtilisation` | quantos assinantes e blocos estão em uso agora, e a porcentagem de blocos entregues |
 | `prPoolSessions`, `prPoolPortsInUse`, `prPoolSubscribersNearFull` | sessões abertas, portas alocadas e assinantes em 90% ou mais |
 | `prPoolRefusals` | portas recusadas desde que o pool foi criado |
+| `prPoolBlocksFree`, `prPoolPortsFree` | o que ainda **resta para entregar**: blocos que nenhum assinante tem, e as portas deles. Bloco em hold-down ainda conta como em uso, e a reserva não entra. Portas ociosas dentro de um bloco que o assinante já tem não são portas livres |
 
 Os descartes ficam em `prDropTable` (`.10.2`), uma linha por motivo, com o nó e o motivo nas mesmas palavras de `show cgnat drops`; o total de sessões da caixa, em `prSessions` (`.10.3.0`).
 
@@ -241,7 +242,8 @@ A partir da versão 0.143.1:
 | Objeto | O que traz |
 |--------|------------|
 | `prSessionsFit` | quantas sessões ainda cabem na memória do CGNAT — o mesmo número de `show cgnat memory`. Em zero, sessões novas são recusadas |
-| `prWorkerTable` | assinantes, sessões e portas de cada thread do dataplane: um worker muito à frente dos outros é o aviso de assinante recusado com bloco sobrando em outro worker |
+| `prWorkerTable` | assinantes, sessões e portas de cada thread do dataplane, e em `prWorkerBlocksFree` os blocos que ainda restam na fatia daquele worker. O assinante só tira bloco da fatia do seu worker, então um worker em zero recusa os seus mesmo com `prPoolBlocksFree` positivo: alarme no **menor** `prWorkerBlocksFree` |
+| `prBlocksFree`, `prPortsFree` | os mesmos dois números, somados sobre todos os pools |
 | `prVrrpTable` | cada roteador VRRP: interface, VR ID, a prioridade anunciada agora e o estado — `master`, `backup`, `init`. Mudança de estado é uma troca de papel |
 | `prBundleTable` | cada bundle LACP: quantos membros configurados e quantos **carregando tráfego** |
 | `prIdentityEntries`, `prIdentityReadAt` | quantos assinantes a tabela de identidade nomeia, e quando ela foi lida |
@@ -419,6 +421,7 @@ Os avisos com nome (`vrrpStateChange` e os demais) chegam como `mteTriggerFired`
 | registros perdidos (`prLogTransportDropped`, `prLogIpfixDropped`) subindo | é um buraco no log de retenção |
 | `prSystemDataplaneCurrent` falso | uma atualização esperando reboot |
 | `prSessionsFit` perto de zero | sessões novas vão ser recusadas por falta de memória |
+| o menor `prWorkerBlocksFree` perto de zero | a fatia de um worker vai começar a recusar assinantes, com bloco sobrando nos outros |
 | `prVrrpState` mudando | houve troca de papel no HA |
 | `prBundleActiveMembers` menor que `prBundleMembers` | o bundle está rodando com menos pernas do que tem |
 | `prRadiusRefused` subindo | o BNG está mandando accounting que a caixa não aceita |

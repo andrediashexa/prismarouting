@@ -77,6 +77,24 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Free blocks and free ports as MIB objects, per pool, per worker and over
+  the box**
+  ([#661](https://github.com/andrediashexa/hexarouting/issues/661)).
+  The MIB served ports in use and blocks held and total, and an operator who
+  wanted an alarm on what is *left* had to subtract, in the NMS, with no way to
+  know a block in hold-down still counts as held. `prPoolBlocksFree` and
+  `prPoolPortsFree` (pool columns 17 and 18), `prBlocksFree` and `prPortsFree`
+  (`.1.10.6.0`, `.1.10.7.0`) and `prWorkerBlocksFree` (worker column 5) say it,
+  and the DESCRIPTIONs say what counts. The worker figure is the one that
+  matters in a BPA pool: a subscriber draws only from the slice of its own
+  worker (index modulo the workers), so a worker at zero refuses its
+  subscribers with blocks free in the others. On the Navix box that is 4,032
+  blocks in seven slices of 576. `show cgnat pool` prints the same figures on a
+  `free` line, from the same counter. The Zabbix template carries both pool
+  figures, a per-worker discovery of the free blocks and a warning and a high
+  on the worker with the fewest, with `{$PRISMA.WORKER.BLOCKS.FREE.WARN}` and
+  `.CRIT` (50 and 10) beside the pool's own macros.
+
 ### Fixed
 
 ## 0.158.4 - A box's forwarding load, its drops by reason, and the sentences an operator types
