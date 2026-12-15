@@ -77,13 +77,19 @@ version has a chance of seeing it.
 
 ### Added
 
-- **Per-interface drops, reconciled, is on the roadmap and nothing of it is
-  built** ([#656](https://github.com/andrediashexa/hexarouting/issues/656)).
-  `show cgnat drops` explains what the CGNAT dropped, but an interface's own
-  drop counter has no screen that says why it is what it is: on the first
-  production box 1,231,331 drops on the parent interface were left with about
-  367,000 that took `vppctl show errors` summed by hand. `docs/roadmap.md`
-  section 3.3 carries the row; the issue carries the measurements.
+- **`show interface drops`: why each interface dropped what it dropped**
+  ([#656](https://github.com/andrediashexa/hexarouting/issues/656)).
+  `show interface` printed a drop counter and `show cgnat drops` explained the
+  CGNAT's reasons; nothing joined the two. On the first production box, three
+  days in, the parent interface had dropped 1,231,331 packets and those two
+  screens explained 864,511 of them; the rest took `vppctl show errors`, which
+  prints one table per worker thread and was quoted to the operator as a
+  partial sum. The new screen sums the threads, credits a reason to an interface
+  only where the counters settle which one, takes a physical port's
+  sub-interfaces out of its own figure, marks each reason `expected` or `look`,
+  and ends every interface with what no counter explains as a number (173,692 of
+  366,820 on that port). `docs/routing.md` has the screen. Not yet in the API or
+  SNMP, and not in the wiki.
 
 ### Fixed
 

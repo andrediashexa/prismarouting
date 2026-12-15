@@ -403,6 +403,63 @@ to have hung.
   run without, rather than by looking for a particular character, which would be
   an assertion about the terminal.
 
+### `drops` — why an interface dropped what it dropped
+
+**`show interface drops`** (#656) answers the question `show interface` leaves
+open: the drop counter is there, and nothing says what it is made of.
+`show cgnat drops` explains what the CGNAT dropped, and nothing joined the two.
+This is the screen as the first production box printed it, three days in:
+
+```
+prisma> show interface drops
+  ens16
+      dropped 1231331 of 58646859 received (2.1%)
+      366820 of them are this port's own; the rest its sub-interfaces'
+          174860  labelled MPLS, which this box does not route     look
+            9101  LLDP, which is off on this port                   expected
+            8743  link-layer frames nothing here speaks             expected
+             424  the card would not take it at transmit            look
+          173692  not explained by any counter read
+
+  ens16.3002
+      dropped 856016 of 45753584 received (1.9%)
+          689458  aimed at a block nobody holds                     expected
+          161137  aimed at a port in no block                       expected
+            3910  a reply with no session                           expected
+            1016  GRE that is not PPTP's                            expected
+             395  a protocol the CGNAT does not translate           expected
+              67  malformed: cut short                              look
+              33  not explained by any counter read
+```
+
+* **The threads are summed.** `vppctl show errors` prints its table once per
+  worker thread, so on a box with seven workers every reason appears seven
+  times, and the first forty lines of it, which is what a person reads, are a
+  partial sum. The figures an operator was first given on this box were partial
+  for exactly that reason.
+* **The last row of each interface is a number, never a sentence.** A reason is
+  credited to an interface only where the counters alone settle which: the
+  CGNAT's `in2out` node to the one interface carrying `in2out`, a transmit node
+  to the interface in its name, a link-layer node to the one physical port.
+  What no counter read accounts for is printed as it is: 173,692 of the parent's
+  own 366,820 here. "All of it is explained" is the sentence this screen is
+  built to be unable to say falsely.
+* **A physical port's counter includes its sub-interfaces'**, so theirs are
+  taken out before the port is compared with its own reasons.
+* **`expected`** is what a box in service counts: a probe from the internet at
+  a block nobody holds, LLDP on a port where it is off. **`look`** is a counter
+  that, when it grows, is somebody's to find - the 174,860 labelled frames here
+  came from a neighbour's management channel and were correctly dropped, and the
+  box said nothing about it until this screen.
+* Where two interfaces carry the same CGNAT direction the reasons are listed
+  under *not tied to one interface* instead of being guessed onto one of them.
+* Only the reasons in `dropshow.DROP_REASONS` are read, and that is a
+  decision: a counter VPP names that is not in the table is not a drop this
+  screen can say is one (`packets translated` sits in the same table), so it
+  stays in the remainder.
+* It costs a few dumps of the dataplane and no packet capture, on a box that is
+  carrying subscribers. It is not yet in the API or SNMP.
+
 ### `monitor interface` — the same counters, live
 
 **`monitor interface [<name>...] [interval <s>]`** is the view that stays
