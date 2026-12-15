@@ -221,6 +221,7 @@ One row per pool, in `prPoolTable` (`.10.1.1.<column>.<pool>`):
 | `prPoolSubscribers`, `prPoolBlocksHeld`, `prPoolUtilisation` | how many subscribers and blocks are in use right now, and the percentage of blocks handed out |
 | `prPoolSessions`, `prPoolPortsInUse`, `prPoolSubscribersNearFull` | open sessions, allocated ports and subscribers at 90% or more |
 | `prPoolRefusals` | ports refused since the pool was created |
+| `prPoolBlocksFree`, `prPoolPortsFree` | what is still **left to hand out**: blocks no subscriber holds, and their ports. A block in hold-down still counts as held, and the reserve is not counted. Ports idle inside a block a subscriber already holds are not free ports |
 
 The drops are in `prDropTable` (`.10.2`), one row per reason, with the node and the reason in the same words as `show cgnat drops`; the box's session total, in `prSessions` (`.10.3.0`).
 
@@ -241,7 +242,8 @@ From version 0.143.1 on:
 | Object | What it returns |
 |--------|-----------------|
 | `prSessionsFit` | how many sessions still fit in CGNAT memory — the same number as `show cgnat memory`. At zero, new sessions are refused |
-| `prWorkerTable` | subscribers, sessions and ports of each dataplane thread: a worker far ahead of the others is the warning sign of a subscriber refused while blocks are left over on another worker |
+| `prWorkerTable` | subscribers, sessions and ports of each dataplane thread, and in `prWorkerBlocksFree` the blocks still left in that worker's slice. A subscriber draws only from its own worker's slice, so a worker at zero refuses its subscribers even with `prPoolBlocksFree` above zero: alarm on the **lowest** `prWorkerBlocksFree` |
+| `prBlocksFree`, `prPortsFree` | the same two numbers, summed over every pool |
 | `prVrrpTable` | each VRRP router: interface, VR ID, the priority advertised right now and the state — `master`, `backup`, `init`. A state change is a role switch |
 | `prBundleTable` | each LACP bundle: how many members are configured and how many are **carrying traffic** |
 | `prIdentityEntries`, `prIdentityReadAt` | how many subscribers the identity table names, and when it was read |
@@ -419,6 +421,7 @@ The named notifications (`vrrpStateChange` and the rest) arrive as DISMAN-EVENT-
 | lost records (`prLogTransportDropped`, `prLogIpfixDropped`) going up | it is a hole in the retention log |
 | `prSystemDataplaneCurrent` false | an upgrade waiting for a reboot |
 | `prSessionsFit` close to zero | new sessions are going to be refused for lack of memory |
+| the lowest `prWorkerBlocksFree` close to zero | one worker's slice is about to start refusing subscribers, with blocks free in the others |
 | `prVrrpState` changing | there was a role switch in HA |
 | `prBundleActiveMembers` less than `prBundleMembers` | the bundle is running on fewer legs than it has |
 | `prRadiusRefused` going up | the BNG is sending accounting the box does not accept |
