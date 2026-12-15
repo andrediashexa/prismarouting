@@ -11915,5 +11915,66 @@ _q.CONF_PATH, _q.STATE_PATH = _qold, _qsold
 ok("a measured path is checked, written for the prober, and probed by a "
    "child of the watcher")
 
+# --- show system load (#659) -------------------------------------------------
+import loadview as _lv  # noqa: E402
+
+
+class _LoadDp(RecDp):
+    """`show runtime` and `show interface` answer in turn: before, after."""
+
+    def __init__(self, runtimes, interfaces, buffers=""):
+        super().__init__()
+        self.q = {"show runtime": list(runtimes),
+                  "show interface": list(interfaces)}
+        self.buffers = buffers
+
+    def run(self, cmd):
+        self.commands.append(cmd)
+        if cmd in self.q:
+            return 0, self.q[cmd].pop(0)
+        if cmd == "show buffers":
+            return 0, self.buffers
+        return 0, ""
+
+
+def _rt(calls, taken, active):
+    return "\n".join([
+        "Thread 1 vpp_wk_0 (lcore 1)",
+        "Time 10.0, 10.000000 sec internal node vector rate 1.00 "
+        "loops/sec 2000000.00",
+        f"bpa-out2in                       active   {active:>10} {active:>10}"
+        f"          0          1.00e2          1.00",
+        f"dpdk-input                       polling  {calls:>10} {taken:>10}"
+        f"          0          4.00e1          0.00"])
+
+
+_ldp = _LoadDp([_rt(1000000, 1000, 1000), _rt(1000100, 6000, 6000)],
+               ["ens16   1  up  1500/0/0/0  rx-miss  30",
+                "ens16   1  up  1500/0/0/0  rx-miss  35"],
+               "default-numa-0 0 0 2496 2048 1000 900 10 100")
+_lsh = shell(dp=_ldp)
+rv, text = driven(lambda: _lsh.show_system_load(
+    ["seconds", "1"], sleep=lambda n: None, clock=iter([0.0, 10.0]).__next__))
+check("500" in text and "busiest: worker 0" in text
+      and "at least" in text and "rx-miss" in text
+      and "100 of 1000 in use" in text,
+      f"show_system_load: pps, the busiest worker, a floor, the card's miss "
+      f"and the pool, from two readings: {text!r}")
+check(_ldp.commands.count("show runtime") == 2
+      and not any(c.startswith("clear") for c in _ldp.commands),
+      "show_system_load reads the runtime twice and clears nothing")
+rv, text = driven(lambda: _lsh.show_system_load(["seconds", "99"]))
+check("usage: show system load [seconds <1-60>]" in text,
+      f"show_system_load: a window outside 1 to 60 is refused: {text!r}")
+rv, text = driven(lambda: _lsh.show_system_load(["now"]))
+check("usage: show system load" in text,
+      f"show_system_load: a word it does not take is refused: {text!r}")
+_dead = shell(dp=RecDp())
+rv, text = driven(lambda: _dead.show_system_load(
+    [], sleep=lambda n: None, clock=iter([0.0, 5.0]).__next__))
+check("not answering" in text,
+      f"show_system_load: a dataplane that says nothing is said: {text!r}")
+ok("show system load reads two windows and draws the busiest worker")
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
