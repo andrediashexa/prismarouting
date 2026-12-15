@@ -131,6 +131,7 @@ import typedcfg
 import logmon
 import logstate
 import transceiver
+import dropshow
 import vppapi
 import ipsec
 import policy as policy_mod
@@ -2933,6 +2934,8 @@ SHOW = {
         # form is in the help of <interface> rather than offered after it.
         "transceiver": ("each port's module: identity, optical levels and "
                         "thresholds", None),
+        # #656: why each interface's drop counter is what it is.
+        "drops": ("why each interface dropped what it dropped", None),
         ARG_INTERFACE: ("one interface, in detail, with its counters; "
                         "add 'transceiver' for its module", None),
     }),
@@ -27958,6 +27961,10 @@ class Shell:
         if "transceiver" in args:
             self.show_transceivers([a for a in args if a != "transceiver"])
             return
+        # #656: the drop counter of each interface against its reasons.
+        if args[:1] == ["drops"]:
+            self.show_interface_drops(args[1:])
+            return
 
         rc, out = self.dp.run("show interface")
         if rc != 0 or not out.strip():
@@ -28068,6 +28075,45 @@ class Shell:
         # it received. Notes, under the count: the port forwards, and what
         # these say is where to look.
         for line in self.interface_notes(sorted(ifaces)):
+            print(line)
+
+    def show_interface_drops(self, args):
+        """
+        `show interface drops` (#656): each interface that dropped a packet,
+        and the reasons that account for its counter.
+
+        The dataplane is asked for `show interface` and `show errors`, and for
+        `show interface features <name>` of each interface that dropped
+        something - the only place the CGNAT's direction on an interface is
+        written. Nothing else is asked, so the screen costs a handful of
+        dumps and no packet capture on a box that is carrying subscribers.
+        """
+        if args:
+            self.err("show interface drops takes no argument")
+            return
+        rc, out = self.dp.run("show interface")
+        if rc != 0 or not out.strip():
+            self.err("cannot read the interfaces: the dataplane is not "
+                     "answering")
+            return
+        rc, errors = self.dp.run("show errors")
+        if rc != 0:
+            self.err("cannot read the dataplane's error counters")
+            return
+        counters = routes.parse_interface_counters(out)
+        direction = {}
+        for name, c in counters.items():
+            if c.get("drops", 0) <= 0:
+                continue
+            frc, feat = self.dp.run(f"show interface features {name}")
+            if frc != 0:
+                continue
+            if "bpa-in2out" in feat:
+                direction[name] = "in2out"
+            elif "bpa-out2in" in feat:
+                direction[name] = "out2in"
+        for line in dropshow.render(dropshow.reconcile(
+                counters, direction, dropshow.sum_errors(errors))):
             print(line)
 
     def tunnels_data(self, name=""):

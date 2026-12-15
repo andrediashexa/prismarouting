@@ -192,6 +192,33 @@ O que vale saber para ler o gráfico:
 * `Ctrl-C` encerra antes do fim e o gráfico sai com o que já foi amostrado. Interrompido antes da segunda leitura, não há taxa nenhuma a mostrar, e a caixa diz isso em vez de imprimir zeros.
 * Pacotes descartados durante a amostragem, e um contador que andou para trás porque alguém limpou as interfaces no meio, são reportados no fim.
 
+### `show interface drops` — por que cada interface descartou o que descartou
+
+```
+show interface drops
+```
+
+`show interface` mostra quantos pacotes uma interface descartou e `show cgnat drops` explica o que o CGNAT descartou, mas nenhuma das duas diz **de que é feito** o contador de descartes de uma interface. Esta diz. Cada interface que descartou algo aparece com os motivos que somam o seu contador:
+
+```
+prisma> show interface drops
+  ens16.3002
+      dropped 856016 of 45753584 received (1.9%)
+          689458  aimed at a block nobody holds                     expected
+          161137  aimed at a port in no block                       expected
+            3910  a reply with no session                           expected
+            1016  GRE that is not PPTP's                            expected
+             395  a protocol the CGNAT does not translate           expected
+              67  malformed: cut short                              look
+              33  not explained by any counter read
+```
+
+* **A última linha de cada interface é um número.** Um motivo só é atribuído a uma interface quando os contadores bastam para dizer qual. O que nenhum contador lido explica aparece em `not explained by any counter read`, e a tela nunca afirma que tudo está explicado quando não está.
+* **`expected`** é o que uma caixa em serviço conta: uma varredura da internet em um bloco que ninguém tem, LLDP numa porta onde ele está desligado. **`look`** é um contador que, quando cresce, é preciso descobrir quem o provoca: quadros MPLS que chegam a uma caixa que não roteia MPLS, por exemplo.
+* **O contador de uma porta física inclui o das suas subinterfaces.** Por isso a tela tira o das subinterfaces antes de comparar a porta com os motivos dela.
+* Os contadores do dataplane são somados entre todos os workers. Os motivos que não cabem a uma só interface aparecem à parte, em `not tied to one interface`.
+* A tela lê contadores; não captura pacotes, e custa poucas consultas ao dataplane numa caixa que está carregando assinantes.
+
 ### `monitor interface` — o mesmo, ao vivo
 
 ```
@@ -608,6 +635,7 @@ Quem confere todos é o **autoteste de boot**, uma vez por boot, contra a lista 
 | `show rollback` | revisões commitadas disponíveis, com data e comentário |
 | `show interface [<nome>]` (ou `show interfaces`) | as interfaces do dataplane; com o nome, uma interface em detalhe, com os contadores |
 | `show interface terse`, `description`, `utilization` | as três leituras de interface descritas acima |
+| `show interface drops` | por que cada interface descartou o que descartou, com o que nenhum contador explica (acima) |
 | `show interface transceiver`, `show interface <nome> transceiver` | o módulo de cada porta: identidade, temperatura, tensão, bias, potências de TX e RX e os limites do módulo (acima) |
 | `show hardware` | as placas de rede físicas da caixa, com endereço PCI, driver, enlace e **qual delas carrega a rota padrão** |
 | `show lacp` | os bundles LACP: cada membro e se ele está no bundle |
