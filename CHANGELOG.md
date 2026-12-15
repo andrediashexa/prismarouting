@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.158.4 - A box's forwarding load, its drops by reason, and the sentences an operator types
+
+### Added
+
 - **`show interface drops`: why each interface dropped what it dropped**
   ([#656](https://github.com/andrediashexa/hexarouting/issues/656)).
   `show interface` printed a drop counter and `show cgnat drops` explained the
