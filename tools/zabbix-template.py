@@ -169,6 +169,8 @@ MACROS = [
     ("{$NET.IF.IFNAME.NOT_MATCHES}", "^(local0|tap[0-9]+)$", "Interfaces not discovered: ifName matching this."),
     ("{$PRISMA.POOL.UTIL.WARN}", "80", "A pool's block utilisation, percent, above which a warning is raised."),
     ("{$PRISMA.POOL.UTIL.CRIT}", "95", "A pool's block utilisation, percent, above which a high is raised."),
+    ("{$PRISMA.WORKER.BLOCKS.FREE.WARN}", "50", "Blocks free in a worker's slice at or below which a warning is raised. A slice is the pool's blocks divided by the workers: raise it for a large pool, lower it for a small one."),
+    ("{$PRISMA.WORKER.BLOCKS.FREE.CRIT}", "10", "Blocks free in a worker's slice at or below which a high is raised."),
     ("{$PRISMA.SESSIONS.FIT.WARN}", "200000", "Sessions still fitting in the CGNAT's memory below which a warning is raised."),
     ("{$PRISMA.SESSIONS.FIT.CRIT}", "20000", "Sessions still fitting in the CGNAT's memory below which a high is raised."),
     ("{$PRISMA.FIB.MIN}", "100", "FIB size below which a sudden drop is not reported (a lab or a box with a handful of routes)."),
@@ -626,6 +628,8 @@ def build():
                                proto=True),
                           pool("sessions", 13, "sessions"),
                           pool("ports in use", 14, "ports"),
+                          pool("blocks free", 17, "blocks.free"),
+                          pool("ports free", 18, "ports.free"),
                           pool("subscribers near full", 15, "nearfull", triggers=[
                               trig(f"last({ref(pk('nearfull'))})>0",
                                    "Prisma Routing: pool {#POOLNAME} has subscribers at 90% of their ports",
@@ -648,6 +652,21 @@ def build():
                           item("Worker {#SNMPINDEX}: ports in use", f"{P}.10.5.1.4.{{#SNMPINDEX}}", wk("ports"),
                                tags=[("component", "cgnat"), ("worker", "{#SNMPINDEX}")]),
                       ], desc="One row per dataplane thread (index = thread + 1). A worker far ahead of the others is the early sign of refusals with blocks free elsewhere."))
+    wcrit = f"last({ref(wk('blocks.free'))})<={{$PRISMA.WORKER.BLOCKS.FREE.CRIT}}"
+    wcrit_name = "Prisma Routing: worker {#SNMPINDEX} has {$PRISMA.WORKER.BLOCKS.FREE.CRIT} blocks or fewer free"
+    rules.append(rule("CGNAT worker slice discovery", f"discovery[{{#WORKERSLICE}},{P}.10.5.1.5]",
+                      "prisma.worker.slice.discovery", [
+                          item("Worker {#SNMPINDEX}: blocks free in its slice", f"{P}.10.5.1.5.{{#SNMPINDEX}}",
+                               wk("blocks.free"), tags=[("component", "cgnat"), ("worker", "{#SNMPINDEX}")],
+                               triggers=[
+                                   trig(wcrit, wcrit_name, "HIGH",
+                                        "Its subscribers are refused ports when this reaches zero, whatever the other workers still hold.",
+                                        tags=[("scope", "capacity")]),
+                                   trig(f"last({ref(wk('blocks.free'))})<={{$PRISMA.WORKER.BLOCKS.FREE.WARN}}",
+                                        "Prisma Routing: worker {#SNMPINDEX} has {$PRISMA.WORKER.BLOCKS.FREE.WARN} blocks or fewer free",
+                                        "WARNING", tags=[("scope", "capacity")], deps=[(wcrit_name, wcrit)])],
+                               proto=True),
+                      ], desc="One row per dataplane thread that holds a slice of a dynamic pool (index = thread + 1). A subscriber draws only from its own worker's slice, so the thread with the fewest blocks free is where a refusal starts."))
     tk = lambda s: f"prisma.log.transport.{s}[{{#SNMPINDEX}}]"
     rules.append(rule("Connection records transport discovery", f"discovery[{{#TRANSPORT}},{P}.11.10.1.2]",
                       "prisma.log.transport.discovery", [

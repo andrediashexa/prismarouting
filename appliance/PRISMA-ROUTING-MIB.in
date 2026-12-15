@@ -32,13 +32,18 @@ IMPORTS
         FROM ENTITY-MIB;
 
 prismaRouting MODULE-IDENTITY
-    LAST-UPDATED "202612040000Z"
+    LAST-UPDATED "202612150000Z"
     ORGANIZATION "NetConfig"
     CONTACT-INFO "https://prismarouting.com.br"
     DESCRIPTION
         "Prisma Routing's CGNAT, the transports of its connection records,
         and the build the box runs. Read-only: every object is
         read-only, and the agent refuses every SET."
+    REVISION "202612150000Z"
+    DESCRIPTION
+        "What is left to hand out, as objects of their own (#661): the blocks
+        and the ports free in each pool and over the box, and the blocks
+        free in each worker's slice."
     REVISION "202612040000Z"
     DESCRIPTION
         "Steering rules under prTunnel: what each matches, the tunnel it
@@ -197,7 +202,9 @@ PrPoolEntry ::= SEQUENCE {
     prPoolSessions             Gauge32,
     prPoolPortsInUse           Gauge32,
     prPoolSubscribersNearFull  Gauge32,
-    prPoolRefusals             Counter64
+    prPoolRefusals             Counter64,
+    prPoolBlocksFree           Gauge32,
+    prPoolPortsFree            Gauge32
 }
 
 prPoolIndex OBJECT-TYPE
@@ -332,6 +339,31 @@ prPoolRefusals OBJECT-TYPE
         was created."
     ::= { prPoolEntry 16 }
 
+prPoolBlocksFree OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Blocks of this pool no subscriber holds: prPoolBlocksTotal less
+        prPoolBlocksHeld, never below zero. A block in hold-down still counts
+        as held, so it is not free here until the hold-down ends; a block
+        pinned by a static port forward is held for as long as the forward
+        exists. The reserve is not in prPoolBlocksTotal and so is not counted.
+        On a dynamic pool with several workers a subscriber can be refused
+        with this above zero: see prWorkerBlocksFree."
+    ::= { prPoolEntry 17 }
+
+prPoolPortsFree OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Ports in the blocks of this pool that no subscriber holds:
+        prPoolBlocksFree times prPoolBlockSize. Ports idle inside a block a
+        subscriber holds are not counted: prPoolPortsInUse over the ports in
+        prPoolBlocksHeld says how full those are."
+    ::= { prPoolEntry 18 }
+
 prDropTable OBJECT-TYPE
     SYNTAX      SEQUENCE OF PrDropEntry
     MAX-ACCESS  not-accessible
@@ -428,7 +460,8 @@ PrWorkerEntry ::= SEQUENCE {
     prWorkerIndex        Unsigned32,
     prWorkerSubscribers  Gauge32,
     prWorkerSessions     Gauge32,
-    prWorkerPortsInUse   Gauge32
+    prWorkerPortsInUse   Gauge32,
+    prWorkerBlocksFree   Gauge32
 }
 
 prWorkerIndex OBJECT-TYPE
@@ -460,6 +493,35 @@ prWorkerPortsInUse OBJECT-TYPE
     STATUS      current
     DESCRIPTION "Ports allocated on this thread."
     ::= { prWorkerEntry 4 }
+
+prWorkerBlocksFree OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Blocks still free in this thread's slice of the dynamic pools, over
+        every such pool. A subscriber draws only from the slice of the worker
+        its address maps to, so a worker at zero refuses its subscribers while
+        prPoolBlocksFree is above it: alarm on the lowest of these. A
+        deterministic pool has no slice and adds nothing; a thread with no
+        slice has no row."
+    ::= { prWorkerEntry 5 }
+
+prBlocksFree OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "prPoolBlocksFree over every pool."
+    ::= { prCgnat 6 }
+
+prPortsFree OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "prPoolPortsFree over every pool: the ports not yet handed out."
+    ::= { prCgnat 7 }
 
 --
 -- The connection records: IPFIX over UDP, and the TCP and syslog streams.
@@ -2561,7 +2623,9 @@ prCgnatGroup OBJECT-GROUP
               prPoolSessions, prPoolPortsInUse, prPoolSubscribersNearFull,
               prPoolRefusals, prDropNode, prDropReason, prDropPackets,
               prSessions, prSessionsFit, prWorkerSubscribers,
-              prWorkerSessions, prWorkerPortsInUse }
+              prWorkerSessions, prWorkerPortsInUse, prPoolBlocksFree,
+              prPoolPortsFree, prWorkerBlocksFree, prBlocksFree,
+              prPortsFree }
     STATUS      current
     DESCRIPTION "The CGNAT's pools, drops and sessions."
     ::= { prGroups 2 }
