@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.158.5 - What is left to hand out: free blocks and free ports, per pool and per worker
+
+### Added
+
 - **Free blocks and free ports as MIB objects, per pool, per worker and over
   the box**
   ([#661](https://github.com/andrediashexa/hexarouting/issues/661)).
