@@ -89,7 +89,7 @@ version has a chance of seeing it.
   sub-interfaces out of its own figure, marks each reason `expected` or `look`,
   and ends every interface with what no counter explains as a number (173,692 of
   366,820 on that port). `docs/routing.md` has the screen. Not yet in the API or
-  SNMP, and not in the wiki.
+  SNMP; the wiki's show page has it.
 
 - **`show running-config interface <name>`, and `show configuration interface
   <name>`** ([#657](https://github.com/andrediashexa/hexarouting/issues/657)).
@@ -101,6 +101,20 @@ version has a chance of seeing it.
   not also print `ens16.3002`; an interface with nothing set and a name that is
   not an interface are two different refusals. `?` and TAB offer both
   commands and complete the name. `docs/routing.md` and the wiki carry it.
+
+- **`commit`, `rollback` and `save` at every configuration level, listed by `?`
+  and completed by TAB**
+  ([#658](https://github.com/andrediashexa/hexarouting/issues/658)). At
+  `interface ens16.3002` the `?` list had 26 words and none of the three that
+  finish the work; `commit` worked there unlisted and `save` was not taken at
+  all, so an operator walked out of a level to save and back in to carry on.
+  Now all three are offered at every level, each answers its own `?` (`save ?`
+  is `<Enter>`), and `save` in configuration mode writes what is in effect and
+  **warns, rather than refusing,** when the candidate holds changes that are not
+  committed. `rollback` is still not offered inside a pool, an account or an
+  SNMP user, which it would leave in an unsafe state. `docs/routing.md` and the
+  commit page of the wiki, which said `save` does not exist in configuration
+  mode, are corrected.
 
 ### Fixed
 

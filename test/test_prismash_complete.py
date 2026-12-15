@@ -889,7 +889,11 @@ from prismash import INTERFACE_BLOCK                              # noqa: E402
 # `replace` and `rename` (#585) are the third set: offered at every level that
 # takes them, which is every level for `replace`.
 from prismash import LEVEL_WORDS, PROBE_TOOLS, EDIT_WORDS         # noqa: E402
-LEVEL = {"show"} | set(LEVEL_WORDS) | set(PROBE_TOOLS) | set(EDIT_WORDS)
+# `commit`, `rollback` and `save` (#658) finish the work done at any level, so
+# they are offered at every one: the third set a level owns besides the probes.
+from prismash import FINISH_WORDS                                 # noqa: E402
+LEVEL = ({"show"} | set(LEVEL_WORDS) | set(PROBE_TOOLS) | set(EDIT_WORDS)
+         | set(FINISH_WORDS))
 check(set(opts) <= set(INTERFACE_BLOCK) | LEVEL,
       f"an interface offers only its own statements: "
       f"{sorted(set(opts) - set(INTERFACE_BLOCK) - LEVEL)}")
@@ -897,7 +901,7 @@ check({"mtu", "urpf"} <= set(opts),
       f"and it does offer them: {sorted(opts)}")
 # `cgnat` is not in the list since #465: `cgnat inside|outside` is a statement
 # OF the interface now. `pool` is the CGNAT level's own word, and is.
-check(not ({"pool", "user", "commit", "rollback"} & set(opts)),
+check(not ({"pool", "user"} & set(opts)),
       f"and nothing from the level above leaks in: {sorted(opts)}")
 print(f"  interface -> {sorted(opts)}")
 sh.feed("exit")

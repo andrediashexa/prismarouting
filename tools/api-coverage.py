@@ -40,7 +40,7 @@ SESSION_WORDS = ("exit", "top", "up")
 #: Words every configuration level repeats; classified once, where they
 #: belong: `show` under the operational prompt, `commit`/`rollback` at
 #: the top of the configuration.
-SHARED_WORDS = ("show", "commit", "rollback")
+SHARED_WORDS = ("show", "commit", "rollback", "save")
 
 #: The configuration levels the prompt can enter, in the order a reader
 #: meets them: (level, how it is entered, the path EditRequest.path names,
