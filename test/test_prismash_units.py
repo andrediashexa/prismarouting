@@ -5924,6 +5924,90 @@ check(rows_of(o.getvalue()) == ["error: cannot read the dataplane's error "
       f"an unreadable error table is said: {o.getvalue()!r}")
 ok("threads summed, the parent's own drops, and a gap said as a number")
 
+print("\n=== interface_block, and show running-config interface (#657) ===")
+# Mutation shown red: `line.split()[:2] == ["interface", name]` - a prefix
+# match, so `ens16` also prints ens16.3002's block.
+CFG657 = ("interface ens16\n description XABLAU\n mtu 1500\n exit\n"
+          "interface ens16.3002\n vlan 3002\n description PUBLICA\n"
+          " ipv4 address 10.34.10.253/30\n cgnat outside\n exit\n"
+          "interface ens19\n exit\n")
+check(prismash.interface_block(CFG657.splitlines(), "ens16.3002")
+      == ["interface ens16.3002", " vlan 3002", " description PUBLICA",
+          " ipv4 address 10.34.10.253/30", " cgnat outside", " exit"],
+      "the block is its line and what is indented under it")
+check(prismash.interface_block(CFG657.splitlines(), "ens16")
+      == ["interface ens16", " description XABLAU", " mtu 1500", " exit"],
+      "ens16 is not also ens16.3002: the name is matched whole")
+check(prismash.interface_block(CFG657.splitlines(), "ens16.30") == []
+      and prismash.interface_block([], "ens16") == [],
+      "a name that is only part of one, and no configuration, are no block")
+RUN657 = Config.parse(CFG657)
+dp = Dp({"show interface": ("              Name               Idx    State  "
+                            "MTU (L3/IP4/IP6/MPLS)     Counter          Count\n"
+                            "ens16                             1      up          "
+                            "1500/0/0/0\n"
+                            "ens20                             2      up          "
+                            "1500/0/0/0\n")})
+sh = shell(dp=dp, running=RUN657)
+with spoken() as o:
+    sh.show_or_pass("show running-config interface ens16.3002")
+check(o.getvalue().splitlines()[:2] == ["interface ens16.3002", " vlan 3002"]
+      and " cgnat outside" in o.getvalue().splitlines()
+      and "ens16 " not in o.getvalue(),
+      f"the sentence the operator types answers: {o.getvalue()!r}")
+with spoken() as o:
+    sh.show_or_pass("show run interface ens16")
+check(o.getvalue().splitlines()[0] == "interface ens16",
+      f"`show run` is the same word: {o.getvalue()!r}")
+with spoken() as o:
+    sh.show_or_pass("show running-config interface ens20")
+check(rows_of(o.getvalue())[0] == "error: that interface has no "
+                                  "configuration block"
+      and "ens20 is on the dataplane and nothing is set" in o.getvalue(),
+      f"an interface the box has and nothing is set on: {o.getvalue()!r}")
+with spoken() as o:
+    sh.show_or_pass("show running-config interface ens99")
+check(rows_of(o.getvalue())[0] == "error: no such interface"
+      and "ens99 is not on the dataplane" in o.getvalue(),
+      f"a name that is not an interface is another answer: {o.getvalue()!r}")
+with spoken() as o:
+    sh.show_or_pass("show running-config interface")
+check(rows_of(o.getvalue()) == ["error: give one interface: show "
+                                "running-config interface <name>"],
+      f"no name is refused with the form: {o.getvalue()!r}")
+cand = Config.parse(CFG657.replace("PUBLICA", "NOVA"))
+sh = shell(dp=dp, running=RUN657)
+sh.candidate = cand
+with spoken() as o:
+    sh.show_or_pass("show configuration interface ens16.3002")
+check("description NOVA" in o.getvalue(),
+      f"show configuration reads the candidate: {o.getvalue()!r}")
+with spoken() as o:
+    sh.show_or_pass("show running-config interface ens16.3002")
+check("description PUBLICA" in o.getvalue(),
+      f"and show running-config what is in effect: {o.getvalue()!r}")
+lines = prismash.Shell.config_lines(RUN657)
+check("interface ens16" in lines and "interface ens19" in lines
+      and lines[0].startswith("!"),
+      "config_lines is the whole screen's own chain, its header comment too")
+with spoken() as o:
+    prismash.Shell.print_config(RUN657)
+check(o.getvalue().splitlines()[:3] == lines[:3],
+      "and print_config prints exactly it")
+# Shell.show_config_interface itself, called by name: two names are refused.
+sh = shell(dp=dp, running=RUN657)
+with spoken() as o:
+    sh.show_config_interface(False, ["ens16", "ens19"])
+check(rows_of(o.getvalue()) == ["error: give one interface: show "
+                                "running-config interface <name>"],
+      f"Shell.show_config_interface: two names are not one: {o.getvalue()!r}")
+with spoken() as o:
+    sh.show_config_interface(True, [])
+check(rows_of(o.getvalue()) == ["error: give one interface: show "
+                                "configuration interface <name>"],
+      f"and the candidate's form is the one said: {o.getvalue()!r}")
+ok("the block, matched whole, from either configuration, refused by reason")
+
 print("\n=== monitor interface: the live view (#519) ===")
 _steps, _reset = prismash.interface_steps(
     {"pg0": {"rx bytes": 0, "tx bytes": 100, "rx packets": 0, "drops": 5,
