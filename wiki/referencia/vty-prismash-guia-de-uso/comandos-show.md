@@ -671,6 +671,7 @@ Quem confere todos é o **autoteste de boot**, uma vez por boot, contra a lista 
 | `show system memory` | a RAM por papel: o configurado e o que está em vigor |
 | `show system hardware` | os ajustes dos drivers das placas (módulos SFP+ não listados pelo `ixgbe`): o configurado, que vale a partir do próximo boot, e o que este boot tem |
 | `show system management` | em qual VRF está a gerência da caixa: o configurado e o que o host tem em vigor — as regras, os serviços que atendem naquela VRF e as interfaces nela; o passo a passo está em [Gerência numa VRF própria](/s/wiki/doc/gerencia-numa-vrf-propria-J762fuX62R) |
+| `show system load [seconds <1-60>]` | quão carregado está o encaminhamento, por worker do dataplane, numa janela de alguns segundos (5 por padrão): pacotes por segundo, vetores por chamada, voltas por segundo e a fração de ocupação; nomeia o worker mais ocupado, que é o limite da caixa, e dá o **piso** do que ele ainda carrega (pps sobre ocupação — o custo por pacote cai com a carga, então ele carrega mais que isso; abaixo de 5% de ocupação não estima). Mostra as perdas das placas na janela (`rx-miss`, `rx-no-buf`, `tx-error`) e o uso do pool de buffers. Não zera nenhum contador |
 | `show system tuning advice [seconds <1-60>] [host-topology]` | o ajuste desta caixa julgado pelo que ela tem e mede numa janela de alguns segundos (5 por padrão): cada achado com a medida, o limite e o porquê, e o que mudar, na caixa e — numa máquina virtual — no host. Não muda nada |
 | `show system logging` | para onde vai o registro de eventos da caixa: cada destino syslog configurado em `system` > `logging` e se o vigia está conseguindo entregar (`sending`, `not reached: <motivo>`), com quantos eventos já mandou |
 | `show system uptime` | desde quando a caixa, o dataplane (VPP) e o roteamento (FRR) estão no ar, o motivo do último boot quando foi registrado (`system reboot by <conta>`; senão `not recorded`) e quando a versão foi instalada. Um dataplane mais novo que a caixa aparece como `restarted after the boot`, e desde a 0.151.14 a linha `started by:` diz **por quê**, como a caixa registrou: o boot, um `system dataplane restart`, uma atualização, ou `nothing recorded: unexpected` quando nada na caixa pediu |
@@ -698,6 +699,33 @@ Quem confere todos é o **autoteste de boot**, uma vez por boot, contra a lista 
 | `show logging` | a configuração de log de cada daemon de roteamento, como o FRR a informa — não o que aconteceu; isso é `show log` |
 
 O que não é respondido pela própria caixa é repassado ao `vtysh` do FRR, então a sintaxe completa do FRR vale depois da primeira palavra.
+
+### `show system load`
+
+O CPU não diz quanto falta para o limite: um worker do VPP fica em *polling* e
+lê 100% mesmo parado. O que diz é o que ele faz a cada volta: quantos pacotes
+leva por chamada (`vectors/call`, perto de 1 parado e até 256 no limite) e que
+fração do seu tempo vai para o grafo de encaminhamento (`busy`). O limite da
+caixa é o do worker **mais ocupado**, não a soma: o CGNAT prende cada assinante
+ao worker que é dono do seu bloco.
+
+```
+prisma> show system load seconds 10
+forwarding load, measured over 10.0 s (no counter cleared)
+  worker      pps in  vectors/call     loops/s    busy
+  0               29          1.62     2223474    0.1%
+  1              290          1.36     2252894    0.4%
+  busiest: worker 1, 0.4% busy, 290 pps in
+  headroom: not estimated, the busiest worker is under 5% busy
+    at this load a packet costs far more than it does under load, so
+    pps over busy would mean nothing; the ceiling is measured on the bench
+buffers  20667 of 430184 in use (4.8%)
+```
+
+Com pouco tráfego a caixa **não estima**: com um pacote por chamada cada pacote
+custa de 10 a 50 vezes o que custa sob carga, e o quociente não significaria
+nada. Acima de 5% o número que aparece é um piso. O teto de verdade se mede no
+laboratório e não se lê do tráfego ao vivo.
 
 ## O que aconteceu na caixa: `show log`
 

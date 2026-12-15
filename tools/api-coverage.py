@@ -128,6 +128,13 @@ OPERATIONAL_RULES = [
     (["show", "system", "cpu"], "typed", "OperationalService.GetSystem",
      "worker_load per worker; `cores`: cpu_topology, cpu_usage per CPU "
      "and cpu_cores_text, GetHistory cpus (#598)"),
+    # #659: each worker's load, over a window. The API's WorkerLoad rows
+    # carry the busy ratio and the vector rate; the screen's packets a second
+    # and the headroom are not carried yet.
+    (["show", "system", "load"], "typed", "OperationalService.GetSystem",
+     "worker_load: vectors_per_call, busy_ratio, loops_per_second per "
+     "worker; the window's packets a second and the headroom are the "
+     "screen's only (#659)"),
     # #596: the box's own tuning, judged, with the host's pinning.
     (["show", "system", "tuning"], "typed",
      "OperationalService.GetTuningAdvice",
