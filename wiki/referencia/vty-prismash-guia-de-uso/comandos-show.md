@@ -239,7 +239,7 @@ prisma> show interface drops
 ```
 
 * **A última linha de cada interface é um número.** Um motivo só é atribuído a uma interface quando os contadores bastam para dizer qual. O que nenhum contador lido explica aparece em `not explained by any counter read`, e a tela nunca afirma que tudo está explicado quando não está.
-* **`expected`** é o que uma caixa em serviço conta: uma varredura da internet em um bloco que ninguém tem, LLDP numa porta onde ele está desligado. **`look`** é um contador que, quando cresce, é preciso descobrir quem o provoca: quadros MPLS que chegam a uma caixa que não roteia MPLS, por exemplo.
+* `**expected**` é o que uma caixa em serviço conta: uma varredura da internet em um bloco que ninguém tem, LLDP numa porta onde ele está desligado. `**look**` é um contador que, quando cresce, é preciso descobrir quem o provoca: quadros MPLS que chegam a uma caixa que não roteia MPLS, por exemplo.
 * **O contador de uma porta física inclui o das suas subinterfaces.** Por isso a tela tira o das subinterfaces antes de comparar a porta com os motivos dela.
 * Os contadores do dataplane são somados entre todos os workers. Os motivos que não cabem a uma só interface aparecem à parte, em `not tied to one interface`.
 * A tela lê contadores; não captura pacotes, e custa poucas consultas ao dataplane numa caixa que está carregando assinantes.
@@ -702,12 +702,7 @@ O que não é respondido pela própria caixa é repassado ao `vtysh` do FRR, ent
 
 ### `show system load`
 
-O CPU não diz quanto falta para o limite: um worker do VPP fica em *polling* e
-lê 100% mesmo parado. O que diz é o que ele faz a cada volta: quantos pacotes
-leva por chamada (`vectors/call`, perto de 1 parado e até 256 no limite) e que
-fração do seu tempo vai para o grafo de encaminhamento (`busy`). O limite da
-caixa é o do worker **mais ocupado**, não a soma: o CGNAT prende cada assinante
-ao worker que é dono do seu bloco.
+O CPU não diz quanto falta para o limite: um worker do VPP fica em *polling* e lê 100% mesmo parado. O que diz é o que ele faz a cada volta: quantos pacotes leva por chamada (`vectors/call`, perto de 1 parado e até 256 no limite) e que fração do seu tempo vai para o grafo de encaminhamento (`busy`). O limite da caixa é o do worker **mais ocupado**, não a soma: o CGNAT prende cada assinante ao worker que é dono do seu bloco.
 
 ```
 prisma> show system load seconds 10
@@ -722,10 +717,7 @@ forwarding load, measured over 10.0 s (no counter cleared)
 buffers  20667 of 430184 in use (4.8%)
 ```
 
-Com pouco tráfego a caixa **não estima**: com um pacote por chamada cada pacote
-custa de 10 a 50 vezes o que custa sob carga, e o quociente não significaria
-nada. Acima de 5% o número que aparece é um piso. O teto de verdade se mede no
-laboratório e não se lê do tráfego ao vivo.
+Com pouco tráfego a caixa **não estima**: com um pacote por chamada cada pacote custa de 10 a 50 vezes o que custa sob carga, e o quociente não significaria nada. Acima de 5% o número que aparece é um piso. O teto de verdade se mede no laboratório e não se lê do tráfego ao vivo.
 
 ## O que aconteceu na caixa: `show log`
 
