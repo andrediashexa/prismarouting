@@ -53,6 +53,7 @@
 #include "bpa_log.h"
 #include "bpa_exhaust.h"
 #include "bpa_rebalance.h"
+#include "bpa_stats.h"
 #include <vnet/fib/fib_table.h>
 #include <vnet/fib/fib_entry.h>
 #include <vnet/ipfix-export/flow_report.h>
@@ -457,6 +458,23 @@ format_bpa_pool (u8 *s, va_list *args)
 	/* clang-format on */
       }
 
+    /*
+     * What is left to hand out (#661): the number the SNMP agent serves as
+     * prPoolBlocksFree and prPoolPortsFree, read from the same counter so the
+     * two cannot disagree. Held can pass the total by a reserve block, which
+     * the total leaves out, so the difference is clamped rather than printed
+     * as a number that wraps. A block in hold-down is still held.
+     */
+    {
+      u64 total = (u64) p->outside.count * p->blocks_mapped;
+      i64 held = (i64) vlib_get_simple_counter (&bpa_stats_main.blocks, idx);
+      u64 nfree = held < 0 || (u64) held > total ? 0 : total - (u64) held;
+
+      s = format (s, "\n%Ufree         %llu blocks (%llu ports) not yet handed "
+		     "out",
+		  format_white_space, indent + 2, nfree,
+		  nfree * (u64) p->block_size);
+    }
     s = format (s, "\n%Uutilisation  %u subscriber(s) holding a block",
 		format_white_space, indent + 2, live);
     if (live)

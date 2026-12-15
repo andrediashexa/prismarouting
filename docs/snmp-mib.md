@@ -74,6 +74,7 @@ exactly as it does YAML. Then give the host an SNMP interface - v2c with an
 | `{$IF.ERRORS.WARN}` | 2 | errors per second that raise "has errors" |
 | `{$NET.IF.IFNAME.MATCHES}`, `{$NET.IF.IFNAME.NOT_MATCHES}` | `.*`, `^(local0\|tap[0-9]+)$` | which interfaces are discovered |
 | `{$PRISMA.POOL.UTIL.WARN}`, `{$PRISMA.POOL.UTIL.CRIT}` | 80, 95 | a pool's block utilisation that raises a warning, a high |
+| `{$PRISMA.WORKER.BLOCKS.FREE.WARN}`, `{$PRISMA.WORKER.BLOCKS.FREE.CRIT}` | 50, 10 | blocks free in a worker's slice at or below which a warning, a high is raised (#661); a slice is the pool's blocks over the workers, so raise them for a large pool |
 | `{$PRISMA.SESSIONS.FIT.WARN}`, `{$PRISMA.SESSIONS.FIT.CRIT}` | 200000, 20000 | sessions still fitting in the CGNAT's memory that raise a warning, a high |
 | `{$PRISMA.FIB.DROP.PCT}`, `{$PRISMA.FIB.MIN}` | 50, 100 | the FIB falling below this percent of its hourly maximum raises an average, on a table larger than the minimum |
 | `{$MEMORY.UTIL.MAX}` | 90 | the control plane's memory |
@@ -408,6 +409,18 @@ One row per pool; the index is the dataplane's pool index plus one.
 | 14 | `prPoolPortsInUse` | Gauge32 | ports allocated |
 | 15 | `prPoolSubscribersNearFull` | Gauge32 | subscribers at 90% or more |
 | 16 | `prPoolRefusals` | Counter64 | ports refused since the pool was created |
+| 17 | `prPoolBlocksFree` | Gauge32 | blocks no subscriber holds: total less held, never below zero (#661) |
+| 18 | `prPoolPortsFree` | Gauge32 | the ports in those blocks: `prPoolBlocksFree` times `prPoolBlockSize` (#661) |
+
+**What "free" counts** (#661). It is what is left to hand out: blocks and the
+ports in them that no subscriber holds. A block in hold-down is still held, so
+it is not free until the hold-down ends, and a block pinned by a static port
+forward stays held for as long as the forward exists. The reserve is not in
+`prPoolBlocksTotal` and is not counted. Ports idle *inside* a block a
+subscriber holds are not free ports: `prPoolPortsInUse` over the ports in
+`prPoolBlocksHeld` says how full those are. `prBlocksFree` (`.1.10.6.0`) and
+`prPortsFree` (`.1.10.7.0`, Gauge32) are the same two figures summed over every
+pool.
 
 ### Drops and sessions - `.1.10.2`, `.1.10.3`
 
@@ -424,9 +437,16 @@ Gauge32) is the sessions open on the whole box.
 CGNAT's memory: the dataplane's free heap at the ~300 bytes a session takes,
 the figure `show cgnat memory` prints. At zero, new sessions are refused while
 the ones open go on. `prWorkerTable` (`.1.10.5.1.<column>.<thread + 1>`) gives
-each dataplane thread's subscribers (2), sessions (3) and ports (4). A dynamic
-pool's blocks are shared out per worker, so a worker far ahead of the others
-is the early sign of subscribers refused with blocks free elsewhere.
+each dataplane thread's subscribers (2), sessions (3) and ports (4), and
+`prWorkerBlocksFree` (5, #661): the blocks still free in that thread's slice of
+the dynamic pools. A dynamic pool's blocks are shared out per worker, worker
+*w* owning every block whose index is congruent to *w*, and a subscriber draws
+only from the slice of the worker its address maps to. So a worker at zero
+refuses its subscribers while `prPoolBlocksFree` is above it, and the lowest
+`prWorkerBlocksFree` is the number to alarm on. A deterministic pool has no
+slice and a thread with no slice has no row; the main thread has one only on a
+box with no workers. The Navix box on 2026-12-15 had 4,032 blocks in seven
+slices of 576.
 
 ### The connection records - `.1.11`
 
@@ -880,6 +900,7 @@ password, and it is not an account: asked from outside, it answers
 | `prSubscribersNearFull` above zero | the early warning: at 100% the subscriber is refused ports |
 | `prPortRefusals` rising | a subscriber could not open a connection |
 | `prPoolUtilisation` above 80% | the pool is running out of blocks |
+| the lowest `prWorkerBlocksFree` near zero | a worker's slice is about to refuse its subscribers, with blocks free in the others (#661) |
 | `prPoolSubscribers` approaching `prPoolGuaranteed` | the pool is near what it can promise |
 | `prLogTransportEnabled` true and `prLogTransportConnected` false | connection records going to the spill file |
 | `prLogTransportDropped` or `prLogIpfixDropped` rising | records lost: a gap in the compliance log |

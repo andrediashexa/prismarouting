@@ -221,6 +221,7 @@ Una fila por pool, en `prPoolTable` (`.10.1.1.<columna>.<pool>`):
 | `prPoolSubscribers`, `prPoolBlocksHeld`, `prPoolUtilisation` | cuántos suscriptores y bloques están en uso ahora, y el porcentaje de bloques entregados |
 | `prPoolSessions`, `prPoolPortsInUse`, `prPoolSubscribersNearFull` | sesiones abiertas, puertos asignados y suscriptores al 90% o más |
 | `prPoolRefusals` | puertos rechazados desde que se creó el pool |
+| `prPoolBlocksFree`, `prPoolPortsFree` | lo que todavía **queda por entregar**: bloques que ningún suscriptor tiene, y sus puertos. Un bloque en hold-down sigue contando como en uso, y la reserva no entra. Los puertos ociosos dentro de un bloque que el suscriptor ya tiene no son puertos libres |
 
 Los descartes están en `prDropTable` (`.10.2`), una fila por motivo, con el nodo y el motivo en las mismas palabras de `show cgnat drops`; el total de sesiones del equipo, en `prSessions` (`.10.3.0`).
 
@@ -241,7 +242,8 @@ A partir de la versión 0.143.1:
 | Objeto | Qué trae |
 |--------|----------|
 | `prSessionsFit` | cuántas sesiones caben todavía en la memoria del CGNAT; el mismo número de `show cgnat memory`. En cero, las sesiones nuevas se rechazan |
-| `prWorkerTable` | suscriptores, sesiones y puertos de cada hilo del dataplane: un worker muy por delante de los demás es la señal de un suscriptor rechazado mientras sobran bloques en otro worker |
+| `prWorkerTable` | suscriptores, sesiones y puertos de cada hilo del dataplane, y en `prWorkerBlocksFree` los bloques que todavía quedan en la porción de ese worker. El suscriptor solo toma bloques de la porción de su worker, así que un worker en cero rechaza a los suyos aunque `prPoolBlocksFree` sea positivo: alarma sobre el **menor** `prWorkerBlocksFree` |
+| `prBlocksFree`, `prPortsFree` | los mismos dos números, sumados sobre todos los pools |
 | `prVrrpTable` | cada router VRRP: interfaz, VR ID, la prioridad anunciada ahora y el estado: `master`, `backup`, `init`. Un cambio de estado es un cambio de rol |
 | `prBundleTable` | cada bundle LACP: cuántos miembros configurados y cuántos **transportando tráfico** |
 | `prIdentityEntries`, `prIdentityReadAt` | cuántos suscriptores nombra la tabla de identidad, y cuándo se leyó |
@@ -419,6 +421,7 @@ Los avisos con nombre (`vrrpStateChange` y los demás) llegan como `mteTriggerFi
 | registros perdidos (`prLogTransportDropped`, `prLogIpfixDropped`) subiendo | es un hueco en el log de retención |
 | `prSystemDataplaneCurrent` falso | una actualización esperando un reinicio |
 | `prSessionsFit` cerca de cero | las sesiones nuevas van a rechazarse por falta de memoria |
+| el menor `prWorkerBlocksFree` cerca de cero | la porción de un worker va a empezar a rechazar suscriptores, con bloques libres en los otros |
 | `prVrrpState` cambiando | hubo un cambio de rol en el HA |
 | `prBundleActiveMembers` menor que `prBundleMembers` | el bundle está funcionando con menos patas de las que tiene |
 | `prRadiusRefused` subiendo | el BNG está enviando accounting que el equipo no acepta |

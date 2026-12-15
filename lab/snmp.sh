@@ -245,6 +245,18 @@ POOLCAP=$($PM PRISMA-ROUTING-MIB::prPoolCapacity.1 2>&1)
 POOLSUBS=$($PM PRISMA-ROUTING-MIB::prPoolSubscribers.1 2>&1)
 POOLSESS=$($PM PRISMA-ROUTING-MIB::prPoolSessions.1 2>&1)
 POOLPORTS=$($PM PRISMA-ROUTING-MIB::prPoolPortsInUse.1 2>&1)
+# What is left to hand out (#661), read as an NMS reads it and set against the
+# VTY's own line, which is printed from the same counter.
+BTOTAL=$($PM PRISMA-ROUTING-MIB::prPoolBlocksTotal.1 2>&1)
+BHELD=$($PM PRISMA-ROUTING-MIB::prPoolBlocksHeld.1 2>&1)
+BSIZE=$($PM PRISMA-ROUTING-MIB::prPoolBlockSize.1 2>&1 | awk '{ print $1 }')
+BFREE=$($PM PRISMA-ROUTING-MIB::prPoolBlocksFree.1 2>&1)
+PFREE=$($PM PRISMA-ROUTING-MIB::prPoolPortsFree.1 2>&1)
+TBFREE=$($PM PRISMA-ROUTING-MIB::prBlocksFree.0 2>&1)
+TPFREE=$($PM PRISMA-ROUTING-MIB::prPortsFree.0 2>&1)
+WBFREE=$(snmpwalk -v2c -c hexro -M /tmp/mibs -m PRISMA-ROUTING-MIB -Ovq 127.0.0.1 \
+         PRISMA-ROUTING-MIB::prWorkerBlocksFree 2>&1)
+VTYFREE=$(vc show bpa pool | awk '$1 == "free" { print $2 "/" $4; exit }' | tr -d '(')
 SESSIONS=$($PM PRISMA-ROUTING-MIB::prSessions.0 2>&1)
 BUILD=$($PM PRISMA-ROUTING-MIB::prSystemDataplaneBuild.0 2>&1)
 CURRENT=$($PM PRISMA-ROUTING-MIB::prSystemDataplaneCurrent.0 2>&1)
@@ -514,6 +526,19 @@ expect "and its capacity, as the dataplane states it ($POOLCAP)" \
 expect "one subscriber, three sessions, three ports in the pool" \
   test "$POOLSUBS/$POOLSESS/$POOLPORTS" = "1/3/3"
 expect "and three sessions on the box" test "$SESSIONS" = "3"
+expect "blocks free are the blocks total ($BTOTAL) less the blocks held ($BHELD)" \
+  test "$BFREE" = "$(( BTOTAL - BHELD ))"
+expect "ports free are those blocks times the block size ($BSIZE)" \
+  test "$PFREE" = "$(( BFREE * BSIZE ))"
+expect "the box's totals are the one pool's ($TBFREE blocks, $TPFREE ports)" \
+  test "$TBFREE/$TPFREE" = "$BFREE/$PFREE"
+expect "the VTY prints the same free blocks and ports ($VTYFREE)" \
+  test "$VTYFREE" = "$BFREE/$PFREE"
+# This pool is deterministic: it derives its blocks, has no slice to run out
+# of, and so no row in the worker column; a dynamic pool's rows are what
+# test/test_snmp_agent.py reads against the Navix box's figures.
+expect "a deterministic pool has no slice, so no worker has blocks free" \
+  sh -c "printf '%s\\n' \"$WBFREE\" | grep -qE '^[0-9]+$' && exit 1 || exit 0"
 expect "the running dataplane's build is named ($BUILD)" \
   sh -c "case \"$BUILD\" in ''|'\"\"'|*No\ Such*) exit 1;; *) exit 0;; esac"
 expect "and it is the release installed" test "$CURRENT" = "true"

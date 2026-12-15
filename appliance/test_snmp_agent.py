@@ -643,6 +643,48 @@ check(_mr.get(f"{P}.13.1.1.5.1") == ("integer", 3)
       "a master, one active member, two RADIUS refusals")
 check(agent.more_rows(P, {}) == [],
       "nothing read is nothing served, not a row of zeros")
+
+print("\n=== what is left to hand out (#661) ===")
+check(_rows.get(f"{P}.10.1.1.17.1") == ("gauge", 9)
+      and _rows.get(f"{P}.10.1.1.18.1") == ("gauge", 9 * _st["pools"][0]["block-size"]),
+      f"3 blocks held of 12 leave 9 free, and their ports: "
+      f"{_rows.get(f'{P}.10.1.1.17.1')} {_rows.get(f'{P}.10.1.1.18.1')}")
+check(_rows.get(f"{P}.10.6.0") == ("gauge", 9)
+      and _rows.get(f"{P}.10.7.0") == ("gauge", 9 * _st["pools"][0]["block-size"]),
+      "the box's totals are the pools' sum, and the deleted pool adds none")
+check(agent.cgnat_state(STATS, [])["pools"][0]["blocks-free"] == 9,
+      "free is read off the pool the dump describes")
+_full = agent.cgnat_state(STATS.replace(
+    "[0 @ 0]: 12 packets /bpa/pool/blocks-total",
+    "[0 @ 0]: 2 packets /bpa/pool/blocks-total"), [])["pools"][0]
+check(_full["blocks-free"] == 0 and _full["ports-free"] == 0,
+      "3 held of a total of 2 (a reserve block is held and not in the "
+      "total) is no block free, not minus one")
+check([agent.slice_blocks(4032, 7, w) for w in range(7)] == [576] * 7
+      and [agent.slice_blocks(10, 4, w) for w in range(4)] == [3, 3, 2, 2]
+      and agent.slice_blocks(2, 4, 3) == 0
+      and sum(agent.slice_blocks(4033, 7, w) for w in range(7)) == 4033,
+      "a pool's blocks are dealt out by index modulo the workers: the first "
+      "total % workers workers hold one more, and no block is lost")
+# The Navix box, 2026-12-15: one dynamic pool of 4032 blocks, seven workers
+# (threads 1..7), 22 blocks held, the main thread holding none.
+_navix = {"pools": {0: {"mode": 2, "blocks-total": 4032}}}
+_held = {"blocks": {0: {0: 0, 1: 5, 2: 4, 3: 3, 4: 4, 5: 4, 6: 2, 7: 0}}}
+_wf = agent.worker_free(_navix, _held)
+check(_wf == {1: 571, 2: 572, 3: 573, 4: 572, 5: 572, 6: 574, 7: 576},
+      f"each worker's slice less its own blocks: {_wf}")
+check(agent.worker_free({"pools": {0: {"mode": 1, "blocks-total": 100}}},
+                        _held) == {},
+      "a deterministic pool derives its blocks: no slice, no row")
+check(agent.worker_free({"pools": {0: {"mode": 2, "blocks-total": 4}}},
+                        {"blocks": {0: {0: 9}}}) == {0: 0},
+      "a box with no workers translates on thread 0 alone, and never below zero")
+check(agent.worker_free(_navix, {}) == {} ,
+      "no thread read is nothing served")
+_mf = {o: (t, v) for o, t, v in agent.more_rows(P, {"worker-free": _wf})}
+check(_mf.get(f"{P}.10.5.1.5.2") == ("gauge", 571)
+      and _mf.get(f"{P}.10.5.1.5.8") == ("gauge", 576),
+      "prWorkerBlocksFree is column 5, at the thread's index plus one")
 _wg = agent.parse_bpa_wireguard(WG)
 check([r["interface"] for r in _wg] == ["tun2", "tun3"]
       and _wg[0]["state"] == 1 and _wg[0]["handshake"] == 12

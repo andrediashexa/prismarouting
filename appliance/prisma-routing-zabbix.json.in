@@ -3024,6 +3024,46 @@
                 ]
               },
               {
+                "uuid": "8f2f02b54ac64472952dd4383d4bb668",
+                "name": "Pool {#POOLNAME}: blocks free",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.10.1.1.17.{#SNMPINDEX}",
+                "key": "prisma.pool.blocks.free[{#SNMPINDEX}]",
+                "delay": "1m",
+                "history": "7d",
+                "value_type": "UNSIGNED",
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "cgnat"
+                  },
+                  {
+                    "tag": "pool",
+                    "value": "{#POOLNAME}"
+                  }
+                ]
+              },
+              {
+                "uuid": "4b219b584dc8414687b94fef1e118ddf",
+                "name": "Pool {#POOLNAME}: ports free",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.10.1.1.18.{#SNMPINDEX}",
+                "key": "prisma.pool.ports.free[{#SNMPINDEX}]",
+                "delay": "1m",
+                "history": "7d",
+                "value_type": "UNSIGNED",
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "cgnat"
+                  },
+                  {
+                    "tag": "pool",
+                    "value": "{#POOLNAME}"
+                  }
+                ]
+              },
+              {
                 "uuid": "3d6e32e762954da98bff4d8bb5de742b",
                 "name": "Pool {#POOLNAME}: subscribers near full",
                 "type": "SNMP_AGENT",
@@ -3167,6 +3207,70 @@
                   {
                     "tag": "worker",
                     "value": "{#SNMPINDEX}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "uuid": "b5ba6662cca4467797c0b0bf8894f6c4",
+            "name": "CGNAT worker slice discovery",
+            "type": "SNMP_AGENT",
+            "snmp_oid": "discovery[{#WORKERSLICE},1.3.6.1.4.1.{$PRISMA.PEN}.1.10.5.1.5]",
+            "key": "prisma.worker.slice.discovery",
+            "delay": "1h",
+            "description": "One row per dataplane thread that holds a slice of a dynamic pool (index = thread + 1). A subscriber draws only from its own worker's slice, so the thread with the fewest blocks free is where a refusal starts.",
+            "item_prototypes": [
+              {
+                "uuid": "c506ab8afd884d6ab0b6c99cb2d6d171",
+                "name": "Worker {#SNMPINDEX}: blocks free in its slice",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.10.5.1.5.{#SNMPINDEX}",
+                "key": "prisma.worker.blocks.free[{#SNMPINDEX}]",
+                "delay": "1m",
+                "history": "7d",
+                "value_type": "UNSIGNED",
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "cgnat"
+                  },
+                  {
+                    "tag": "worker",
+                    "value": "{#SNMPINDEX}"
+                  }
+                ],
+                "trigger_prototypes": [
+                  {
+                    "uuid": "c92780bb49ef406d8d5f044ab66d6009",
+                    "expression": "last(/Prisma Routing by SNMP/prisma.worker.blocks.free[{#SNMPINDEX}])<={$PRISMA.WORKER.BLOCKS.FREE.CRIT}",
+                    "name": "Prisma Routing: worker {#SNMPINDEX} has {$PRISMA.WORKER.BLOCKS.FREE.CRIT} blocks or fewer free",
+                    "priority": "HIGH",
+                    "description": "Its subscribers are refused ports when this reaches zero, whatever the other workers still hold.",
+                    "tags": [
+                      {
+                        "tag": "scope",
+                        "value": "capacity"
+                      }
+                    ]
+                  },
+                  {
+                    "uuid": "bf3bd7d7b9d5410ca866fbb2c3225c27",
+                    "expression": "last(/Prisma Routing by SNMP/prisma.worker.blocks.free[{#SNMPINDEX}])<={$PRISMA.WORKER.BLOCKS.FREE.WARN}",
+                    "name": "Prisma Routing: worker {#SNMPINDEX} has {$PRISMA.WORKER.BLOCKS.FREE.WARN} blocks or fewer free",
+                    "priority": "WARNING",
+                    "dependencies": [
+                      {
+                        "name": "Prisma Routing: worker {#SNMPINDEX} has {$PRISMA.WORKER.BLOCKS.FREE.CRIT} blocks or fewer free",
+                        "expression": "last(/Prisma Routing by SNMP/prisma.worker.blocks.free[{#SNMPINDEX}])<={$PRISMA.WORKER.BLOCKS.FREE.CRIT}"
+                      }
+                    ],
+                    "tags": [
+                      {
+                        "tag": "scope",
+                        "value": "capacity"
+                      }
+                    ]
                   }
                 ]
               }
@@ -5440,6 +5544,16 @@
             "macro": "{$PRISMA.POOL.UTIL.CRIT}",
             "value": "95",
             "description": "A pool's block utilisation, percent, above which a high is raised."
+          },
+          {
+            "macro": "{$PRISMA.WORKER.BLOCKS.FREE.WARN}",
+            "value": "50",
+            "description": "Blocks free in a worker's slice at or below which a warning is raised. A slice is the pool's blocks divided by the workers: raise it for a large pool, lower it for a small one."
+          },
+          {
+            "macro": "{$PRISMA.WORKER.BLOCKS.FREE.CRIT}",
+            "value": "10",
+            "description": "Blocks free in a worker's slice at or below which a high is raised."
           },
           {
             "macro": "{$PRISMA.SESSIONS.FIT.WARN}",
