@@ -12038,6 +12038,22 @@ rv, text = driven(lambda: _dead.show_system_load(
     [], sleep=lambda n: None, clock=iter([0.0, 5.0]).__next__))
 check("not answering" in text,
       f"show_system_load: a dataplane that says nothing is said: {text!r}")
+_lf = shell(dp=_LoadDp([_rt(1000000, 1000, 1000), _rt(1000100, 6000, 6000)],
+                       ["ens16   1  up  1500/0/0/0  rx-miss  30",
+                        "ens16   1  up  1500/0/0/0  rx-miss  35"])
+            ).system_load_facts(1, sleep=lambda n: None,
+                                clock=iter([0.0, 10.0]).__next__)
+check(_lf["workers"][0]["pps"] == 500 and _lf["headroom"]["worker"] == 0
+      and _lf["cards"][0]["window"]["rx-miss"] == 5,
+      f"system_load_facts is what the screen and the API draw: {_lf!r}")
+rv, text = driven(lambda: _lsh.show_system_load([], facts=_lf))
+check("busiest: worker 0" in text,
+      "a screen drawn from a reading already taken is the screen")
+_dead.system_load_facts(1, sleep=lambda n: None, clock=iter([0.0, 1.0]).__next__)
+check("not answering" in _dead.load_refusal,
+      "a dataplane that says nothing is None, and says why")
+rv, text = driven(lambda: _dead.show_system_load([], facts=None))
+check("not answering" in text, "and a None reading is the refusal")
 ok("show system load reads two windows and draws the busiest worker")
 
 print("\n=== a second BGP instance in the default VRF is refused (#665) ===")

@@ -158,6 +158,22 @@ def interface_drops():
     result("interface-drops", ok, f"{[(i.name, i.drops, i.unexplained) for i in r.interfaces]}")
 
 
+def system_load():
+    r = op.GetSystemLoad(pb.GetSystemLoadRequest(seconds=2), timeout=T + 5)
+    top = max(r.workers, key=lambda w: (w.busy_ratio, w.pps_in), default=None)
+    ok = bool(r.workers) and top is not None and top.worker == r.busiest_worker \
+        and r.headroom_known == (r.busiest_busy_ratio >= 0.05) \
+        and (r.headroom_known or r.headroom_floor_pps == 0) \
+        and "forwarding load" in r.text
+    result("system-load", ok, f"{[(w.worker, w.pps_in, w.busy_ratio) for w in r.workers]}")
+    try:
+        op.GetSystemLoad(pb.GetSystemLoadRequest(seconds=99), timeout=T)
+        result("system-load-refused", False, "99 s was accepted")
+    except grpc.RpcError as e:
+        result("system-load-refused", e.code() == grpc.StatusCode.INVALID_ARGUMENT,
+               e.code().name)
+
+
 def memory():
     m = op.GetCgnatMemory(pb.GetCgnatMemoryRequest(), timeout=T)
     s = screen("memory")
@@ -347,7 +363,7 @@ def nat64_area():
 
 for name, fn in (("translation", translation),
                  ("translation-dynamic", translation_dynamic),
-                 ("translation-refused", translation_refused), ("top", top), ("drops", drops), ("interface-drops", interface_drops),
+                 ("translation-refused", translation_refused), ("top", top), ("drops", drops), ("interface-drops", interface_drops), ("system-load", system_load),
                  ("memory", memory), ("blocks", blocks), ("identity", identity),
                  ("history", history), ("algs", algs), ("forwards", forwards),
                  ("ha", ha), ("ha-peer", ha_peer), ("netview-reads", unprivileged),

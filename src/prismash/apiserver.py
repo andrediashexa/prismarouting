@@ -1510,6 +1510,8 @@ READERS = {
         lambda f: sh.show_transceivers(a or [], f)),
     # #596: `show system tuning advice`; `a` is {"seconds", "host_topology"}.
     "tuning_advice": lambda sh, a: tuning_advice_read(sh, a or {}),
+    # `show system load` over a window (#671).
+    "system_load": lambda sh, a: system_load_read(sh, a),
     # #598: the CPUs' topology and `show system cpu cores`, drawn from it and
     # from the sampler's usage `a` ({"rows", "said"}) - nothing measured.
     "cpu_cores": lambda sh, a: facts_screen(
@@ -1554,6 +1556,48 @@ def cpu_topology_pb(pb, t):
         logical_cpus=t["logical_cpus"],
         socket_cores=[pb.CpuSocket(**s) for s in t["socket_cores"]],
         cpus=[pb.LogicalCpu(**c) for c in t["cpus"]])
+
+
+def system_load_read(sh, a):
+    """
+    GetSystemLoad's reading (#671): the Shell's one window and the screen
+    drawn from it, so the fields and the text are one measurement.
+    """
+    seconds = int((a or {}).get("seconds") or tuneadvice.WINDOW_DEFAULT)
+    f = sh.system_load_facts(seconds)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        sh.show_system_load([], facts=f)
+    return {"facts": f, "text": buf.getvalue()}
+
+
+def system_load_fields(facts):
+    """
+    SystemLoad's fields from Shell.system_load_facts(); None stays None.
+    `headroom_floor_pps` is 0 with `headroom_known` false where the screen
+    prints no floor (the busiest worker is under loadview.MIN_BUSY).
+    """
+    if facts is None:
+        return None
+    h = facts["headroom"]
+    out = {"window_seconds": facts["seconds"],
+           "workers": [{"worker": r["worker"], "pps_in": r["pps"],
+                        "vectors_per_call": r["vectors_per_call"],
+                        "loops_per_second": r["loops_per_second"],
+                        "busy_ratio": r["busy"]} for r in facts["workers"]],
+           "cards": [{"name": c["name"],
+                      **{f"{k.replace('-', '_')}_{w}": c[w][k]
+                         for k in loadview.CARD_COUNTERS
+                         for w in ("window", "total")}}
+                     for c in facts["cards"]],
+           "buffers_total": facts["buffers"].get("total", 0),
+           "buffers_used": facts["buffers"].get("used", 0)}
+    if h:
+        out.update(busiest_worker=h["worker"], busiest_busy_ratio=h["busy"],
+                   busiest_pps_in=h["pps"],
+                   headroom_known=h["floor"] is not None,
+                   headroom_floor_pps=h["floor"] or 0)
+    return out
 
 
 def tuning_advice_read(sh, a):
@@ -4739,6 +4783,25 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                 text=got["text"],
                 transceivers=[pb.Transceiver(**transceiver.transceiver_fields(m))
                               for m in f["modules"]])
+
+        # not a unit: an rpc, driven by lab/api-grpc.sh; system_load_read()
+        # and system_load_fields() are what it does, and are tested.
+        def GetSystemLoad(self, req, context):
+            if req.seconds and not (tuneadvice.WINDOW_MIN <= req.seconds
+                                    <= tuneadvice.WINDOW_MAX):
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT,
+                              f"seconds: {tuneadvice.WINDOW_MIN} to "
+                              f"{tuneadvice.WINDOW_MAX}, not {req.seconds}")
+            got = self._ask(context, "system_load", {"seconds": req.seconds})
+            f = system_load_fields(got["facts"])
+            if f is None:
+                context.abort(grpc.StatusCode.UNAVAILABLE, got["text"].strip())
+            out = pb.SystemLoad(text=got["text"],
+                                workers=[pb.WorkerWindow(**w)
+                                         for w in f.pop("workers")],
+                                cards=[pb.CardLoss(**c) for c in f.pop("cards")],
+                                **f)
+            return out
 
         # not a unit: an rpc, driven by lab/api-grpc.sh's phase for #596;
         # tuning_advice_read() and tuneadvice.advice_fields() are what it
