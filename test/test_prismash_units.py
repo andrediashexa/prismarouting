@@ -6891,6 +6891,31 @@ text = rows_of(o.getvalue())
 _at = [i for i, r in enumerate(text) if r.startswith("  198.19.0.0/24")]
 check(_at and text[_at[0] + 1].strip() == "** in FRR, NOT forwarding",
       f"verbose compares the two, and marks the route under it: {text!r}")
+# EACH VRF'S FIB AGAINST THAT VRF'S RIB (#668). The default VRF's RIB was
+# compared with every FIB table, so the management VRF's was reported as
+# holding none of the default VRF's routes: ten "NOT forwarding" on the box.
+_FIB2 = FIB + """ipv4-VRF:100, fib_index:1, flow hash:[src dst sport dport proto flowlabel ] epoch:0 flags:none locks:[adjacency:1, default-route:1, ]
+10.99.0.0/24
+  unicast-ip4-chain
+  [@0]: dpo-load-balance: [proto:ip4 index:40 buckets:1 uRPF:40 to:[0:0]]
+    [0] [@5]: ipv4 via 10.99.0.1 pg0: mtu:9000 next:3 flags:[] 02000000000202fec40a847f0800
+"""
+_MGMT = json.dumps({"10.99.0.0/24": [{"protocol": "static", "selected": True,
+    "nexthops": [{"ip": "10.99.0.1", "interfaceName": "pg0"}]}]})
+sh = shell(dp=Dp({"show ip fib": _FIB2, "show lcp": LCP, "show interface":
+                  IFACES}),
+           frr=frr_stub({"show ip route json": RIB,
+                         "show vrf": "vrf mgmt id 3 table 100 (configured)",
+                         "show ip route vrf mgmt json": _MGMT}))
+with spoken() as o:
+    sh.show_route(["verbose"])
+_t = rows_of(o.getvalue())
+_v100 = _t[_t.index("VRF 100"):] if "VRF 100" in _t else []
+check(_v100 and not any("NOT forwarding" in r for r in _v100)
+      and not any(r.startswith("  198.19.0.0/24") for r in _v100),
+      f"the management VRF is read against its own routes: {_v100!r}")
+check(any(r.startswith("  198.19.0.0/24") for r in _t[:_t.index("VRF 100")]),
+      "and the default VRF's own mismatch is still reported in its section")
 sh = shell(dp=Dp({"show ip fib": FIB}), frr=frr_stub({}))
 with spoken() as o:
     sh.show_route(["verbose"])
