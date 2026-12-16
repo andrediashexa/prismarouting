@@ -7088,6 +7088,65 @@ def asn_findings(routing):
     return out
 
 
+def bgp_default_asn(routing):
+    """
+    The AS number of the BGP instance in the default VRF that `routing` holds,
+    as the text it was written in, or None (#665).
+
+    ONLY `router bgp <asn>` with nothing after the number. FRR runs one BGP
+    instance there, and `router bgp <asn> vrf <name>` is a different thing
+    with its own rule. A line whose AS is not a number is skipped: it is
+    asn_findings()'s to refuse, and naming it as "the AS this box runs" would
+    be a sentence nobody could act on.
+    """
+    for line in routing or []:
+        w = line.split()
+        if len(w) == 3 and w[:2] == ["router", "bgp"] and is_number(w[2]) \
+                and asn_error("router bgp", w[2]) is None:
+            return w[2]
+    return None
+
+
+def bgp_instance_refusal(routing, asn):
+    """
+    None if `router bgp <asn>` may be entered, else (verdict, advice) for why
+    not: the default VRF already runs BGP as another AS (#665).
+
+    FRR has one BGP instance in the default VRF. Entered anyway, the operator
+    stood inside a second block that FRR was going to refuse at commit, or
+    worse accepted, so the refusal says which AS is configured and what to
+    type to edit it. The same AS is not a second instance: it re-enters the
+    block that exists.
+    """
+    have = bgp_default_asn(routing)
+    if have is None or have == asn:
+        return None
+    return (f"router bgp {asn}: this box already runs BGP as AS {have}",
+            f"FRR runs one BGP instance in the default VRF; to change it, "
+            f"edit 'router bgp {have}'")
+
+
+def bgp_instance_findings(routing):
+    """
+    `bgp_instance_refusal` over a whole configuration, as (severity, stmt,
+    why) like asn_findings(): a saved file that holds two default-VRF
+    instances reaches commit the same way a typed one does (#665).
+    """
+    out, first = [], None
+    for line in routing or []:
+        w = line.split()
+        if len(w) != 3 or w[:2] != ["router", "bgp"] \
+                or asn_error("router bgp", w[2]) is not None:
+            continue
+        if first is None:
+            first = w[2]
+        elif w[2] != first:
+            out.append(("error", line.strip(),
+                        asn_why(bgp_instance_refusal([f"router bgp {first}"],
+                                                     w[2]))))
+    return out
+
+
 def as_path_regex_error(line):
     """
     Why FRR would refuse this AS-path regex, or None.
@@ -16040,7 +16099,8 @@ class Shell:
             # prompt or in a file this box loaded at boot (#415). The prompt
             # refuses `router bgp` on its own, and this is the reader that
             # covers the other door and the other three statements.
-            for sev, stmt, why in asn_findings(target.routing):
+            for sev, stmt, why in (asn_findings(target.routing)
+                                   + bgp_instance_findings(target.routing)):
                 self.say_finding(sev, stmt, why)
                 if sev == "error":
                     ok = False
@@ -22448,6 +22508,11 @@ class Shell:
             if why:
                 self.err_prose(*why)
                 return True
+            if len(w) == 3:
+                why = bgp_instance_refusal(self.candidate.routing, w[2])
+                if why:
+                    self.err_prose(*why)
+                    return True
             note = asn_note(w[2])
             if note:
                 print_prose(note)

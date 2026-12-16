@@ -11987,5 +11987,53 @@ check("not answering" in text,
       f"show_system_load: a dataplane that says nothing is said: {text!r}")
 ok("show system load reads two windows and draws the busiest worker")
 
+print("\n=== a second BGP instance in the default VRF is refused (#665) ===")
+_bsh = shell()
+_bsh.candidate = _bsh.running_config()
+_bsh.candidate.routing = ["router bgp 266984", "neighbor 10.34.10.250 remote-as "
+                          "266984", "exit"]
+_before = list(_bsh.candidate.routing)
+rv, text = driven(lambda: _bsh.do_config("router bgp 234"))
+check("this box already runs BGP as AS 266984" in text
+      and "router bgp 266984" in " ".join(text.split()),
+      f"router bgp 234 says BGP is already running, and as which AS: {text!r}")
+check(_bsh.candidate.routing == _before and "router bgp 234" not in
+      " ".join(_bsh.frr_ctx),
+      "and the second instance is neither staged nor entered")
+rv, text = driven(lambda: _bsh.do_config("router bgp 266984"))
+check("already runs" not in text and _bsh.frr_ctx[-1:] == ["router bgp 266984"],
+      f"the same AS enters the block that exists: {text!r}")
+_bsh.frr_ctx = []
+rv, text = driven(lambda: _bsh.do_config("router bgp 234 vrf red"))
+check("already runs" not in text,
+      "a VRF instance is not this rule's: FRR's own rule for it stands")
+_bsh2 = shell()
+_bsh2.candidate = _bsh2.running_config()
+rv, text = driven(lambda: _bsh2.do_config("router bgp 234"))
+check("already runs" not in text, "a box with no BGP takes its first instance")
+_wide = prismash.bgp_instance_refusal(["router bgp 4294967295"], "4294967294")
+check(all(len(line) <= 79 for line in _wide[0].splitlines()),
+      "the verdict fits 79 columns at the widest AS numbers")
+_wsh = shell()
+_wsh.candidate = _wsh.running_config()
+_wsh.candidate.routing = ["router bgp 4294967295", "exit"]
+rv, text = driven(lambda: _wsh.do_config("router bgp 4294967294"))
+check(text and max(len(line) for line in text.splitlines()) <= 79,
+      f"and so does everything the prompt prints: {text!r}")
+check(prismash.bgp_default_asn(["router bgp banana", "router bgp 7 vrf x",
+                                "router bgp 9"]) == "9"
+      and prismash.bgp_default_asn([]) is None,
+      "the default instance is a number with nothing after it")
+_f = prismash.bgp_instance_findings(["router bgp 1", "exit", "router bgp 2",
+                                     "exit", "router bgp 1", "router bgp 3 "
+                                     "vrf v"])
+check([stmt for _, stmt, _ in _f] == ["router bgp 2"]
+      and _f[0][0] == "error" and "AS 1" in _f[0][2],
+      f"a saved file with two instances is one finding at commit: {_f!r}")
+check(prismash.bgp_instance_findings(["router bgp 5", "exit"]) == []
+      and prismash.bgp_instance_findings([]) == [],
+      "one instance, or none, is not a finding")
+ok("a second default-VRF BGP instance is refused, naming the one that runs")
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
