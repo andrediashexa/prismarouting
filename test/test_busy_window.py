@@ -51,6 +51,14 @@ check(all(isinstance(v, float) and v <= 1.0 for v in busy.values()),
 check(T.busy_between(a, a) == {w: 0.0 for w in a},
       "a window in which nothing ran is 0, not a number invented from rounding")
 
+print("=== _window_clocks: what one worker spent in the window ===")
+act, tot = T._window_clocks(a[2], b[2])
+check(0 < act < tot < 2e10,
+      f"worker 2's graph took {act:.3g} of {tot:.3g} clocks, in a window that "
+      "holds about ten billion")
+check(T._window_clocks({"nodes": {}}, {"nodes": {}}) == (0.0, 0.0),
+      "no rows, no clocks")
+
 print("=== counters that went back (a `clear runtime` between the readings) ===")
 back = T.busy_between(b, a)
 check(all(0.0 <= v <= 1.0 for v in back.values()) and
