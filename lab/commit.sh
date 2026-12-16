@@ -712,6 +712,85 @@ expect "and one inside an open session completes" test "$INT_OK" = "complete"
 expect "the pruned definitions are kept for the next process" test -n "$KEPT"
 
 echo
+echo "=========== save at every level, typed in a real terminal (#658) ==========="
+# #658 put commit, rollback and save at every configuration level; its unit
+# tests drive the handlers and not a terminal, and the issue said so: "not
+# exercised: save inside interface in a real terminal". A terminal is what
+# makes `?` and TAB a keystroke instead of a character in a line, which is
+# the part of the claim a handler test cannot reach. Driven under a pty
+# inside `interface pg0`, with an uncommitted description in the candidate.
+SAVEOUT=$(python3 - "$HX" <<'PTYEOF'
+import os, pty, re, select, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1].split()[0], sys.argv[1].split())
+buf = b""
+def until(pat, t=60):
+    global buf
+    end = time.time() + t
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try:
+                buf += os.read(fd, 65536)
+            except OSError:
+                return False
+            if re.search(pat, buf):
+                return True
+    return False
+PROMPT = rb"[#>] (\[edit[^\]]*\] )?$"
+def line(c):
+    global buf
+    buf = b""
+    os.write(fd, c.encode() + b"\r")
+    until(PROMPT)
+    return buf.decode(errors="replace")
+def key(c, pat=PROMPT):
+    """A keystroke, not a line: `?` and TAB act before Enter."""
+    global buf
+    buf = b""
+    os.write(fd, c.encode())
+    until(pat, 10)
+    time.sleep(0.3)
+    return buf.decode(errors="replace")
+until(rb"> $", 30)
+for c in ("configure", "interface pg0", "description saved-from-a-block"):
+    line(c)
+q = key("?")
+print("QWORDS", " ".join(w for w in ("commit", "rollback", "save")
+                         if re.search(r"^\s*%s\s" % w, q, re.M)))
+os.write(fd, b"\x15")                 # clear what `?` left on the line
+tab = key("sav\t")
+print("TAB", "save" in tab)
+os.write(fd, b"\x15")
+q2 = key("save ?")
+print("SAVEQ", "<Enter>" in q2 and "complete" in q2)
+os.write(fd, b"\x15")
+out = line("save")
+print("WARNED", "not committed" in out)
+print("SAVED", "configuration saved" in out)
+print("NOTONDISK", "saved-from-a-block" not in open(
+    "/tmp/prisma-routing.conf").read())
+print("COMMIT", "commit complete" in line("commit"))
+out = line("save")
+print("QUIET", "not committed" not in out and "configuration saved" in out)
+line("exit"); line("exit"); line("exit")
+PTYEOF
+)
+echo "$SAVEOUT" | sed 's/^/  /'
+expect_in "? lists commit, rollback and save inside an interface" \
+  "QWORDS commit rollback save" "$SAVEOUT"
+expect_in "TAB completes save there" "TAB True" "$SAVEOUT"
+expect_in "save ? says it is complete: Enter runs it, nothing is taken" "SAVEQ True" "$SAVEOUT"
+expect_in "save with an uncommitted candidate says so" "WARNED True" "$SAVEOUT"
+expect_in "and saves anyway" "SAVED True" "$SAVEOUT"
+expect_in "what it saved is what was in effect: not the uncommitted edit" \
+  "NOTONDISK True" "$SAVEOUT"
+expect_in "after commit, save has nothing to warn about" "QUIET True" "$SAVEOUT"
+expect "and the committed description is on disk" \
+  grep -q 'description saved-from-a-block' /tmp/prisma-routing.conf
+
+echo
 echo "=========== show system uptime: the box, the dataplane, the routing (#534) ==========="
 # This container runs FRR's daemons without watchfrr, so the routing's clock is
 # zebra's pidfile here; on a box it is watchfrr's, which FRR's container writes
