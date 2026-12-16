@@ -22973,8 +22973,12 @@ class Shell:
         if args:
             self.err("save takes no argument")
             return
-        cand = self.candidate
-        if cand is not None and cand.text() != self.running_config().text():
+        # unapplied(), not a comparison of the two texts: read back after a
+        # commit, a typed FRR statement sits inside a block FRR already had,
+        # so the texts never agree again and `save` said "not committed" after
+        # a commit that had just completed (lab/commit.sh, a real terminal,
+        # #658). unapplied() is what #648 wrote for exactly this question.
+        if self.candidate is not None and self.unapplied(self.running_config()):
             print_prose("the candidate holds changes that are not committed: "
                         "what is saved is what is in effect, without them; "
                         "'commit' first to include them", indent="  ")

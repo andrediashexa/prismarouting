@@ -8483,6 +8483,17 @@ with spoken() as o:
 check(sh.saved == [] and rows_of(o.getvalue()) == ["error: save takes no "
                                                    "argument"],
       f"an argument is refused and nothing is written: {o.getvalue()!r}")
+# After a commit the running text can differ from the candidate's (FRR merges
+# a typed statement into a block it already had) and nothing is outstanding:
+# lab/commit.sh saw `save` warn straight after "commit complete".
+sh.saved.clear()
+sh.candidate = Config.parse("interface ens16\n mtu 9000\n exit\n")
+sh.committed = (sh.candidate, sh.candidate.text())
+with spoken() as o:
+    sh.save_from_config([])
+check(sh.saved == [True] and o.getvalue() == "",
+      f"saved straight after a commit, whatever the read-back looks like: "
+      f"{o.getvalue()!r}")
 ok("listed, completed, answered with `?`, and the candidate never saved")
 
 print("\n=== unread_statements: the set a stray word lands in ===")
