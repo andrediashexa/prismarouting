@@ -630,6 +630,53 @@ _got = A.interface_drops_read(_DropsSh())
 check(_got["facts"] is _IDR and _got["text"] == "  the screen 2\n",
       f"the screen is drawn from the reading the fields come from: {_got}")
 
+# `show system load` through the API (#671).
+_SL = {"seconds": 5.01, "workers": [
+    {"worker": 0, "pps": 500, "vectors_per_call": 12.5, "loops_per_second": 90000,
+     "busy": 0.4}, {"worker": 1, "pps": 20, "vectors_per_call": 1.0,
+                    "loops_per_second": 2000000, "busy": 0.01}],
+    "cards": [{"name": "ens16", "window": {"rx-miss": 5, "rx-no-buf": 0, "tx-error": 0},
+               "total": {"rx-miss": 35, "rx-no-buf": 0, "tx-error": 2}}],
+    "buffers": {"total": 1000, "used": 100},
+    "headroom": {"worker": 0, "busy": 0.4, "pps": 500, "floor": 1250}}
+_sf = A.system_load_fields(_SL)
+check(A.system_load_fields(None) is None, "no reading is None: UNAVAILABLE")
+check(_sf["busiest_worker"] == 0 and _sf["headroom_known"] is True
+      and _sf["headroom_floor_pps"] == 1250 and _sf["busiest_pps_in"] == 500
+      and _sf["workers"][0] == {"worker": 0, "pps_in": 500,
+                                "vectors_per_call": 12.5,
+                                "loops_per_second": 90000, "busy_ratio": 0.4}
+      and _sf["cards"][0] == {"name": "ens16", "rx_miss_window": 5,
+                              "rx_miss_total": 35, "rx_no_buf_window": 0,
+                              "rx_no_buf_total": 0, "tx_error_window": 0,
+                              "tx_error_total": 2}
+      and _sf["buffers_used"] == 100 and _sf["window_seconds"] == 5.01,
+      f"the window's figures, the busiest worker and its floor: {_sf}")
+_sf2 = A.system_load_fields(dict(_SL, headroom={"worker": 1, "busy": 0.01,
+                                                "pps": 20, "floor": None}))
+check(_sf2["headroom_known"] is False and _sf2["headroom_floor_pps"] == 0,
+      "under 5% busy the floor is unset, as the screen prints none")
+check("busiest_worker" not in A.system_load_fields(
+    dict(_SL, workers=[], headroom=None, cards=[])),
+      "a box with no worker has no busiest one")
+
+
+class _LoadSh:
+    def system_load_facts(self, seconds):
+        self.asked = seconds
+        return _SL
+
+    def show_system_load(self, args, facts=False):
+        print("  load screen", len(facts["workers"]))
+
+
+_ls = _LoadSh()
+_lg = A.system_load_read(_ls, {"seconds": 3})
+check(_lg["facts"] is _SL and _ls.asked == 3
+      and _lg["text"] == "  load screen 2\n"
+      and A.system_load_read(_LoadSh(), None)["facts"] is _SL,
+      f"one window, and the screen is drawn from the reading: {_lg}")
+
 print("=== Worker and Sessions: each account's own process ===")
 me = __import__("pwd").getpwuid(os.getuid()).pw_name
 A.become(me)

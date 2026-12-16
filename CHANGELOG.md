@@ -77,6 +77,19 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`show system load` through the API: `GetSystemLoad`**
+  ([#671](https://github.com/andrediashexa/hexarouting/issues/671)).
+  `GetSystem.worker_load` had vectors per call and the busy ratio, not how far
+  the box is from its limit. A new rpc takes the window (`seconds`, 1 to 60,
+  0 is 5) and returns, per worker, the packets a second in, vectors per call,
+  loops a second and the busy ratio; the busiest worker; and its headroom
+  floor, with `headroom_known` false and the floor 0 where the screen prints
+  none (under 5% busy); the cards' losses in the window and since start; the
+  buffer pool; and the screen. Its own rpc so `GetSystem`'s 5 s poll stays
+  cheap; the busy ratio is priced by the same `busy_between` as `WorkerLoad`'s,
+  so two clients never show two different busiest workers. The ceiling #660
+  measures is not here yet.
+
 ### Fixed
 
 ## 0.158.10 - GetSystem answers in one block, and show interface drops through the API
