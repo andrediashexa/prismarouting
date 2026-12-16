@@ -322,11 +322,14 @@ def thread_rates(before, after, seconds):
 
 def runtime_clocks(text):
     """
-    Each worker's clocks out of `show runtime`: {worker: {"active", "all"}}
-    - the clocks its graph nodes took (state `active`: they run only with
-    packets) and every node's, the input nodes' polling included. A row's
-    Clocks column is per vector when the node had vectors, per call when it
-    had none, so a node's clocks are the column times the one it is per.
+    Each worker's clocks out of `show runtime`: {worker: {"active", "all",
+    "nodes"}} - the clocks its graph nodes took (state `active`: they run
+    only with packets) and every node's, the input nodes' polling included,
+    since the dataplane started. A row's Packet-Clocks column is per vector
+    when the node had vectors, per call when it had none, so a node's clocks
+    are the column times the one it is per. "nodes" keeps each row as
+    (state, calls, vectors, column) for busy_between(), which must not
+    subtract two of those totals (#664).
     The API's BusyMeter's since #533, here since #598 so the VTY's per-CPU
     screen reads a worker's busy ratio with the same parser.
     """
@@ -335,7 +338,7 @@ def runtime_clocks(text):
         m = re.match(r"^Thread \d+ vpp_wk_(\d+)", line)
         if m:
             cur = out.setdefault(int(m.group(1)),
-                                 {"active": 0.0, "all": 0.0})
+                                 {"active": 0.0, "all": 0.0, "nodes": {}})
             continue
         if line.startswith("Thread "):
             cur = None
@@ -347,11 +350,46 @@ def runtime_clocks(text):
         state = head.rsplit('"', 2)[1] if head.endswith('"') \
             else head.split()[-1]
         calls, vectors = int(r.group(2)), int(r.group(3))
-        clocks = float(r.group(5)) * (vectors if vectors else calls)
+        col = float(r.group(5))
+        clocks = col * (vectors if vectors else calls)
         cur["all"] += clocks
         if state == "active":
             cur["active"] += clocks
+        cur["nodes"][head] = (state, calls, vectors, col)
     return out
+
+
+def _window_clocks(b, a):
+    """
+    (active, all) clocks one worker spent in the window between two of its
+    runtime_clocks() readings, from the integers `show runtime` prints
+    exactly - calls and vectors - and the column's cost per vector or per
+    call, which moves slowly.
+
+    NOT from the difference of two totals (#664). A total is the column,
+    printed to three digits, times a count that has grown for as long as the
+    dataplane has run: six hours in, the polling node's is 1.9e13 clocks, its
+    rounding is 2e10, and a five-second window holds 1e10. The difference was
+    measured at -1.4e10 to +2.1e10 on a box doing 14,000 packets a second,
+    which read 0% for a loaded worker and 100% for an idle one.
+    A node whose counters went back (`clear runtime` between the readings) is
+    counted from the second reading alone, which is then the window.
+    """
+    active = total = 0.0
+    for name, (state, c1, v1, col) in a["nodes"].items():
+        c0, v0 = (b["nodes"].get(name) or (state, 0, 0, col))[1:3]
+        dc, dv = c1 - c0, v1 - v0
+        if dc < 0 or dv < 0:
+            dc, dv = c1, v1
+        if state == "active":
+            clocks = col * (dv if v1 else dc)
+        else:
+            per_call = col * (v1 if v1 else c1) / c1 if c1 else 0.0
+            clocks = per_call * dc
+        total += clocks
+        if state == "active":
+            active += clocks
+    return active, total
 
 
 def busy_between(before, after):
@@ -361,12 +399,19 @@ def busy_between(before, after):
     Not the receive in the input node itself, which is counted with the
     polling it shares a node with, so a worker that cannot keep up reads
     below 1 - the lab's worker saturated by a packet generator read 0.49.
+    By construction it cannot exceed 1: what the graph took over what the
+    graph and the polling took, both from _window_clocks() (#664).
+    A reading with no per-node rows (a bare {"active", "all"} pair) is the
+    plain ratio of its two differences.
     """
     out = {}
     for w, a in after.items():
-        b = before.get(w, {"active": 0.0, "all": 0.0})
-        total = a["all"] - b["all"]
-        work = a["active"] - b["active"]
+        b = before.get(w, {"active": 0.0, "all": 0.0, "nodes": {}})
+        if "nodes" in a and "nodes" in b:
+            work, total = _window_clocks(b, a)
+        else:
+            total = a["all"] - b["all"]
+            work = a["active"] - b["active"]
         out[w] = round(min(1.0, max(0.0, work / total)), 4) \
             if total > 0 else 0.0
     return out
