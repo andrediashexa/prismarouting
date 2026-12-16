@@ -79,6 +79,15 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`router bgp <AS>` is refused when the box already runs BGP as another AS**
+  ([#665](https://github.com/andrediashexa/hexarouting/issues/665)).
+  With `router bgp 266984` in effect, `router bgp 234` was entered and left
+  without a word, standing the operator inside a second instance that FRR does
+  not support. It is refused at the prompt now, naming the AS that is
+  configured and the statement that edits it; the same AS still enters the
+  block that exists, a `vrf` instance is left to FRR's own rule, and commit
+  reads a saved file for two default-VRF instances too.
+
 ## 0.158.7 - A worker's busy ratio is no longer 0% or 100% by rounding
 
 ### Added
