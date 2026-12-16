@@ -146,6 +146,8 @@ OPERATIONAL_RULES = [
      "and `show interface <name> transceiver` by its names (#590)"),
     (["show", "interface", "utilization"], "typed",
      "TelemetryService.Subscribe / GetHistory", "rates from the counter stream"),
+    (["show", "interface", "drops"], "typed",
+     "OperationalService.GetInterfaceDrops", "#670"),
     (["show", "interface"], "typed", "OperationalService.ListInterfaces", ""),
     (["show", "cgnat", "pool"], "typed", "OperationalService.ListPools", ""),
     # #572: the NAT64 half of `show cgnat`, refusing what is not NAT64. Its
