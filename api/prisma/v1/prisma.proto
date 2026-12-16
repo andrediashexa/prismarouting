@@ -1813,6 +1813,11 @@ service OperationalService {
   rpc ListTop(ListTopRequest) returns (ListTopResponse);
   // `show cgnat drops`: why packets did not get through, per CGNAT node.
   rpc GetDrops(GetDropsRequest) returns (DropsReport);
+  // `show interface drops` (#656, #670): each interface that dropped a packet,
+  // the reasons that account for its counter and what no counter explains.
+  // Readable by every account, as the screen is; UNAVAILABLE when the
+  // dataplane cannot be read.
+  rpc GetInterfaceDrops(GetInterfaceDropsRequest) returns (InterfaceDropsReport);
   // `show configuration pending` (#575): what the boot left out of the saved
   // file for a card the box did not have, and goes on when it appears.
   rpc GetPendingConfiguration(GetPendingConfigurationRequest)
@@ -2646,6 +2651,52 @@ message ListTopResponse {
 }
 
 message GetDropsRequest {}
+
+message GetInterfaceDropsRequest {}
+
+// One reason a packet was dropped, as `show interface drops` prints it.
+message InterfaceDropReason {
+  // The dataplane node that counted it ("bpa-out2in", "mpls-input", ...).
+  string node = 1;
+  // The screen's own words for it ("aimed at a block nobody holds").
+  string label = 2;
+  // Counter, summed across workers since the dataplane started.
+  uint64 count = 3;
+  // How the screen rates it: "expected" for what a box in service counts,
+  // "look" for what is worth finding the sender of when it grows.
+  string verdict = 4;
+}
+
+// One interface's drops.
+message InterfaceDrops {
+  string name = 1;
+  // Counter: packets the interface received.
+  uint64 received = 2;
+  // Counter: packets it dropped, sub-interfaces' included.
+  uint64 drops = 3;
+  // Counter: of them, the interface's own (a parent's counter less its
+  // sub-interfaces'); equals `drops` for an interface with none.
+  uint64 own_drops = 4;
+  // The reasons that account for `own_drops`, largest first.
+  repeated InterfaceDropReason reasons = 5;
+  // Counter: the sum of `reasons`.
+  uint64 explained = 6;
+  // Counter: what no counter read explains, `own_drops` less `explained`,
+  // never negative.
+  uint64 unexplained = 7;
+  // Counter: reasons beyond `own_drops` when they add to more than it; the
+  // screen says so and never prints a negative remainder.
+  uint64 over = 8;
+}
+
+message InterfaceDropsReport {
+  // Only interfaces that dropped something.
+  repeated InterfaceDrops interfaces = 1;
+  // Reasons that cannot be given to one interface (a node serving two).
+  repeated InterfaceDropReason elsewhere = 2;
+  // `show interface drops`, verbatim.
+  string text = 3;
+}
 
 message GetPendingConfigurationRequest {}
 

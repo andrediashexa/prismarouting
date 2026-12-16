@@ -148,6 +148,16 @@ def drops():
            f"in2out {[(c.reason, c.count, c.dropped) for c in nodes['in2out'].counters]}")
 
 
+def interface_drops():
+    r = op.GetInterfaceDrops(pb.GetInterfaceDropsRequest(), timeout=T)
+    ok = same(r.text, "interface-drops")
+    for i in r.interfaces:
+        ok = ok and i.explained + i.unexplained >= i.own_drops - 0 \
+            and i.unexplained <= i.own_drops \
+            and sum(x.count for x in i.reasons) == i.explained
+    result("interface-drops", ok, f"{[(i.name, i.drops, i.unexplained) for i in r.interfaces]}")
+
+
 def memory():
     m = op.GetCgnatMemory(pb.GetCgnatMemoryRequest(), timeout=T)
     s = screen("memory")
@@ -337,7 +347,7 @@ def nat64_area():
 
 for name, fn in (("translation", translation),
                  ("translation-dynamic", translation_dynamic),
-                 ("translation-refused", translation_refused), ("top", top), ("drops", drops),
+                 ("translation-refused", translation_refused), ("top", top), ("drops", drops), ("interface-drops", interface_drops),
                  ("memory", memory), ("blocks", blocks), ("identity", identity),
                  ("history", history), ("algs", algs), ("forwards", forwards),
                  ("ha", ha), ("ha-peer", ha_peer), ("netview-reads", unprivileged),
