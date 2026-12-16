@@ -79,6 +79,20 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`show route verbose` no longer reports a blackhole that VPP drops as
+  missing, and reads each VRF against its own routes**
+  ([#668](https://github.com/andrediashexa/hexarouting/issues/668)).
+  On the first production box it listed all four pool blackholes as "in FRR,
+  NOT forwarding" and told the operator "traffic to them is dropped", when
+  three of them were `drop` in VPP, which is what `next-hop blackhole` asks for;
+  only the fourth, `absent` from VPP, was a fault, and it read the same as the
+  rest. A blackhole FRR holds and VPP drops is agreement now, and a route to
+  somewhere that VPP drops still is not. The management VRF's section had the
+  same screen's other defect: it compared the default VRF's routes against
+  every FIB table, so ten of the default VRF's own prefixes stood in it as
+  "NOT forwarding". Each VRF is read against the RIB `show ip route vrf <name>`
+  gives for it.
+
 ## 0.158.8 - A second BGP instance is refused, naming the one that runs
 
 ### Added

@@ -208,6 +208,10 @@ def parse_rib(text: str) -> dict:
                 hops.append({
                     "via": nh.get("ip", ""),
                     "interface": nh.get("interfaceName", ""),
+                    # `next-hop blackhole` (and reject): FRR says so in the
+                    # next hop, and it is what makes a FIB `drop` the right
+                    # answer instead of a fault (#668).
+                    "blackhole": bool(nh.get("blackhole")),
                 })
             out.setdefault(prefix, []).append({
                 "protocol": e.get("protocol", "?"),
@@ -311,6 +315,17 @@ def compare(fib: dict, rib: dict, vpp_hosts: set = None) -> list:
         # forward - traffic to it is received, which is the whole point of it.
         in_fib = kind in (FORWARD, CONNECTED, LOCAL)
         in_rib = prefix in rib
+        # A BLACKHOLE FRR holds and VPP drops is the two tables agreeing, not
+        # a fault (#668): dropping is what `next-hop blackhole` asks for, and
+        # `show route verbose` counted three of them as "NOT forwarding" on
+        # the first production box, beside the one that really was missing
+        # (`absent`). Only when every next hop of the route says blackhole:
+        # a route to somewhere that VPP drops is still a fault.
+        if in_rib and kind == DROP and rib[prefix] and all(
+                nh.get("blackhole") for e in rib[prefix]
+                for nh in e["nexthops"]) and any(
+                e["nexthops"] for e in rib[prefix]):
+            in_fib = True
 
         # A route FRR reaches through an interface VPP does not own is not
         # VPP's to hold. On a real box that is the management interface, and
