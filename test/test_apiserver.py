@@ -547,6 +547,41 @@ sh.sys = type("FakeSys", (), {"read_hostname": lambda self: "edge1"})()
 check(A.handle(sh, "hostname", None) == "edge1",
       "the hostname reader answers the host's name, as the prompt reads it")
 sh.sys = _sys_was
+
+
+# GetSystem's nine questions in ONE block (#669): the running configuration is
+# read once for `show system management` and the management state together.
+class _InfoShell:
+    reads = []
+
+    class sys:
+        read_hostname = staticmethod(lambda: "edge1")
+
+    def reads_cached(self):
+        import contextlib
+        _InfoShell.reads.append("open")
+        return contextlib.nullcontext()
+
+    def feed(self, command):
+        print(f"<{command}>")
+
+    driver_facts = lambda self: {"unsupported_sfp_configured": False}
+    management_state = lambda self: {"vrf": ""}
+    uptime_facts = lambda self: {"boot": 1}
+
+
+_orig_ls = A.logging_state
+A.logging_state = lambda: []
+try:
+    _info = A.handle(_InfoShell(), "system_info", None)
+finally:
+    A.logging_state = _orig_ls
+check(_info["hostname"] == "edge1" and _info["cpu"] == "<show system cpu>\n"
+      and _info["management_text"] == "<show system management>\n"
+      and _info["management"] == {"vrf": ""} and _info["logging_state"] == []
+      and _info["uptime"] == {"boot": 1} and _InfoShell.reads == ["open"],
+      f"system_info answers GetSystem's questions in one reads_cached "
+      f"block: {_info} {_InfoShell.reads}")
 try:
     A.handle(sh, "rm -rf", None)
     check(False, "an unknown operation is refused")
@@ -1085,6 +1120,14 @@ check(_slept == [1.0] and B1 == {0: (0.4286, 1000), 1: (0.0, 1000)},
 check(BM.main_loops == 423047.02 and BM.lcores == {"main": 12, 0: 1, 1: 2},
       f"#598: and keeps the main thread's own loops/sec, whether it polls, and each "
       f"thread's CPU: {BM.main_loops} {BM.lcores}")
+# A second client asking inside the window is answered from the reading that
+# was just taken, and is not made to wait for it to end (#669): this slept the
+# rest of the window, which is where a second of GetSystem went on a box with
+# two clients.
+_b_again = BM.busy()
+check(_b_again == B1 and _slept == [1.0],
+      f"inside the window the last answer comes back and nothing is slept: "
+      f"{_b_again} slept {_slept}")
 _t[0] += 30
 B2 = BM.busy()
 check(_slept == [1.0] and B2[0] == (0.0, 30000),
