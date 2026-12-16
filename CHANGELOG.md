@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.158.10 - GetSystem answers in one block, and show interface drops through the API
+
+### Added
+
 - **`show interface drops` through the API: `GetInterfaceDrops`**
   ([#670](https://github.com/andrediashexa/hexarouting/issues/670)).
   `ListInterfaces` carries the drop total only, so prisma-web showed red and
