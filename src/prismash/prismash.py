@@ -24476,15 +24476,42 @@ class Shell:
                            "elapsed": round(t1 - t0, 3), "threads": rates,
                            "cpus": tuneadvice.cpu_window(stat0, stat1)}}
 
-    def show_system_load(self, args, sleep=time.sleep, clock=time.monotonic):
+    def system_load_facts(self, seconds, sleep=time.sleep, clock=time.monotonic):
+        """
+        `show system load` as data (#659, #671): loadview.facts() over a window
+        of `seconds`, or None when the dataplane's runtime cannot be read
+        (`load_refusal` then says so). Read only: `show runtime` twice a
+        window apart and `show interface` at both ends, so no counter is
+        cleared and the API's busy ratios, which read the same counters, are
+        not disturbed.
+        """
+        self.load_refusal = ""
+        rc0, rt0 = self.dp.run("show runtime")
+        rci0, if0 = self.dp.run("show interface")
+        t0 = clock()
+        sleep(seconds)
+        rc1, rt1 = self.dp.run("show runtime")
+        rci1, if1 = self.dp.run("show interface")
+        t1 = clock()
+        if rc0 != 0 or rc1 != 0 or not rt1.strip():
+            self.load_refusal = ("cannot read the dataplane's runtime: it is "
+                                 "not answering")
+            return None
+        rcb, buffers = self.dp.run("show buffers")
+        c0 = routes.parse_interface_counters(if0) if rci0 == 0 else {}
+        c1 = routes.parse_interface_counters(if1) if rci1 == 0 else {}
+        return loadview.facts(rt0, rt1, c0, c1, buffers if rcb == 0 else "",
+                              t1 - t0)
+
+    def show_system_load(self, args, sleep=time.sleep, clock=time.monotonic,
+                        facts=False):
         """
         `show system load [seconds <1-60>]` (#659): each worker's packets a
         second, vectors per call, loops a second and busy ratio over a
         window, the cards' losses in it, the buffer pool, and the floor of
-        what the busiest worker could carry. Read only: `show runtime` twice
-        a window apart and `show interface` at both ends, so no counter is
-        cleared and the API's busy ratios, which read the same counters, are
-        not disturbed.
+        what the busiest worker could carry. `facts` is a reading already
+        taken (None when it could not be), so the API's fields and its screen
+        are one (#671); False reads it here.
         """
         seconds = tuneadvice.WINDOW_DEFAULT
         if args:
@@ -24496,22 +24523,12 @@ class Shell:
                 self.err("usage: show system load [seconds <1-60>]")
                 return
             seconds = int(args[1])
-        rc0, rt0 = self.dp.run("show runtime")
-        rci0, if0 = self.dp.run("show interface")
-        t0 = clock()
-        sleep(seconds)
-        rc1, rt1 = self.dp.run("show runtime")
-        rci1, if1 = self.dp.run("show interface")
-        t1 = clock()
-        if rc0 != 0 or rc1 != 0 or not rt1.strip():
-            self.err("cannot read the dataplane's runtime: it is not "
-                     "answering")
+        if facts is False:
+            facts = self.system_load_facts(seconds, sleep, clock)
+        if facts is None:
+            self.err(self.load_refusal)
             return
-        rcb, buffers = self.dp.run("show buffers")
-        c0 = routes.parse_interface_counters(if0) if rci0 == 0 else {}
-        c1 = routes.parse_interface_counters(if1) if rci1 == 0 else {}
-        for line in loadview.render(loadview.facts(
-                rt0, rt1, c0, c1, buffers if rcb == 0 else "", t1 - t0)):
+        for line in loadview.render(facts):
             print(line)
 
     def tuning_advice(self, seconds=tuneadvice.WINDOW_DEFAULT, host_text="",

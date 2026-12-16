@@ -1922,6 +1922,13 @@ service OperationalService {
   // answer, so a deadline is set above it. INVALID_ARGUMENT for seconds
   // above 60. Any account.
   rpc GetTuningAdvice(GetTuningAdviceRequest) returns (TuningAdvice);
+  // `show system load [seconds <n>]` (#659, #671): per worker the packets a
+  // second in over a window, and the busiest worker's headroom floor. The
+  // call takes the window to answer, so set a deadline above it; it is NOT
+  // part of GetSystem, whose 5 s poll stays cheap. INVALID_ARGUMENT for
+  // seconds outside 1-60 (0 is the default, 5); UNAVAILABLE when the
+  // dataplane cannot be read. Any account.
+  rpc GetSystemLoad(GetSystemLoadRequest) returns (SystemLoad);
   // #597, docs/bng.md 0.4 item 2: the BNG's PPPoE sessions, typed. Each is
   // the VTY's screen of the same name drawn from the one reading the fields
   // carry, the screen verbatim in `text`, as phase 7's. Any account, as any
@@ -2416,6 +2423,55 @@ message Transceivers {
 }
 
 // ------------------------------------------- the box's own tuning (#596)
+
+message GetSystemLoadRequest {
+  // The measurement window, 1-60 seconds; 0 is the VTY's default, 5.
+  uint32 seconds = 1;
+}
+
+// One worker over the window.
+message WorkerWindow {
+  uint32 worker = 1;
+  // Packets a second taken in over the window.
+  uint64 pps_in = 2;
+  double vectors_per_call = 3;
+  uint64 loops_per_second = 4;
+  // The same busy ratio WorkerLoad carries (0 to 1), from the same pricing.
+  double busy_ratio = 5;
+}
+
+// A card that has lost a packet before the graph saw it: in the window and
+// since the dataplane started.
+message CardLoss {
+  string name = 1;
+  uint64 rx_miss_window = 2;
+  uint64 rx_miss_total = 3;
+  uint64 rx_no_buf_window = 4;
+  uint64 rx_no_buf_total = 5;
+  uint64 tx_error_window = 6;
+  uint64 tx_error_total = 7;
+}
+
+message SystemLoad {
+  // The window the figures are over, in seconds (really elapsed).
+  double window_seconds = 1;
+  repeated WorkerWindow workers = 2;
+  // The busiest worker: the box's limit is its, not the sum.
+  uint32 busiest_worker = 3;
+  double busiest_busy_ratio = 4;
+  uint64 busiest_pps_in = 5;
+  // False where the busiest worker is under 5% busy: no floor is estimated
+  // and headroom_floor_pps is 0, as on the screen.
+  bool headroom_known = 6;
+  // A FLOOR on the packets a second the busiest worker carries: the cost of
+  // a packet falls as the vectors grow, so it carries more than this.
+  uint64 headroom_floor_pps = 7;
+  repeated CardLoss cards = 8;
+  uint64 buffers_total = 9;
+  uint64 buffers_used = 10;
+  // `show system load`, verbatim.
+  string text = 11;
+}
 
 message GetTuningAdviceRequest {
   // The measurement window, 1-60 seconds; 0 is the VTY's default, 5.

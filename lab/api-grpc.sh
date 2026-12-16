@@ -944,6 +944,8 @@ expect "  a seventeen-letter pool read whole, not cut at show bpa top's twelve" 
 expect "  count limits the rows, not the total" t6 top-count
 expect "GetDrops: both nodes, packets translated counted and not a drop, the screen" t6 drops
 expect "GetInterfaceDrops: the counter, its reasons summing to what is explained, the screen" t6 interface-drops
+expect "GetSystemLoad: the workers over a window, the busiest, the floor only above 5% busy, the screen" t6 system-load
+expect "  a window of 99 s: INVALID_ARGUMENT" t6 system-load-refused
 expect "GetCgnatMemory: the heap and the sessions the screen prints, in bytes and counts" t6 memory
 expect "ListBlocks: the dynamic pool's blocks, per worker summing to its total, the screen" t6 blocks
 expect "GetIdentity: no table, said as one, the screen" t6 identity
