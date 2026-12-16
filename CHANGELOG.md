@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.158.9 - show route verbose stops crying wolf on a blackhole
+
+### Added
+
+### Fixed
+
 - **`show route verbose` no longer reports a blackhole that VPP drops as
   missing, and reads each VRF against its own routes**
   ([#668](https://github.com/andrediashexa/hexarouting/issues/668)).
