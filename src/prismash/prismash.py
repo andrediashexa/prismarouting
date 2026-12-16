@@ -30330,13 +30330,31 @@ class Shell:
                 print("  (FRR did not answer; showing the forwarding table "
                       "alone)")
 
+        # FRR's table of EACH VRF against that VRF's FIB (#668). It was the
+        # default VRF's RIB against every FIB table, so the management VRF's
+        # table was judged against routes it was never meant to hold: ten
+        # prefixes "NOT forwarding" on the production box, all of them the
+        # default VRF's own.
+        ribs = {0: rib}
+        if verbose and rib:
+            names = {}
+            vrc, vout = self.frr.show("show vrf")
+            if vrc == 0:
+                names = {t: n for n, t in routes.parse_vrf_tables(vout).items()}
+            for vrf in tables:
+                if vrf != 0:
+                    nrc, nout = (self.frr.show(f"show ip route vrf "
+                                               f"{names[vrf]} json")
+                                 if vrf in names else (1, ""))
+                    ribs[vrf] = routes.parse_rib(nout) if nrc == 0 else {}
+
         for vrf in sorted(tables):
             table = tables[vrf]
             if len(tables) > 1:
                 print(f"VRF {vrf}")
 
             if verbose:
-                self._route_rows_verbose(table, rib, wanted)
+                self._route_rows_verbose(table, ribs.get(vrf, {}), wanted)
             else:
                 self._route_rows(table, wanted)
 

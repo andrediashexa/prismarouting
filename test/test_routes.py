@@ -674,5 +674,37 @@ check(routes.parse_hardware_pci("") == {}, "no output is no cards")
 print("  nine functions, each asked what it is for")
 
 
+print("\n=== a blackhole FRR holds and VPP drops is agreement (#668) ===")
+# The production box of 2026-12-16: four pool prefixes as `next-hop blackhole`.
+# Three are `drop` in VPP and are right; the fourth was loaded at boot and is
+# `absent`, which is the one fault. `show route verbose` counted all four.
+_bh = lambda: {"protocol": "static", "selected": True, "nexthops": [
+    {"via": "", "interface": "", "blackhole": True}]}
+_rib = {"45.226.76.128/27": [_bh()], "45.226.78.240/28": [_bh()],
+        "203.0.113.0/24": [{"protocol": "static", "selected": True,
+                            "nexthops": [{"via": "10.0.0.1",
+                                          "interface": "pg0",
+                                          "blackhole": False}]}]}
+_fib = {"45.226.76.128/27": {"kind": routes.DROP, "via": []},
+        "203.0.113.0/24": {"kind": routes.DROP, "via": []}}
+_by = {r[0]: r for r in routes.compare(_fib, _rib)}
+check(_by["45.226.76.128/27"][2],
+      "a blackhole that VPP drops is in the forwarding table")
+check(not _by["45.226.78.240/28"][2] and _by["45.226.78.240/28"][3] == "absent",
+      "the blackhole VPP has never heard of is still the mismatch")
+check(not _by["203.0.113.0/24"][2],
+      "a route to somewhere that VPP drops is still a fault: only a blackhole "
+      "is meant to be dropped")
+_pr = routes.parse_rib(json.dumps({"45.226.77.128/27": [{
+    "protocol": "static", "selected": True,
+    "nexthops": [{"flags": 3, "fib": True, "unreachable": True,
+                  "blackhole": True, "active": True, "weight": 1}]}]}))
+check(_pr["45.226.77.128/27"][0]["nexthops"][0]["blackhole"] is True,
+      "FRR's own JSON for the production box's route says blackhole")
+check(routes.compare({"1.2.3.0/24": {"kind": routes.DROP, "via": []}},
+                     {"1.2.3.0/24": [{"protocol": "static", "selected": True,
+                                      "nexthops": []}]})[0][2] is False,
+      "a route with no next hop at all is not called a blackhole")
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
