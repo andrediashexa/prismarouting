@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.158.8 - A second BGP instance is refused, naming the one that runs
+
+### Added
+
+### Fixed
+
 - **`router bgp <AS>` is refused when the box already runs BGP as another AS**
   ([#665](https://github.com/andrediashexa/hexarouting/issues/665)).
   With `router bgp 266984` in effect, `router bgp 234` was entered and left
