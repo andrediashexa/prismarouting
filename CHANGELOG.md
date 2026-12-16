@@ -79,6 +79,20 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`GetSystem` is two to five times faster**
+  ([#669](https://github.com/andrediashexa/hexarouting/issues/669)).
+  prisma-web measured 0.4 to 1.5 s for the call it polls every 5 s. Timed
+  reader by reader on the production box, the nine questions the handler asked
+  the account's process one at a time took 0.96 s, and 0.86 s of it was the
+  running configuration read twice (`show system management` and the management
+  state, 0.32 s each). They are asked in one block now, which reads it once:
+  0.20 s. The other half was the busy-ratio meter, which made a caller who
+  arrived inside the last reading's one-second window sleep the rest of it; it
+  answers with that reading now, and only the very first call waits.
+  `docs/api.md` states the cost and how often to poll. Not yet under the 100 ms
+  the issue asks: 0.14 s of what is left is the running configuration, for the
+  one fact in it the call needs, and that is the next step.
+
 ## 0.158.9 - show route verbose stops crying wolf on a blackhole
 
 ### Added
