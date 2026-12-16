@@ -77,6 +77,16 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`show interface drops` through the API: `GetInterfaceDrops`**
+  ([#670](https://github.com/andrediashexa/hexarouting/issues/670)).
+  `ListInterfaces` carries the drop total only, so prisma-web showed red and
+  could not say why. The new rpc returns, per interface that dropped, the
+  counter, each reason summed across workers (node, the screen's words, count,
+  `expected` or `look`), what they explain and the remainder no counter
+  explains, plus the reasons tied to no interface; the screen is drawn from the
+  same reading (`interface_drops_facts()`), so fields and text agree. Readable
+  by every account; an addition to `prisma.v1`.
+
 ### Fixed
 
 - **`GetSystem` is two to five times faster**

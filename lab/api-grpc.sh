@@ -576,6 +576,7 @@ $HX -c "show cgnat translation 200.150.0.16 5000" > $S6/translation-nb 2>&1
 $HX -c "show cgnat translation 200.150.0.48 5000" > $S6/translation-v6 2>&1
 $HX -c "show cgnat top" > $S6/top 2>&1
 $HX -c "show cgnat drops" > $S6/drops 2>&1
+$HX -c "show interface drops" > $S6/interface-drops 2>&1
 $HX -c "show cgnat memory" > $S6/memory 2>&1
 $HX -c "show cgnat blocks" > $S6/blocks 2>&1
 $HX -c "show cgnat identity" > $S6/identity 2>&1
@@ -942,6 +943,7 @@ expect "ListTop: the screen, every subscriber holding a block" t6 top
 expect "  a seventeen-letter pool read whole, not cut at show bpa top's twelve" t6 top-long-pool
 expect "  count limits the rows, not the total" t6 top-count
 expect "GetDrops: both nodes, packets translated counted and not a drop, the screen" t6 drops
+expect "GetInterfaceDrops: the counter, its reasons summing to what is explained, the screen" t6 interface-drops
 expect "GetCgnatMemory: the heap and the sessions the screen prints, in bytes and counts" t6 memory
 expect "ListBlocks: the dynamic pool's blocks, per worker summing to its total, the screen" t6 blocks
 expect "GetIdentity: no table, said as one, the screen" t6 identity
