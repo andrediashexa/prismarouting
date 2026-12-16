@@ -1040,7 +1040,8 @@ Thread 2 vpp_wk_1 (lcore 2)
 dpdk-input                       polling           2000               0               0          1.00e2            0.00
 """
 C0 = A.runtime_clocks(RT)
-check(C0 == {0: {"active": 150000.0, "all": 350000.0}, 1: {"active": 0.0, "all": 200000.0}},
+check({w: {k: v[k] for k in ("active", "all")} for w, v in C0.items()}
+      == {0: {"active": 150000.0, "all": 350000.0}, 1: {"active": 0.0, "all": 200000.0}},
       f"the workers' clocks: per vector with vectors, per call without; a "
       f"process's row and the main thread left out of the graph: {C0}")
 C1 = {0: {"active": 450000.0, "all": 950000.0}, 1: {"active": 0.0, "all": 600000.0}}
@@ -1063,14 +1064,23 @@ if _vc is None:
 else:
     os.environ["PRISMA_VPPCTL"] = _vc
 _t = [100.0]
-_texts = iter([RT, RT.replace("2.00e2", "8.00e2"), RT.replace("2.00e2", "8.00e2")])
+# A second reading a window later: the counters have grown, as they do (#664 -
+# the meter used to be fed a cost that changed with the counts standing still,
+# which is a thing no dataplane does).
+RT2 = (RT.replace("polling           1000             500", "polling           2000            1000")
+         .replace("active             100             500               0          2.00e2",
+                  "active             200            1000               0          2.00e2")
+         .replace("active             100             500               0          1.00e2",
+                  "active             200            1000               0          1.00e2"))
+_texts = iter([RT, RT2, RT2])
 _slept = []
 BM = A.BusyMeter(read=lambda: next(_texts), clock=lambda: _t[0],
                  sleep=lambda d: (_slept.append(d), _t.__setitem__(0, _t[0] + d)))
 B1 = BM.busy()
-# ip4-input's 500 vectors at 800 clocks rather than 200: 300000 more in the
-# graph, out of 300000 more node time - all of it.
-check(_slept == [1.0] and B1 == {0: (1.0, 1000), 1: (0.0, 1000)},
+# 500 more vectors through ip4-input at 200 clocks and ip4-drop at 100 is
+# 150000 in the graph; 1000 more polls at 200 clocks a poll is 200000 in the
+# polling: 150000 of 350000. Worker 1 polled nothing new.
+check(_slept == [1.0] and B1 == {0: (0.4286, 1000), 1: (0.0, 1000)},
       f"a first reading waits a window for the second: {B1} slept {_slept}")
 check(BM.main_loops == 423047.02 and BM.lcores == {"main": 12, 0: 1, 1: 2},
       f"#598: and keeps the main thread's own loops/sec, whether it polls, and each "
