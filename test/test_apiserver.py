@@ -573,7 +573,7 @@ class _InfoShell:
 _orig_ls = A.logging_state
 A.logging_state = lambda: []
 try:
-    _info = A.handle(_InfoShell(), "system_info", None)
+    _info = A.system_info(_InfoShell())
 finally:
     A.logging_state = _orig_ls
 check(_info["hostname"] == "edge1" and _info["cpu"] == "<show system cpu>\n"
@@ -587,6 +587,48 @@ try:
     check(False, "an unknown operation is refused")
 except ValueError:
     check(True, "an unknown operation is refused")
+
+# `show interface drops` through the API (#670): the screen's own report as
+# InterfaceDropsReport's fields. The figures are the first production box's of
+# 2026-12-14 (ens16.3002: 856016 drops, six reasons for 855983 of them).
+_IDR = {"interfaces": [
+    {"name": "ens16", "received": 58646859, "drops": 1231331, "own": 366820,
+     "reasons": [{"count": 174860, "label": "labelled frames", "verdict":
+                  "look", "node": "mpls-input"}],
+     "explained": 193128, "unexplained": 173692, "over": 0},
+    {"name": "ens16.3002", "received": 45753584, "drops": 856016,
+     "own": 856016, "reasons": [], "explained": 855983, "unexplained": 33,
+     "over": 0}],
+    "elsewhere": [{"count": 3, "label": "TTL ran out", "verdict": "expected",
+                   "node": "ip4-input"}]}
+_f = A.interface_drops_fields(_IDR)
+check(A.interface_drops_fields(None) is None,
+      "a dataplane that did not answer is None, and the rpc is UNAVAILABLE")
+check(_f["interfaces"][0] == {"name": "ens16", "received": 58646859,
+                              "drops": 1231331, "own_drops": 366820,
+                              "reasons": [{"node": "mpls-input", "label":
+                                           "labelled frames", "count": 174860,
+                                           "verdict": "look"}],
+                              "explained": 193128, "unexplained": 173692,
+                              "over": 0},
+      f"an interface's counter, its reasons and the remainder: {_f}")
+check(_f["interfaces"][1]["unexplained"] == 33
+      and _f["elsewhere"] == [{"node": "ip4-input", "label": "TTL ran out",
+                               "count": 3, "verdict": "expected"}],
+      "the 33 that no counter explains, and a reason tied to no interface")
+
+
+class _DropsSh:
+    def interface_drops_facts(self):
+        return _IDR
+
+    def show_interface_drops(self, args, facts=False):
+        print("  the screen", len(facts["interfaces"]))
+
+
+_got = A.interface_drops_read(_DropsSh())
+check(_got["facts"] is _IDR and _got["text"] == "  the screen 2\n",
+      f"the screen is drawn from the reading the fields come from: {_got}")
 
 print("=== Worker and Sessions: each account's own process ===")
 me = __import__("pwd").getpwuid(os.getuid()).pw_name

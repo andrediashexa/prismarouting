@@ -28315,10 +28315,11 @@ class Shell:
         for line in self.interface_notes(sorted(ifaces)):
             print(line)
 
-    def show_interface_drops(self, args):
+    def interface_drops_facts(self):
         """
-        `show interface drops` (#656): each interface that dropped a packet,
-        and the reasons that account for its counter.
+        `show interface drops` as data (#656, #670): dropshow.reconcile()'s
+        report, {"interfaces": [...], "elsewhere": [...]}, or None when the
+        dataplane cannot be read - `drops_refusal` says which.
 
         The dataplane is asked for `show interface` and `show errors`, and for
         `show interface features <name>` of each interface that dropped
@@ -28326,18 +28327,16 @@ class Shell:
         written. Nothing else is asked, so the screen costs a handful of
         dumps and no packet capture on a box that is carrying subscribers.
         """
-        if args:
-            self.err("show interface drops takes no argument")
-            return
+        self.drops_refusal = ""
         rc, out = self.dp.run("show interface")
         if rc != 0 or not out.strip():
-            self.err("cannot read the interfaces: the dataplane is not "
-                     "answering")
-            return
+            self.drops_refusal = ("cannot read the interfaces: the dataplane "
+                                  "is not answering")
+            return None
         rc, errors = self.dp.run("show errors")
         if rc != 0:
-            self.err("cannot read the dataplane's error counters")
-            return
+            self.drops_refusal = "cannot read the dataplane's error counters"
+            return None
         counters = routes.parse_interface_counters(out)
         direction = {}
         for name, c in counters.items():
@@ -28350,8 +28349,24 @@ class Shell:
                 direction[name] = "in2out"
             elif "bpa-out2in" in feat:
                 direction[name] = "out2in"
-        for line in dropshow.render(dropshow.reconcile(
-                counters, direction, dropshow.sum_errors(errors))):
+        return dropshow.reconcile(counters, direction,
+                                  dropshow.sum_errors(errors))
+
+    def show_interface_drops(self, args, facts=False):
+        """
+        `show interface drops` (#656): each interface that dropped a packet,
+        and the reasons that account for its counter. `facts` is a reading
+        already taken - None when it could not be - so the API's fields and
+        its screen are one (#670); False reads it here.
+        """
+        if args:
+            self.err("show interface drops takes no argument")
+            return
+        report = self.interface_drops_facts() if facts is False else facts
+        if report is None:
+            self.err(self.drops_refusal)
+            return
+        for line in dropshow.render(report):
             print(line)
 
     def tunnels_data(self, name=""):

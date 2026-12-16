@@ -863,6 +863,40 @@ def cgnat_memory_read(sh):
     return {"facts": f, "text": buf.getvalue()}
 
 
+def interface_drops_read(sh):
+    """
+    `show interface drops` in the worker (#670): Shell.interface_drops_facts()
+    and the screen drawn from that one reading, so the fields add up to the
+    figures the screen prints.
+    """
+    f = sh.interface_drops_facts()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        sh.show_interface_drops([], facts=f)
+    return {"facts": f, "text": buf.getvalue()}
+
+
+def interface_drops_fields(facts):
+    """
+    InterfaceDropsReport's fields from Shell.interface_drops_facts(); None
+    stays None. A reason is the screen's own row: the node that counted it,
+    the words the screen prints for it, the count summed across workers, and
+    whether the screen calls it `expected` or something to `look` at.
+    """
+    if facts is None:
+        return None
+
+    keys = ("node", "label", "count", "verdict")
+    return {"interfaces": [{"name": i["name"], "received": i["received"],
+                            "drops": i["drops"], "own_drops": i["own"],
+                            "reasons": [{k: r[k] for k in keys} for r in i["reasons"]],
+                            "explained": i["explained"],
+                            "unexplained": i["unexplained"],
+                            "over": i["over"]} for i in facts["interfaces"]],
+            "elsewhere": [{k: r[k] for k in keys}
+                          for r in facts["elsewhere"]]}
+
+
 def memory_fields(facts):
     """CgnatMemory's fields from Shell.cgnat_memory_facts(); None stays None."""
     if facts is None:
@@ -1445,6 +1479,9 @@ READERS = {
     # them; `a` is {"kind": ..., "args": {...}}.
     "cgnat": lambda sh, a: cgnat_read(sh, a["kind"], a.get("args")),
     "cgnat_memory": lambda sh, a: cgnat_memory_read(sh),
+    # `show interface drops` (#670): the counter, its reasons and what no
+    # counter explains, per interface.
+    "interface_drops": lambda sh, a: interface_drops_read(sh),
     "ha": lambda sh, a: ha_read(sh, (a or {}).get("path")),
     # #558, phase 7: the rest of the screens, each drawn from the facts the
     # rpc carries, or (show logging, FRR's own screen) read from its text.
@@ -4592,6 +4629,22 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
             if f is None:
                 context.abort(grpc.StatusCode.UNAVAILABLE, got["text"].strip())
             return pb.CgnatMemory(text=got["text"], **f)
+
+        # not a unit: an rpc, driven by lab/api-grpc.sh; interface_drops_fields()
+        # is what it does, and is tested.
+        def GetInterfaceDrops(self, req, context):
+            got = self._ask(context, "interface_drops")
+            f = interface_drops_fields(got["facts"])
+            if f is None:
+                context.abort(grpc.StatusCode.UNAVAILABLE, got["text"].strip())
+            out = pb.InterfaceDropsReport(text=got["text"])
+            for i in f["interfaces"]:
+                reasons = i.pop("reasons")
+                out.interfaces.add(
+                    reasons=[pb.InterfaceDropReason(**r) for r in reasons], **i)
+            out.elsewhere.extend(pb.InterfaceDropReason(**r)
+                                 for r in f["elsewhere"])
+            return out
 
         # not a unit: an rpc, driven by lab/api-grpc.sh.
         def ListBlocks(self, req, context):

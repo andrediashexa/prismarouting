@@ -5924,6 +5924,34 @@ check(rows_of(o.getvalue()) == ["error: cannot read the dataplane's error "
       f"an unreadable error table is said: {o.getvalue()!r}")
 ok("threads summed, the parent's own drops, and a gap said as a number")
 
+# THE FACTS AND THE SCREEN ARE ONE READING (#670): interface_drops_facts() is
+# what the API's fields come from, and a screen drawn from it prints the same.
+_facts = shell(dp=Dp({"show interface": DROPS_IF, "show errors": DROPS_ERR,
+                      "show interface features ens16.3002": "bpa-out2in\n",
+                      "show interface features ens16": "ip4-unicast\n"})
+               ).interface_drops_facts()
+_by = {i["name"]: i for i in _facts["interfaces"]}
+check(_by["ens16.3002"]["drops"] == 100 and _by["ens16.3002"]["explained"] == 100
+      and _by["ens16"]["own"] == 200 and _by["ens16"]["explained"] == 150
+      and _by["ens16"]["unexplained"] == 50,
+      f"the facts hold the figures the screen prints: {_by!r}")
+with spoken() as o:
+    sh.show_interface_drops([], facts=_facts)
+with spoken() as o2:
+    sh.show_interface_drops([])
+check(o.getvalue() == o2.getvalue(),
+      "a screen drawn from a reading already taken is the screen")
+_dead = shell(dp=Dp({"show interface": (1, "")}))
+check(_dead.interface_drops_facts() is None
+      and "dataplane is not answering" in _dead.drops_refusal,
+      "a dataplane that does not answer is None, and says why")
+with spoken() as o:
+    _dead.show_interface_drops([], facts=None)
+check(rows_of(o.getvalue()) == ["error: cannot read the interfaces: the "
+                                "dataplane is not answering"],
+      "and a None reading is the refusal, not an empty screen")
+ok("show interface drops as facts, and a screen drawn from them")
+
 print("\n=== interface_block, and show running-config interface (#657) ===")
 # Mutation shown red: `line.split()[:2] == ["interface", name]` - a prefix
 # match, so `ens16` also prints ens16.3002's block.

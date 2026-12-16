@@ -191,7 +191,7 @@ screen as text, for a console.
 | `show interface utilization count <count>` | typed | TelemetryService.Subscribe / GetHistory | every account | rates from the counter stream |
 | `show interface utilization <interface>` | typed | TelemetryService.Subscribe / GetHistory | every account | rates from the counter stream |
 | `show interface transceiver` | typed | OperationalService.ListTransceivers | every account | and `show interface <name> transceiver` by its names (#590) |
-| `show interface drops` | typed | OperationalService.ListInterfaces | every account |  |
+| `show interface drops` | typed | OperationalService.GetInterfaceDrops | every account | #670 |
 | `show interface <interface>` | typed | OperationalService.ListInterfaces | every account |  |
 | `show hardware` | typed | OperationalService.GetHardware | every account |  |
 | `show version` | typed | OperationalService.GetVersion | every account |  |
