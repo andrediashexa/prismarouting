@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.158.6 - `save` no longer warns after a commit
+
+### Added
+
+### Fixed
+
 - **`save` in configuration mode no longer warns "not committed" right after a
   commit**
   ([#662](https://github.com/andrediashexa/hexarouting/issues/662)).
