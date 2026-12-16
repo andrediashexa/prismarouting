@@ -79,6 +79,21 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`save` in configuration mode no longer warns "not committed" right after a
+  commit**
+  ([#662](https://github.com/andrediashexa/hexarouting/issues/662)).
+  #658 let `save` be typed at every level and made it warn when the candidate
+  held changes that were not in effect. It compared the candidate's text with
+  the running text, which never agree again after FRR merges a typed statement
+  into a block it already had, so an operator who typed `commit` and then `save`
+  was told the change just applied was not. It asks `unapplied()` now, the
+  question `exit` and `commit` already ask (#648). Found by the test #658 left
+  open, `save` inside `interface` typed in a real terminal, which `lab/commit.sh`
+  now runs under a pty: `?` lists `commit`, `rollback` and `save`, TAB completes
+  `save`, `save ?` says Enter runs it, the uncommitted edit is not what reaches
+  the disk, and the committed one is. (#658 asked `save ?` for `<cr>`; the box's
+  own word is `<Enter>`.)
+
 ## 0.158.5 - What is left to hand out: free blocks and free ports, per pool and per worker
 
 ### Added
