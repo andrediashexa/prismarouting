@@ -95,14 +95,18 @@ check(idle[0]["vectors_per_call"] == 1.0 and idle[0]["pps"] == 290,
       "not 0.00 (the first version's reading of the production box)")
 
 print("=== a worker at 60% busy: a floor ===")
-# worker 0: 600 packets a second at 60% busy of its node time.
-b2 = runtime((1000000, 1000, 1000, 100.0, 40.0))
-a2 = runtime((1000000 + 100, 6000, 6000, 100.0, 40.0))
-# 5000 more packets: 5e5 clocks in the graph, 2e5 in the input node, 2e4
-# of empty polls (100 calls x 200) -> 5e5 / 7.2e5 = 69%
+# worker 0: 500 packets a second, about 70% of its node time in the graph.
+# The input node's column is its clocks over the packets it took, the empty
+# polls included (VPP prints it so: 5.7e5 on the production box), so here 3e5
+# a packet is 1800 clocks a poll over a million polls (#664: the window is
+# priced at the average, not rebuilt from two rounded totals).
+b2 = runtime((1000000, 1000, 1000, 100.0, 3.0e5))
+a2 = runtime((1000000 + 100, 6000, 6000, 100.0, 3.0e5))
+# 5000 more packets: 5e5 clocks in the graph; 100 more polls at 1800 in the
+# input node, 100 more at 200 in the TAP's: 2e5 more -> 5e5 / 7e5 = 71%
 w2 = L.workers(b2, a2, 10.0)
 check(w2[0]["pps"] == 500, "500 packets a second")
-check(0.65 < w2[0]["busy"] < 0.75, "its busy ratio is active over all, ~69%")
+check(0.65 < w2[0]["busy"] < 0.75, "its busy ratio is active over all, ~71%")
 h2 = L.headroom(w2)
 check(h2["floor"] == int(500 / w2[0]["busy"]) and h2["floor"] >= 500,
       "the floor is pps over busy, and never below what it carries")

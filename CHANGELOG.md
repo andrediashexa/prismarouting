@@ -21,7 +21,28 @@ to drift from.
 
 **Renaming `## Unreleased` to a version MUST leave an empty `## Unreleased`
 above it.** Without one, a branch cut before the rename has nowhere to put its
-entry: git no longer finds that heading, anchors on the `### Fixed` of the
+entry: git no longer finds that heading, anchors on the `### Fixed`
+- **A worker's busy ratio is no longer 0% or 100% by rounding**
+  ([#664](https://github.com/andrediashexa/hexarouting/issues/664)).
+  `show system load`, `show system cpu cores` and the API's busy meter all
+  read the ratio of the graph's clocks to every node's from two `show runtime`
+  readings, and rebuilt each reading's clocks as the Packet-Clocks column times
+  a count that has grown since boot. The column is printed to three digits. Six
+  and a half hours in, the polling node holds 1.9e13 clocks, three digits of
+  that is 2e10, and a five-second window holds 1e10, so the difference came out
+  between -2.2e10 and +1.9e10: a loaded worker read 0.0% (77 of 175 readings on
+  the production box) and, now and then, a worker that was not busy read a
+  clamped 100.0% and was named as the box's limit. It is priced from the
+  integers `show runtime` prints exactly - the window's calls and vectors - at
+  each node's cost a vector or a poll, which moves slowly, so it cannot go
+  negative or past 1, and a counter that went back (`clear runtime`) is counted
+  from the second reading alone. Measured on the box: the same two readings that
+  gave 0.0% for four workers now give 4% to 11%, and the two real 100% readings
+  kept for the test give 4% to 23%, in the order of the packets each worker
+  carried. The busy ratio is a share of node time, not of the CPU: it still
+  leaves out the receive in the input node, and a worker that is handed packets
+  by another reads above what its own receive alone would say.
+ of the
 
 * **The RFC timeout floors are written down three times and nothing compared
   them.** The X-macro in `src/plugins/bpa/bpa_pool.h` is what the dataplane
