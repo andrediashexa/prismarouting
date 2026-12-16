@@ -123,6 +123,16 @@ VTY's refusal in the VTY's words and a change made through the API is in
 | | `Upgrade`, `GetUpgradeStatus` | `system upgrade <version>` as a stream of phases, ending before the API restarts; the last run read back after it |
 | grpc.health.v1.Health | `Check`, `Watch` | `SERVING` for `""` and each prisma.v1 service; `NOT_SERVING` for `OperationalService` and `TelemetryService` while the dataplane's statistics segment does not answer; `prisma.v1.LogExport`, the log export (#555): `NOT_SERVING` while a configured stream is stalled (see [The log export](#the-log-export)); `prisma.v1.Configuration` (#575): `NOT_SERVING` while statements of the saved file wait for a card the box did not have at boot (`GetPendingConfiguration` says which); `NOT_FOUND` for a service not served |
 
+What `GetSystem` costs (#669). Measured on the first production box, 0.158.6,
+in the account's own process: the nine questions it used to ask one at a time took
+0.96 s, of which 0.86 s was the running configuration read twice for the
+management state, and they take 0.20 s asked in one block; the busy ratios'
+`show runtime` reading is 0.06 s more. A client SHOULD poll it no oftener than
+every 5 s, which is what prisma-web does. A second client arriving inside the
+meter's one-second window is answered with the reading just taken and no longer
+waits for the window to end, which is where up to a second of the 0.4 to 1.5 s a
+monitoring client measured went when two clients were reading one box.
+
 `GetSystem` also carries, since #533, the host's RAM as numbers
 (`memory_total_bytes`, `memory_used_bytes` - MemTotal less MemAvailable, so the
 dataplane's hugepages count as used - and `memory_hugepages_bytes`) and a

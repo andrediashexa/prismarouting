@@ -448,6 +448,29 @@ def screen(sh, command):
     return buf.getvalue()
 
 
+def system_info(sh):
+    """
+    Everything GetSystem asks the account's Shell, answered in ONE block (#669).
+
+    GetSystem asked nine questions one at a time, and each question that needs
+    the running configuration read it afresh: `show system management` and the
+    management state both did, 0.32 s each on the production box, which is 0.86
+    of the 0.96 s the nine took in all. Inside one reads_cached() block the
+    second reading is the first's copy (#529), so the answer costs one.
+    """
+    with sh.reads_cached():
+        return {"hostname": sh.sys.read_hostname(),
+                "cpu": screen(sh, "show system cpu"),
+                "memory": screen(sh, "show system memory"),
+                "hardware": screen(sh, "show system hardware"),
+                "drivers": sh.driver_facts(),
+                "logging_text": screen(sh, "show system logging"),
+                "management_text": screen(sh, "show system management"),
+                "management": sh.management_state(),
+                "logging_state": logging_state(),
+                "uptime": sh.uptime_facts()}
+
+
 def parse_version(text):
     """VersionInfo's fields out of `show version`'s screen."""
     out = {"release": "", "plugin_build": "", "vpp_version": "",
@@ -1405,6 +1428,8 @@ READERS = {
     # The remote syslog destinations and the watcher's word on each (#588
     # phase 3), as `show system logging` reads them.
     "logging_state": lambda sh, a: logging_state(),
+    # What GetSystem asks, in one block (#669).
+    "system_info": lambda sh, a: system_info(sh),
     # Management in its own VRF (#580), as `show system management` reads it.
     "management": lambda sh, a: sh.management_state(),
     # Routing policy (#538): what `show policy`, `show policy <name>` and
@@ -3048,13 +3073,27 @@ class BusyMeter:
         self.main_loops = None
         # Each thread's CPU, from the same reading's headers (#598).
         self.lcores = {}
+        # What the last reading said, for a caller that arrives inside its
+        # window (#669).
+        self.last = None
 
     def busy(self):
-        """{worker: (busy ratio, window in ms)}; {} when there is no reading."""
+        """
+        {worker: (busy ratio, window in ms)}; {} when there is no reading.
+
+        A CALLER INSIDE THE LAST READING'S WINDOW IS GIVEN ITS ANSWER AND NOT
+        MADE TO WAIT (#669). It used to sleep out the rest of the window, up to
+        BUSY_WINDOW, so a second client polling a box that another one was
+        already polling had GetSystem held for a second it did not need: that
+        is the 0.4 to 1.5 s prisma-web measured, with two clients on the box.
+        Only the very first reading has nothing to answer with and waits.
+        """
         with self.lock:
-            if self.prev is None or self.clock() - self.prev[0] < BUSY_WINDOW:
-                if self.prev is None:
-                    self.prev = (self.clock(), runtime_clocks(self.read()))
+            if self.prev is not None and self.last is not None \
+                    and self.clock() - self.prev[0] < BUSY_WINDOW:
+                return dict(self.last)
+            if self.prev is None:
+                self.prev = (self.clock(), runtime_clocks(self.read()))
                 self.sleep(max(0.0, BUSY_WINDOW - (self.clock() - self.prev[0])))
             text = self.read()
             now = (self.clock(), runtime_clocks(text))
@@ -3063,7 +3102,9 @@ class BusyMeter:
                                or {}).get("loops_hdr")
             self.lcores = tuneadvice.runtime_lcores(text)
         ms = int((now[0] - before[0]) * 1000)
-        return {w: (r, ms) for w, r in busy_between(before[1], now[1]).items()}
+        self.last = {w: (r, ms)
+                     for w, r in busy_between(before[1], now[1]).items()}
+        return dict(self.last)
 
 
 def worker_load(stats, worker_cpus="", busy=None):
@@ -4262,15 +4303,13 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
 
         # not a unit: an rpc, driven by lab/api-grpc.sh.
         def GetSystem(self, req, context):
-            cpu = self._ask(context, "screen", "show system cpu")
-            mem = self._ask(context, "screen", "show system memory")
-            hw = self._ask(context, "screen", "show system hardware")
-            drv = self._ask(context, "drivers")
-            lg_text = self._ask(context, "screen", "show system logging")
-            mg_text = self._ask(context, "screen", "show system management")
-            mg = pb.ManagementState(**self._ask(context, "management"))
+            info = self._ask(context, "system_info")
+            cpu, mem, hw = info["cpu"], info["memory"], info["hardware"]
+            drv = info["drivers"]
+            lg_text, mg_text = info["logging_text"], info["management_text"]
+            mg = pb.ManagementState(**info["management"])
             lg = []
-            for f in self._ask(context, "logging_state"):
+            for f in info["logging_state"]:
                 last = f.pop("last_sent")
                 m = pb.LoggingDestinationState(
                     destination=pb.LoggingDestination(**f.pop("destination")),
@@ -4303,7 +4342,7 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
             extra = {}
             if at is not None:
                 extra["cpu_usage_at"] = ts(at)
-            return pb.SystemInfo(hostname=self._ask(context, "hostname"),
+            return pb.SystemInfo(hostname=info["hostname"],
                                  cpu_topology=cpu_topology_pb(
                                      pb, cores["facts"]["topology"]),
                                  cpu_usage=[pb.CpuUsage(**r) for r in rows],
@@ -4321,7 +4360,7 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                                  hugepages=pages,
                                  worker_load=[pb.WorkerLoad(**w) for w in load],
                                  **memory_of(),
-                                 **uptime_fields(self._ask(context, "uptime"), ts),
+                                 **uptime_fields(info["uptime"], ts),
                                  **c)
 
         # not a unit: an rpc, driven by lab/api-grpc.sh.
