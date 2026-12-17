@@ -160,6 +160,7 @@ nat
    exit
   exit
  exit
+! interfaces
 interface enp1s0
  cgnat inside
  exit
