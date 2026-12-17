@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1064 |
+| typed | 1068 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -203,6 +203,7 @@ screen as text, for a console.
 | `show quality` | typed | OperationalService.ListTunnels | every account | #630 |
 | `show traffic-steering` | typed | OperationalService.ListSteeringRules | every account | #642 |
 | `show ipsec pki` | typed | OperationalService.ListIpsecPki | every account | never a key (#628) |
+| `show schedule` | typed | OperationalService.GetSchedule | every account | the commit and the reboot the box will carry out, and when (#666) |
 | `show policy [<policy> \| route <prefix>]` | typed | OperationalService.ListPolicies / GetPolicyCounters / TestPolicy | every account |  |
 | `show system cpu [cores]` | typed | OperationalService.GetSystem | every account | worker_load per worker; `cores`: cpu_topology, cpu_usage per CPU and cpu_cores_text, GetHistory cpus (#598) |
 | `show system memory` | typed | OperationalService.GetSystem | every account | memory_total/used/hugepages bytes |
@@ -222,10 +223,12 @@ screen as text, for a console.
 | `clear ospf process` | typed | OperationalService.Clear | administrator | a ClearRequest target per clear; delivered in 0.149.25 |
 | `clear ospf neighbor <A.B.C.D>` | typed | OperationalService.Clear | administrator | a ClearRequest target per clear; delivered in 0.149.25 |
 | `clear isis adjacency [<system-id>]` | typed | OperationalService.Clear | administrator | a ClearRequest target per clear; delivered in 0.149.25 |
+| `clear schedule commit` | typed | OperationalService.Clear | administrator | TARGET_SCHEDULE_COMMIT, _REBOOT and _ALL (#666) |
+| `clear schedule reboot` | typed | OperationalService.Clear | administrator | TARGET_SCHEDULE_COMMIT, _REBOOT and _ALL (#666) |
 | `clear configuration pending` | typed | OperationalService.Clear | administrator | a ClearRequest target per clear; delivered in 0.149.25 |
 | `rollback <0-19>` | typed | ConfigService.Rollback, then Commit | every account |  |
 | `save` | typed | ConfigService.Save | every account |  |
-| `system reboot` | typed | SystemService.Reboot | administrator | refused while unsaved or inside a confirm window unless force |
+| `system reboot [at <when>]` | typed | SystemService.Reboot | administrator | refused while unsaved or inside a confirm window unless force |
 | `system shutdown` | typed | SystemService.Shutdown | administrator | refused while unsaved or inside a confirm window unless force |
 | `system upgrade [<version>]` | typed | SystemService.Upgrade | administrator | a stream of UpgradeProgress, ending before the API restarts; GetUpgradeStatus after; delivered in 0.149.25 |
 | `system dataplane restart` | typed | SystemService.RestartDataplane | administrator | run on the host, detached; the reply when it finished |
@@ -305,6 +308,7 @@ Entered with `configure`; `EditRequest.path` = `[]`; changed by: administrator.
 | `commit cutoff` | typed | ConfigService.Commit (acknowledge_cutoff) |  |
 | `commit diverge` | typed | ConfigService.Commit (acknowledge_diverge) |  |
 | `commit confirmed <1-60> minutes` | typed | ConfigService.Commit (confirm) / Confirm / GetPendingConfirm | the window read back from the box (0.149.18) |
+| `commit at <when>` | typed | ConfigService.Commit (at) | the box applies the candidate at that moment by itself (#666) |
 | `commit comment <text>` | typed | ConfigService.Commit (comment) |  |
 | `rollback <0-19>` | typed | ConfigService.Rollback |  |
 | `exit` | n/a | - | the session's |

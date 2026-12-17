@@ -19,10 +19,31 @@ flowchart LR
 |---------|----------|--------------|
 | `commit` |          | applies the candidate |
 | `commit check` |          | validates without applying |
+
+### Scheduling: `commit at` and `system reboot at`
+
+Whoever schedules a change for 03:00 is asleep at 03:00, and the session that typed it is long gone. So the **box** carries it out, not the session: the schedule is a file, and a system unit polls it every 15 seconds. Logging out cancels nothing.
+
+| Typed | What the box does |
+|-------|-------------------|
+| `commit at 03:00` | validates the candidate now and applies it at 03:00 - today if that is still ahead, otherwise tomorrow |
+| `commit at tomorrow 03:00` | the same, the next day (also `today`, an English weekday, or `2026-12-20 03:00`) |
+| `system reboot at 04:30` | restarts the box then; sessions end and it comes back by itself |
+| `show schedule` | what is scheduled, when, and by whom |
+| `clear schedule [commit \| reboot]` | cancels one, or both |
+
+The time is the box's clock. From one minute to 30 days ahead is accepted; beyond that the box refuses, so a forgotten schedule does not wait forever.
+
+**A `commit at` is only carried out on a box that did not change.** It records the running configuration the candidate was written against. At the moment, if the running configuration is another one, somebody changed the box in between and applying the old candidate would undo their work: the box **refuses**, records why in the event history, and clears the schedule.
+
+**A box that was off at the moment does not catch up.** Past 10 minutes the action is dropped and the event says so: a reboot scheduled for 03:00 that finds the box coming up at 09:00 is the reboot it has just done.
+
+There is one `commit at` and one `system reboot at` at a time; scheduling again replaces the earlier one. Every schedule, execution, refusal and cancellation goes to the event history.
 | `commit remap` |          | applies a change that moves existing subscribers to new public addresses and blocks |
 | `commit cutoff` |          | applies a change that stops advertising the prefix this session arrived through |
 | `commit diverge` |          | applies a change that maps subscribers differently from the peer this box shares a service address with |
 | `commit confirmed [<1-60>]` | minutes; with no number, 10 | applies, and undoes itself unless it is confirmed |
+| `commit at <when>` | `03:00`, `tomorrow 03:00`, a weekday, `YYYY-MM-DD HH:MM` or `in <n> minutes\|hours` | the box itself applies the candidate at that moment; nothing is applied now |
 | `commit comment <text>` | free text; surrounding quotes are removed | records a note with this commit, which `show rollback` shows beside the revision |
 
 `commit` works at any level of configuration mode — inside `nat`, `cgnat`, a pool, an account, a routing block — and after it you stay at the level you were at. In operational mode it is refused: enter with `configure` first.

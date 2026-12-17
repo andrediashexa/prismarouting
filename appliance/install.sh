@@ -446,6 +446,7 @@ say "systemd"
 for u in prisma-routing.service prisma-routing-tune.service prisma-routing-selftest.service \
          prisma-routing-installer.service prisma-routing-confirm.service \
          prisma-routing-confirm.timer prisma-routing-containers.service \
+         prisma-routing-schedule.service prisma-routing-schedule.timer \
          prisma-routing-card-watch.service prisma-routing-card-watch.timer \
          prisma-routing-backplane.service prisma-routing-hot-card@.service \
          prisma-routing-doors.service prisma-routing-power-button.service \
@@ -840,7 +841,8 @@ if [ -z "$DESTDIR" ] && systemctl --version >/dev/null 2>&1 \
   udevadm control --reload >/dev/null 2>&1 || true
   systemctl enable prisma-routing-tune.service prisma-routing.service \
     prisma-routing-selftest.service prisma-routing-installer.service \
-    prisma-routing-confirm.timer prisma-routing-backplane.service \
+    prisma-routing-confirm.timer prisma-routing-schedule.timer \
+    prisma-routing-backplane.service \
     prisma-routing-doors.service prisma-routing-power-button.service \
     prisma-routing-api-config.service prisma-routing-leaks.service \
     prisma-routing-events-watch.service
@@ -907,6 +909,9 @@ else
   install -d -m 0755 "$DESTDIR/etc/systemd/system/timers.target.wants"
   ln -sf "/lib/systemd/system/prisma-routing-confirm.timer" \
     "$DESTDIR/etc/systemd/system/timers.target.wants/prisma-routing-confirm.timer"
+  # The schedule's (#666), wanted by the same target for the same reason.
+  ln -sf "/lib/systemd/system/prisma-routing-schedule.timer" \
+    "$DESTDIR/etc/systemd/system/timers.target.wants/prisma-routing-schedule.timer"
   # The card watcher's timer, with the unit it belongs to: on a box running
   # the containers, nothing else notices a dataplane that Docker gave up on,
   # and the card stays bound to DPDK with no interface at all (#379).

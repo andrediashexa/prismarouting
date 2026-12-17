@@ -19,10 +19,31 @@ flowchart LR
 |---------|-----------|----------|
 | `commit` |           | aplica la candidata |
 | `commit check` |           | valida sin aplicar |
+
+### Programar: `commit at` y `system reboot at`
+
+Quien programa un cambio para las 03:00 está durmiendo a las 03:00, y la sesión que lo tecleó ya terminó. Por eso lo cumple la **caja**, no la sesión: la programación es un archivo, y una unidad del sistema lo consulta cada 15 segundos. Salir del VTY no cancela nada.
+
+| Tecleado | Lo que hace la caja |
+|----------|---------------------|
+| `commit at 03:00` | valida la candidata ahora y la aplica a las 03:00 - hoy si todavía no pasó, si no mañana |
+| `commit at tomorrow 03:00` | lo mismo, al día siguiente (también `today`, un día de la semana en inglés o `2026-12-20 03:00`) |
+| `system reboot at 04:30` | reinicia la caja en ese momento; las sesiones terminan y vuelve sola |
+| `show schedule` | lo que está programado, cuándo y por quién |
+| `clear schedule [commit \| reboot]` | cancela uno, o los dos |
+
+La hora es la del reloj de la caja. Se acepta desde 1 minuto hasta 30 días por delante; más allá la caja rechaza, para que una programación olvidada no espere para siempre.
+
+**Un `commit at` solo se cumple en una caja que no cambió.** Guarda la configuración en vigor contra la que se escribió la candidata. En el momento fijado, si la configuración en vigor es otra, alguien tocó la caja entretanto y aplicar la candidata vieja desharía su trabajo: la caja **rechaza**, registra el motivo en el historial de eventos y borra la programación.
+
+**Una caja apagada en el momento fijado no "recupera el atraso".** Pasados 10 minutos la acción se descarta y el evento lo dice: un reinicio fijado para las 03:00 que encuentra la caja arrancando a las 09:00 es el reinicio que acaba de hacer.
+
+Hay un `commit at` y un `system reboot at` a la vez; programar de nuevo reemplaza el anterior. Toda programación, ejecución, rechazo y cancelación va al historial de eventos.
 | `commit remap` |           | aplica un cambio que mueve suscriptores existentes a nuevas direcciones públicas y bloques |
 | `commit cutoff` |           | aplica un cambio que deja de anunciar el prefijo por donde llegó esta sesión |
 | `commit diverge` |           | aplica un cambio que mapea suscriptores de forma diferente al par con quien este equipo comparte una dirección de servicio |
 | `commit confirmed [<1-60>]` | minutos; sin número, 10 | aplica, y se deshace solo a menos que se confirme |
+| `commit at <cuándo>` | `03:00`, `tomorrow 03:00`, un día de la semana, `AAAA-MM-DD HH:MM` o `in <n> minutes\|hours` | la propia caja aplica la candidata en ese momento; ahora no se aplica nada |
 | `commit comment <texto>` | texto libre; las comillas alrededor se eliminan | registra una nota junto con este commit, que `show rollback` muestra al lado de la revisión |
 
 `commit` funciona en cualquier nivel del modo de configuración — dentro de `nat`, de `cgnat`, de un pool, de una cuenta, de un bloque de enrutamiento — y después de él usted sigue en el nivel en que estaba. En el modo operacional se rechaza: entre con `configure` antes.
