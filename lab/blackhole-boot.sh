@@ -1,5 +1,6 @@
 #!/bin/sh
 # A blackhole the kernel already holds when the dataplane starts is in VPP's FIB as drop (#667).
+# NO-OFF-RUN: it asserts what the product does with the daemon running; there is no switch to turn the fix off.
 #
 # On the first production box a `next-hop blackhole` loaded at boot was `absent`
 # from VPP while three added later, live, were `drop`; after the dataplane
@@ -7,6 +8,7 @@
 # them. A packet for a pool address that is not a session then follows the
 # default route instead of being dropped.
 #
+# With the daemon appliance/prisma-routing-leaks running, as the box has it.
 # Three moments, each compared against `ip route` and `vppctl show ip fib`:
 #   1. the route is in the kernel BEFORE VPP starts, then the first pair exists
 #   2. a route is added live, after the pair
@@ -28,6 +30,11 @@ AGAIN=192.0.2.128/28
 ip link add veth-out type veth peer name veth-vpp 2>/dev/null
 ip link set veth-out up; ip link set veth-vpp up
 ip addr add 10.0.0.2/24 dev veth-out 2>/dev/null
+
+# The daemon that closes the gap (#667). It is started after the first look
+# below, so the log says what linux-nl alone did and then what the product does.
+export PRISMA_LEAKS_STATE=/tmp/leaks-state PRISMA_LEAKS_TICK=1
+rm -f $PRISMA_LEAKS_STATE
 
 # 1. in the kernel before the dataplane exists, as the saved file's route is
 # after a reboot and as zebra leaves it after a dataplane restart.
@@ -61,12 +68,20 @@ fib() {
 start_vpp
 echo "=========== 1. in the kernel before VPP started ==========="
 ip route show $BOOT | sed 's/^/  kernel: /'
+echo "  linux-nl alone, before the daemon: $(fib $BOOT)   (information, not a check)"
+python3 /src/appliance/prisma-routing-leaks > /tmp/leaks.log 2>&1 &
+LEAKS_PID=$!
+wait_fib() {  # prefix: up to 15 s for the daemon's tick
+  _n=0
+  until [ "$(fib $1)" = drop ] || [ "$_n" -ge 15 ]; do sleep 1; _n=$((_n+1)); done
+}
+wait_fib $BOOT
 vppctl show ip fib $BOOT | head -6 | sed 's/^/  vpp: /'
 F1=$(fib $BOOT)
 
 echo "=========== 2. added live, after the pair ==========="
 ip route add blackhole $LIVE proto static metric 20
-sleep 2
+wait_fib $LIVE
 vppctl show ip fib $LIVE | head -6 | sed 's/^/  vpp: /'
 F2=$(fib $LIVE)
 
@@ -75,6 +90,7 @@ ip route add blackhole $AGAIN proto static metric 20
 kill -9 "$VPP_PID"; wait "$VPP_PID" 2>/dev/null; rm -f /run/vpp/*.sock; sleep 3
 ip link set veth-vpp up 2>/dev/null
 start_vpp
+for p in $BOOT $LIVE $AGAIN; do wait_fib $p; done
 for p in $BOOT $LIVE $AGAIN; do
   ip route show $p | sed 's/^/  kernel: /'
   vppctl show ip fib $p | head -4 | sed 's/^/  vpp: /'
@@ -88,4 +104,6 @@ expect_in "a blackhole added live after the pair is drop in VPP" "drop" "$F2"
 expect_in "after a dataplane restart the boot-time blackhole is drop again" "drop" "$F3B"
 expect_in "and the one that was added live" "drop" "$F3L"
 expect_in "and the one added just before the restart" "drop" "$F3A"
+echo "  the daemon said:"; sed 's/^/    /' /tmp/leaks.log | head -8
+kill "$LEAKS_PID" 2>/dev/null
 verdict
