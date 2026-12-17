@@ -6,8 +6,11 @@
 //! semantics of Python's builtins that those modules rely on.
 
 pub mod cgnatshow;
+pub mod cpuview;
 pub mod dropshow;
+pub mod loadview;
 pub mod opshow;
 pub mod pyval;
 pub mod system;
+pub mod tuneadvice;
 pub mod wgkeys;
