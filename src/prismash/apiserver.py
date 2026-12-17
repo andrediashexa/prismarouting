@@ -5630,6 +5630,9 @@ def main(argv):
             to it goes: every rpc opens one and none closed it (#673), and 30
             seconds after a start the process held 13 of them."""
 
+            # not a unit: it runs when the interpreter drops a real VPPStats,
+            # which needs a dataplane's segment; close_stats() is what it
+            # calls and test/test_apiserver.py holds it (#673).
             def __del__(self):
                 close_stats(self)
 
