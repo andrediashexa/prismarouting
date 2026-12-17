@@ -159,6 +159,18 @@ read, and notes. "PR-MIB" is the product's own MIB (see *The product's MIB*).
 | the handoff | PR-MIB packets handed to another worker vs already on the owner, per worker | the bpa errors | on virtio this was 100% until #487; on a physical card it is what #29 is about |
 | dataplane restarts | PR-MIB restarts, last reason; `sysUpTime` of the dataplane apart from the box's | the container's state | a dataplane that restarts is a CGNAT that drops every session |
 
+The worker load alarm ([#660](https://github.com/andrediashexa/hexarouting/issues/660))
+is a ratio, not a busy share. A polling worker reads 100% of its core whatever
+it carries, and its packets a second over its busy ratio is a floor that sits
+a factor of 12 to 30 below what it forwards flat out (`docs/architecture.md`,
+"The forwarding ceiling of a worker"). So the **warning** is the busiest
+worker's packets a second above 70% of that worker's ceiling at the frame size
+the box carries, and the **critical** is 90%. The starting ceiling is the bench
+reference `show system load` prints (808 thousand a second at 1500 bytes);
+a box measured on its own VM replaces it, since a card, a hypervisor and a VM's
+hyperthreads carry less than the bench does. 70% is a proposal, to be argued
+with the numbers a production box gives it.
+
 ### 5. IP and routing
 
 | What | MIB / objects | Source | Notes |
