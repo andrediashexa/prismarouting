@@ -38,6 +38,16 @@ WIDTH = 79
 #: under load, and the quotient would be a number with no meaning.
 MIN_BUSY = 0.05
 
+#: What one worker forwards flat out through the CGNAT's graph, in thousands of
+#: packets a second, by frame size - the lower of the two directions, with
+#: seven workers so that the handoff is in it (#660, docs/architecture.md, "The
+#: forwarding ceiling of a worker"). Measured by lab/ceiling.sh on one CPU, with
+#: the packet generator in place of the card: a REFERENCE for the bench's CPU,
+#: never a promise for this box, and the card, the hypervisor and a VM's
+#: hyperthreads are not in it. The live figure above is a floor; this is the
+#: other side of it.
+REFERENCE = ((1500, 808), (512, 1100), (64, 1513))
+
 #: The counters the dataplane prints on a card that lost something before the
 #: graph saw it: the card's ring was full, the buffer pool was empty, or a
 #: transmit failed.
@@ -160,6 +170,17 @@ def headroom(rows):
             "floor": floor}
 
 
+def reference_lines():
+    """
+    The two rows that say, beside the live figure, what the bench measured a
+    worker forwards at each frame size and where the number comes from.
+    """
+    sizes = ", ".join(f"{k} at {b} B" for b, k in REFERENCE)
+    return ["  bench reference: one worker flat out, graph only (lab/ceiling.sh), does",
+            f"    {sizes}, in kpps;",
+            "    a card, a VM and its hyperthreads carry less than this"]
+
+
 def facts(rt0, rt1, c0, c1, buffers_text, seconds):
     """The whole reading as data: what render() draws and tests assert."""
     rows = workers(rt0, rt1, seconds)
@@ -196,6 +217,7 @@ def render(f):
                    "(a floor: the cost")
         out.append("    of a packet falls as the vectors grow, so it "
                    "carries more than this)")
+    out.extend(reference_lines())
     if f["cards"]:
         out.append("cards that lost packets before the graph saw them")
         for c in f["cards"]:

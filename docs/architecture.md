@@ -932,6 +932,70 @@ wrong bitmap.
 It went unseen because every lab configured exactly one pool, where the key is
 unique by accident. `lab/two-pools.sh` is the one that does not.
 
+## The forwarding ceiling of a worker ([#660](https://github.com/andrediashexa/hexarouting/issues/660))
+
+`show system load` says how busy each worker is, and its headroom line is a
+**floor**: at one packet a call a packet costs 1,000 to 5,000 clocks, under
+load a few hundred, so packets a second over the busy ratio understates what a
+worker carries ([#659](https://github.com/andrediashexa/hexarouting/issues/659)).
+The number to divide by is measured once, here, and is a reference and not a
+promise.
+
+**How it was measured.** `lab/ceiling.sh`: the packet generator in place of the
+card, unthrottled, so every worker runs flat out at 256 packets a call; 64
+subscribers with a session already open (the path almost every packet takes);
+each direction at 64, 512 and 1500 byte frames; `show runtime` read over 5 s a
+cell. With more than one worker the subscribers are spread over them and the
+packets are injected on a worker other than the one that owns the subscriber
+five times in six, so the handoff is in the figure. Nothing was dropped by the
+handoff's queues and no reply lacked a session, in any cell.
+
+**On what.** Intel Xeon E5-2680 v4 at 2.40 GHz, a 16-vCPU guest (8 cores a
+socket, one thread each as the guest sees them) of a shared build host that
+was carrying about three other loads. The production box's CPU is different and
+its VM has four physical cores with their hyperthread siblings, so a card on it
+carries **less** than this and never more.
+
+| workers | direction | 64 B | 512 B | 1500 B |
+|---:|---|---:|---:|---:|
+| 1 | in2out | 2,782 | 1,462 | 972 |
+| 1 | out2in | 2,492 | 1,276 | 967 |
+| 4 | in2out | 1,423 | 1,074 | 769 |
+| 4 | out2in | 1,392 | 1,106 | 853 |
+| 7 | in2out | 1,550 | 1,100 | 808 |
+| 7 | out2in | 1,513 | 1,161 | 864 |
+
+Thousands of packets a second **a worker**, graph only. The same runs in
+clocks a packet through the whole graph, for one worker and for seven:
+
+| | 64 B | 512 B | 1500 B |
+|---|---:|---:|---:|
+| 1 worker, in2out | 734 | 1,074 | 1,301 |
+| 7 workers, in2out | 903 | 942 | 1,014 |
+| 1 worker, out2in | 842 | 1,272 | 1,317 |
+| 7 workers, out2in | 919 | 923 | 978 |
+
+**What it says.**
+
+* **The graph does not limit a 10G box.** Ten gigabits of the first production
+  box's downstream (frames of about 1,170 bytes) is about 1.1 million packets a
+  second; one worker carries 970 thousand at 1500 B alone and seven carry five
+  to six million. What limits such a box is the card, the hypervisor, the
+  siblings of a hyperthread and the NUMA node, none of which is in this figure.
+* **The floor was 12 to 30 times low.** The first production box's headroom line
+  read about 77 thousand packets a second a worker on 2026-12-17, at vectors of
+  1.4; the same worker, flat out, is 800 thousand to 1.5 million.
+* **The handoff costs a worker a share of its rate, not its ceiling.** At 64
+  bytes one worker alone does 2.8 million and a worker among seven does 1.55
+  million: the rest is the handoff plus seven workers sharing a guest's CPUs,
+  and this lab cannot tell the two apart. It is the figure to plan with, because
+  it is the one that has both.
+
+**What it does not say.** Anything about the card, the PCIe link, DPDK's ring,
+interrupts, or the cores a VM is given: that is what the affinity plan
+([#674](https://github.com/andrediashexa/hexarouting/issues/674)) and a run on
+the production VM's own shape are for.
+
 ## Memory
 
 | Structure | Sizing | Notes |

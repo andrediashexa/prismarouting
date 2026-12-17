@@ -162,4 +162,27 @@ print()
 if fail:
     print(f"{fail} FAILURES")
     sys.exit(1)
+print("=== the bench's reference stands beside the live figure (#660) ===")
+ref = L.reference_lines()
+check(all(len(x) <= 79 for x in ref) and "lab/ceiling.sh" in ref[0],
+      "the reference is three rows inside 79 columns, and names its source")
+rows = {"floor": L.render(L.facts(before, after, {}, {}, "", 10.0))}
+check(all(r in rows["floor"] for r in ref),
+      "the screen carries the reference under the headroom")
+none = L.render({"seconds": 5.0, "workers": [], "cards": [], "buffers": {},
+                 "headroom": None})
+check(not any("bench reference" in x for x in none),
+      "a dataplane with no workers prints no reference")
+# The numbers are the doc's: the lower direction of the seven-worker rows.
+doc = open(os.path.join(ROOT, "docs", "architecture.md")).read()
+seven = {}
+for line in doc.splitlines():
+    c = [x.strip() for x in line.strip("| ").split("|")]
+    if len(c) == 5 and c[0] == "7" and c[1] in ("in2out", "out2in"):
+        for size, v in zip((64, 512, 1500), c[2:]):
+            seven.setdefault(size, []).append(int(v.replace(",", "")))
+check({b: min(v) for b, v in seven.items()} == {b: k for b, k in L.REFERENCE},
+      "REFERENCE is the lower direction of the architecture document's "
+      f"seven-worker rows, {seven}")
+
 print("ALL TESTS PASSED")
