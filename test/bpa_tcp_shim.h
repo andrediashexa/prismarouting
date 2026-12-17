@@ -43,8 +43,11 @@ bpa_bswap32 (u32 v)
 #define clib_net_to_host_u32(x) bpa_bswap32 (x)
 #define clib_host_to_net_u32(x) bpa_bswap32 (x)
 
+/* As vppinfra/types.h defines it: a packed struct, so the load is one the
+ * compiler knows is unaligned. A cast to (type *) is a misaligned load, which
+ * UBSan rightly reports and VPP never does (#676). */
 #define clib_mem_unaligned(p, type)                                           \
-  (*((type *) __builtin_assume_aligned ((void *) (p), 1)))
+  (((struct __attribute__ ((packed)) { type _data; } *) (p))->_data)
 
 /* ------------------------------------------------------------ checksums */
 
