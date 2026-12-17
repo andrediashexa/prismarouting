@@ -207,6 +207,43 @@ hits** against all three instances above
 ([#430](https://github.com/andrediashexa/hexarouting/issues/430)). Watching
 the assertion go red is what catches it, which is what this section is for.
 
+### Fuzzing the plugin's parsers: `make fuzz`
+
+`make fuzz` builds a libFuzzer harness, with AddressSanitizer and
+UndefinedBehaviorSanitizer, over each parser in `src/plugins/bpa` that reads
+bytes nobody on this box controls and that already builds without VPP
+([#676](https://github.com/andrediashexa/prismarouting/issues/676)):
+
+| harness | reads | the input is |
+|---|---|---|
+| `test/fuzz/fuzz_l4.c` | `bpa_l4_read`, `bpa_l4_reass`, the MSS clamp, the TCP and UDP payload bounds | an IPv4 packet, with one control byte in front |
+| `test/fuzz/fuzz_sip.c` | `bpa_sip_parse`, the growth it plans, our Via | a UDP payload |
+| `test/fuzz/fuzz_rtsp.c` | `bpa_rtsp_client_port`, both directions | a TCP payload |
+| `test/fuzz/fuzz_ftp64.c` | the FTP ALG's NAT64 client and server readers | a TCP payload, one state byte in front |
+
+`make fuzz-run FUZZ_SECONDS=1800` runs each for that long and keeps any crash
+under `.build/fuzz-crash/`. It is **not** part of `make test`, and that is a
+decision: a fuzzer has no end, and a suite that stops when a clock runs out
+proves nothing about the inputs it did not reach. A crash it finds becomes a
+unit test in the parser's own `test/test_bpa_*.c`, which is what `make test`
+holds from then on.
+
+**Each harness models what VPP guarantees before the code runs**, and says
+which in its header: `fuzz_l4` accepts only what `ip4-input` lets through
+(version 4, a header of at least 20 bytes, a total length inside the buffer).
+A crash on a packet the box drops before the plugin sees it is not a crash a
+box can have, and a harness that reports one is noise.
+
+**What it cannot reach.** The translation nodes themselves (`VLIB_NODE_FN`)
+need VPP and are not in these harnesses. [#672](https://github.com/andrediashexa/hexarouting/issues/672)
+lived there: the parsers returned a null header correctly, and the node read
+through it. These harnesses do not find #672 and are not meant to. #676's
+second half drives the real node through VPP's packet generator.
+
+What the first runs found is on #676:
+[#690](https://github.com/andrediashexa/prismarouting/issues/690), found by
+`fuzz_l4` in its first run.
+
 ## Cutting a release
 
 ```sh

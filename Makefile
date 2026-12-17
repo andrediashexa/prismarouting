@@ -5,7 +5,7 @@ BUILD  := .build
 .PHONY: kernel test test-appliance test-iso test-install test-mirror iso \
         upgrade-artifact release-gate \
         hw-up hw-lab hw-vpp hw-down \
-        model vectors clean bench-dyn
+        model vectors clean bench-dyn fuzz fuzz-run
 
 test: vectors $(BUILD)/test_bpa $(BUILD)/test_bpa_ports $(BUILD)/test_bpa_rtsp \
       $(BUILD)/test_bpa_mss $(BUILD)/test_bpa_ftp $(BUILD)/test_bpa_ftp64 \
@@ -636,6 +636,37 @@ bench-dyn:
 	    $(BUILD)/bench-before/bpa_pool.c && \
 	  $(BUILD)/bench_bpa_dyn_before; fi
 	@$(BUILD)/bench_bpa_dyn
+
+# The plugin's parsers under libFuzzer, AddressSanitizer and UBSan (#676).
+# Not part of `make test`: a fuzzer has no end, and a suite that ends when a
+# clock runs out says nothing about the inputs it did not reach. `make fuzz`
+# builds them; `make fuzz-run` runs each for FUZZ_SECONDS over its corpus in
+# $(BUILD)/fuzz-corpus and keeps any crash there. Needs clang's libFuzzer.
+# test/fuzz/seeds/<harness> holds every crash found, reduced, under the issue
+# that tracks it; it is read as a second corpus, so a run starts from each of
+# them and a defect that comes back is the first thing reported.
+FUZZ_CC      ?= clang
+FUZZ_SECONDS ?= 60
+FUZZ_FLAGS   := -g -O1 -fsanitize=fuzzer,address,undefined \
+                -fno-sanitize-recover=undefined -DBPA_STANDALONE \
+                -I test -I src/plugins/bpa
+FUZZERS      := l4 sip rtsp ftp64
+
+fuzz: $(FUZZERS:%=$(BUILD)/fuzz_%)
+
+$(BUILD)/fuzz_%: test/fuzz/fuzz_%.c
+	@mkdir -p $(BUILD)
+	$(FUZZ_CC) $(FUZZ_FLAGS) -o $@ $<
+
+fuzz-run: fuzz
+	@for f in $(FUZZERS); do \
+	  mkdir -p $(BUILD)/fuzz-corpus/$$f $(BUILD)/fuzz-crash/$$f; \
+	  echo "=== fuzz_$$f, $(FUZZ_SECONDS) s"; \
+	  $(BUILD)/fuzz_$$f -max_total_time=$(FUZZ_SECONDS) \
+	    -artifact_prefix=$(BUILD)/fuzz-crash/$$f/ \
+	    $(BUILD)/fuzz-corpus/$$f $$(ls -d test/fuzz/seeds/$$f 2>/dev/null) \
+	    2>&1 | grep -E "ERROR|SUMMARY|DONE" ; \
+	done
 
 # Validates the reference model itself.
 model:
