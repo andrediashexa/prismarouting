@@ -77,9 +77,23 @@ version has a chance of seeing it.
 
 ### Added
 
+* **The plugin's parsers and its translation node are fuzzed**
+  ([#676](https://github.com/andrediashexa/hexarouting/issues/676), a child
+  of [#675](https://github.com/andrediashexa/hexarouting/issues/675)).
+  `make fuzz` builds libFuzzer harnesses with AddressSanitizer and UBSan for
+  the L4 reader and reassembly with the MSS clamp, SIP, RTSP and FTP64, with
+  no VPP; `make fuzz-run` runs them, starting from every crash already found,
+  kept reduced in `test/fuzz/seeds`. `sh tools/lab.sh fuzz-node [<revision>]`
+  sends generated packets - truncated, fragmented in three orders, with
+  options - through the real `bpa-in2out` and `bpa-out2in` in the dev image.
+  At the revision before #672's fix it kills the dataplane in its first
+  batch for every seed; at the fix and at master's tip it does not. It found
+  #690. Neither runs in `make test`: a fuzzer has no end. The TCP shim the
+  unit harnesses share now reads an unaligned field as VPP does.
+
 * **Rust is part of the build, pinned and offline**
-  ([#677](https://github.com/andrediashexa/prismarouting/issues/677), a child
-  of [#675](https://github.com/andrediashexa/prismarouting/issues/675)). The
+  ([#677](https://github.com/andrediashexa/hexarouting/issues/677), a child
+  of [#675](https://github.com/andrediashexa/hexarouting/issues/675)). The
   toolchain version is written once, in `rust/rust-toolchain.toml`.
   `build/Dockerfile.dev` installs that version from a checksummed
   `rustup-init`, and `test/test_rust_toolchain.sh` holds the two to each
