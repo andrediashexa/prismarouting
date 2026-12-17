@@ -1,13 +1,12 @@
 #!/bin/sh
-# OFF-RED-AT-LEAST: 0
 # NO-OFF-RUN: this lab measures a ceiling and takes no switch; there is no "off" to run it against.
 # The forwarding ceiling of one worker and of all of them, on the bench (#660).
 #
 #   sh tools/lab.sh ceiling                   one worker (no handoff)
-#   LAB_WORKERS=7 sh tools/lab.sh ceiling     seven, the first production box's count
+#   LAB_WORKER_COUNT=7 sh tools/lab.sh ceiling   seven, the first production box's count
 #
-# The worker count is LAB_WORKERS, the one variable tools/lab.sh carries into
-# the container. A first version read `W`, which it does not: three runs said
+# The worker count is LAB_WORKER_COUNT, one of the few variables tools/lab.sh
+# carries into the container. A first version read `W`, which it does not: three runs said
 # "workers: 1" under a heading that asked for seven.
 #
 # WHAT IT MEASURES. `show system load` cannot say how much more a worker
@@ -36,15 +35,15 @@ mkdir -p /run/vpp /vpp_plugins /etc/prisma-routing
 cd /src
 use_binary_api
 
-W=${LAB_WORKERS:-1}
-[ "$W" -ge 1 ] 2>/dev/null || W=1
 T=5
 SIZES="64 512 1500"
 SUBS=64
-CONF=$(LAB_WORKER_COUNT=$W startup_conf test workers)
+CONF=$(LAB_WORKER_COUNT=${LAB_WORKER_COUNT:-1} startup_conf test workers)
 vpp -c "$CONF" > /tmp/vpp.log 2>&1 &
 wait_vpp /tmp/vpp.log || exit 1
-[ "$(box_workers)" = "$W" ] || { echo "the dataplane came up with $(box_workers) worker(s), not $W"; exit 1; }
+# The count is the box's, not the request's: every figure below is per worker.
+W=$(box_workers)
+[ "$W" -ge 1 ] || { echo "the dataplane came up with no worker"; exit 1; }
 echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')  ($(nproc) threads, shared)"
 echo "workers: $W   subscribers: $SUBS   $T s a cell"
 

@@ -714,13 +714,13 @@ forwarding load, measured over 10.0 s (no counter cleared)
   headroom: not estimated, the busiest worker is under 5% busy
     at this load a packet costs far more than it does under load, so
     pps over busy would mean nothing; the ceiling is measured on the bench
-  bench reference (#660): one worker flat out, graph only, forwards
+  bench reference: one worker flat out, graph only (lab/ceiling.sh), does
     808 at 1500 B, 1100 at 512 B, 1513 at 64 B, in kpps;
     a card, a VM and its hyperthreads carry less than this
 buffers  20667 of 430184 in use (4.8%)
 ```
 
-Com pouco tráfego a caixa **não estima**: com um pacote por chamada cada pacote custa de 10 a 50 vezes o que custa sob carga, e o quociente não significaria nada. Acima de 5% o número que aparece é um piso. O teto de verdade se mede no laboratório e não se lê do tráfego ao vivo. Abaixo do bloco, a **referência da bancada** (#660) diz quanto um worker encaminha a toda velocidade, só pelo grafo do CGNAT, por tamanho de quadro: é a medida de uma CPU de laboratório, e uma placa, uma VM e seus hyperthreads levam menos que isso.
+Com pouco tráfego a caixa **não estima**: com um pacote por chamada cada pacote custa de 10 a 50 vezes o que custa sob carga, e o quociente não significaria nada. Acima de 5% o número que aparece é um piso. O teto de verdade se mede no laboratório e não se lê do tráfego ao vivo. Abaixo do bloco, a **referência da bancada** diz quanto um worker encaminha a toda velocidade, só pelo grafo do CGNAT, por tamanho de quadro: é a medida de uma CPU de laboratório, e uma placa, uma VM e seus hyperthreads levam menos que isso.
 
 ## O que aconteceu na caixa: `show log`
 
