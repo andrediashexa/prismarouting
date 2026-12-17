@@ -176,7 +176,7 @@ def reference_lines():
     worker forwards at each frame size and where the number comes from.
     """
     sizes = ", ".join(f"{k} at {b} B" for b, k in REFERENCE)
-    return ["  bench reference (#660): one worker flat out, graph only, forwards",
+    return ["  bench reference: one worker flat out, graph only (lab/ceiling.sh), does",
             f"    {sizes}, in kpps;",
             "    a card, a VM and its hyperthreads carry less than this"]
 
