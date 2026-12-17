@@ -77,6 +77,18 @@ version has a chance of seeing it.
 
 ### Added
 
+* **Rust is part of the build, pinned and offline**
+  ([#677](https://github.com/andrediashexa/prismarouting/issues/677), a child
+  of [#675](https://github.com/andrediashexa/prismarouting/issues/675)). The
+  toolchain version is written once, in `rust/rust-toolchain.toml`.
+  `build/Dockerfile.dev` installs that version from a checksummed
+  `rustup-init`, and `test/test_rust_toolchain.sh` holds the two to each
+  other. `make test` gains `test/test_rust.sh`: fmt, clippy with warnings as
+  errors, the crates' tests, and cargo-deny's licence, ban and source checks,
+  all offline against the cache `make rust-vendor` fills from `Cargo.lock`.
+  The crates are not vendored into git: 16 MB for two of them, and growing.
+  Nothing a box runs changes.
+
 ### Fixed
 
 ## 0.160.1 - A blackhole the kernel already holds is in the dataplane

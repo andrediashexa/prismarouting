@@ -5,7 +5,7 @@ BUILD  := .build
 .PHONY: kernel test test-appliance test-iso test-install test-mirror iso \
         upgrade-artifact release-gate \
         hw-up hw-lab hw-vpp hw-down \
-        model vectors clean bench-dyn
+        model vectors clean bench-dyn rust-vendor
 
 test: vectors $(BUILD)/test_bpa $(BUILD)/test_bpa_ports $(BUILD)/test_bpa_rtsp \
       $(BUILD)/test_bpa_mss $(BUILD)/test_bpa_ftp $(BUILD)/test_bpa_ftp64 \
@@ -636,6 +636,22 @@ bench-dyn:
 	    $(BUILD)/bench-before/bpa_pool.c && \
 	  $(BUILD)/bench_bpa_dyn_before; fi
 	@$(BUILD)/bench_bpa_dyn
+
+# The Rust crates' sources, fetched once from Cargo.lock (#677). Not in git:
+# vendored, they were 16 MB for two crates and would grow with every one
+# added, in the history for ever. Cargo.lock's checksums are what pins them;
+# this writes them into RUST_VENDOR and points rust/.cargo/config.toml at it,
+# offline from then on, as `make test` and the gate run. --no-delete: one
+# cache serves every branch, and a branch with fewer crates must not take
+# away another's.
+RUST_VENDOR ?= /var/cache/prisma/cargo-vendor
+
+rust-vendor:
+	@mkdir -p $(RUST_VENDOR) rust/.cargo
+	@cd rust && cargo vendor -q --locked --no-delete --versioned-dirs $(RUST_VENDOR) >/dev/null
+	@printf '[source.crates-io]\nreplace-with = "vendored"\n\n[source.vendored]\ndirectory = "%s"\n\n[net]\noffline = true\n' \
+	    "$$(cd $(RUST_VENDOR) && pwd)" > rust/.cargo/config.toml
+	@echo "rust-vendor: crates in $(RUST_VENDOR), rust/.cargo/config.toml points at them"
 
 # Validates the reference model itself.
 model:

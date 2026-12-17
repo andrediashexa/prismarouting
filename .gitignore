@@ -61,3 +61,7 @@ vpp-core*
 
 # A worktree's own scratch space: logs and copies, never the product's (#570).
 .scratch/
+# The Rust build (#677): its output, and the cargo configuration
+# `make rust-vendor` writes, which names a cache directory on this machine.
+rust/target/
+rust/.cargo/

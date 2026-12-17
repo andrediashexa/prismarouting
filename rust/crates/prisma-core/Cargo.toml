@@ -1,0 +1,11 @@
+[package]
+name = "prisma-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Prisma Routing's management plane in Rust: the logic of src/prismash, with no I/O"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"

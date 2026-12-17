@@ -65,6 +65,22 @@ and the second run overwrote the first. The second one now writes
 `install-2m-console.log`, through a `LOGCOPY` that `tools/lab.sh` passes into
 the container.
 
+## Rust in the build (#677)
+
+Measured on the build VM (Xeon E5-2680 v4, 32 vCPU) on 2026-12-17, with one
+crate of about 400 lines and two dependencies:
+
+| step | time |
+|---|---|
+| `test/test_rust.sh`, cold build tree | 12.8 s |
+| `test/test_rust.sh`, warm | 0.9 s |
+| `cargo install cargo-deny` (once per image) | 2 min 50 s |
+| `make rust-vendor` (once per machine, network) | seconds |
+
+The dev image's Rust layer is built once per image, not per run. These
+figures grow with the port, and each child of #675 that adds a crate
+re-measures them here.
+
 ## 5W2H
 
 | | |
