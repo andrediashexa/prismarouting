@@ -9,12 +9,14 @@
 //! This crate only converts: every decision is in prisma-core.
 
 use prisma_core::pyval::PyErrKind;
-use pyo3::exceptions::{PyKeyError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyAttributeError, PyKeyError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pythonize::{depythonize, pythonize};
 
 mod cgnatshow;
+mod cpuview;
 mod dropshow;
+mod loadview;
 mod opshow;
 mod system;
 mod wgkeys;
@@ -25,6 +27,8 @@ pub(crate) fn err(e: PyErrKind) -> PyErr {
         PyErrKind::Key(s) => PyKeyError::new_err(s),
         PyErrKind::Value(s) => PyValueError::new_err(s),
         PyErrKind::Type(s) => PyTypeError::new_err(s),
+        PyErrKind::Attribute(s) => PyAttributeError::new_err(s),
+        PyErrKind::Overflow(s) => PyOverflowError::new_err(s),
     }
 }
 
@@ -51,7 +55,9 @@ pub(crate) fn py_str(obj: &Bound<'_, PyAny>) -> PyResult<String> {
 type Register = fn(Python<'_>, &Bound<'_, PyModule>) -> PyResult<()>;
 const MODULES: &[(&str, Register)] = &[
     ("cgnatshow", cgnatshow::register),
+    ("cpuview", cpuview::register),
     ("dropshow", dropshow::register),
+    ("loadview", loadview::register),
     ("opshow", opshow::register),
     ("system", system::register),
     ("wgkeys", wgkeys::register),
