@@ -77,6 +77,20 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`show running-config` prints the box in labelled sectors**
+  ([#663](https://github.com/andrediashexa/hexarouting/issues/663)).
+  Only `! cgnat` and `! routing` were marked: between them the interfaces, the
+  system, the policies, the accounts, SNMP and the API ran into each other.
+  The configuration is written now in a fixed order, each sector under a
+  comment header - `! cgnat`, `! interfaces` (the VRF tables and every
+  interface block), `! system`, `! services` (policy, AAA, PPPoE, traffic
+  steering), `! access` (hostname, SSH, DNS, accounts, API), `! snmp` and
+  `! routing` - and a sector with nothing in it prints no header. The headers
+  are comments, which the parser already skipped, so a file with them and a
+  file without load to the same candidate; `show configuration`, `save` and the
+  file on disk carry the same headers, and `show running-config interface
+  <name>` and `| section` answer as before.
+
 ### Fixed
 
 ## 0.159.0 - commit at and system reboot at: the box does it at the moment named

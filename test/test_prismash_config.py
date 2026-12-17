@@ -2942,5 +2942,35 @@ del _c597.runtime_interfaces
 check(config.Config.parse("").dataplane_interfaces() == 0,
       "#597: an empty configuration makes the dataplane hold nothing extra")
 
+# #663: the printed configuration is in labelled sectors. The headers are
+# comments, so the file with them and the file without load the same, and a
+# sector with nothing in it prints no header. Config._sector,
+# _interface_sector, _access_sector and _snmp_sector are what writes them.
+_c663 = config.Config.parse(
+    "interface ens16\n description uplink\n exit\n"
+    "hostname r1\nsnmp enabled yes\nsnmp community public\n"
+    "! routing\nip route 10.0.0.0/8 blackhole\n")
+_t663 = _c663.text()
+_hdr663 = [l for l in _t663.splitlines() if l.startswith("! ")]
+check(_hdr663 == ["! cgnat", "! interfaces", "! access", "! snmp",
+                  "! routing"],
+      f"#663: sectors in a fixed order, none for an empty one: {_hdr663}")
+check("! system" not in _t663 and "! services" not in _t663,
+      "#663: a sector with nothing in it has no header")
+_bare663 = "\n".join(l for l in _t663.splitlines()
+                     if l.startswith("! ") is False or l in
+                     ("! cgnat", "! routing")) + "\n"
+check(config.Config.parse(_bare663).text() == _t663,
+      "#663: headers are comments, a file without them loads the same")
+check(config.Config.parse(_t663).text() == _t663,
+      "#663: printed text read back prints itself")
+check(config.Config._sector("! x", []) == []
+      and config.Config._sector("! x", ["a"]) == ["! x", "a"],
+      "#663: _sector prints a header only above lines")
+check(_c663._interface_sector()[:1] == ["interface ens16"]
+      and _c663._access_sector()[0] == "hostname r1"
+      and _c663._snmp_sector()[0].startswith("snmp "),
+      "#663: each sector helper returns its own statements")
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
