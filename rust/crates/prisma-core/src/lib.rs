@@ -5,5 +5,9 @@
 //! the port to the same behaviour. `pyval` is the exception: it is the
 //! semantics of Python's builtins that those modules rely on.
 
+pub mod cgnatshow;
+pub mod dropshow;
+pub mod opshow;
 pub mod pyval;
 pub mod system;
+pub mod wgkeys;
