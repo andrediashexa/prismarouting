@@ -14,7 +14,8 @@ Mutations shown red: accepting the table's own VRF device as a leak (the
 kernel's own `local`/`unicast ... dev red` in red's table); reading the
 path's `fib-index:` as the table id; matching a prefix as a substring of
 VPP's answer (its covering 0.0.0.0/0 entry); deleting a route this daemon
-did not add.
+did not add; calling a blackhole present because VPP's covering default is
+a drop (#667).
 """
 import importlib.machinery
 import importlib.util
@@ -268,6 +269,80 @@ check(nt not in state2 and any(w.startswith("refused: ip route: Nonexistent")
       f"a missing table was not refused and reported: {said[-1:]!r}")
 print("  installed once, put back after a restart, removed when withdrawn;")
 print("  an operator's route and a dataplane that is down are left alone")
+
+print("\n=== a blackhole the kernel already held (#667) ===")
+# The JSON `ip -j route show` printed on the first production box, 2026-12-17.
+BH = [{"type": "blackhole", "dst": "45.226.76.128/27", "protocol": "static",
+       "metric": 20, "flags": []},
+      {"type": "blackhole", "dst": "default", "protocol": "static"},
+      {"type": "blackhole", "dst": "10.9.9.0/24", "protocol": "kernel"},
+      {"type": "unreachable", "dst": "10.8.0.0/16", "protocol": "static"},
+      {"dst": "default", "gateway": "10.34.10.254", "dev": "ens16.3002",
+       "protocol": "static"}]
+got = lk.leaked(BH, {}, 254, 4)
+check(got == {(4, 0, "45.226.76.128/27", lk.DROP)},
+      f"only the blackhole is wanted, not the default, a kernel one, an "
+      f"unreachable or a gateway route: {sorted(got)!r}")
+check(lk.leaked([{"type": "blackhole", "dst": "fe80::/64"},
+                 {"type": "blackhole", "dst": "ff00::/8"},
+                 {"type": "blackhole", "dst": "2001:db8:1::/48"}],
+                {}, 254, 6) == {(6, 0, "2001:db8:1::/48", lk.DROP)},
+      "an IPv6 link-local or multicast blackhole is not copied")
+check(lk.leaked([{"type": "blackhole", "dst": "10.5.0.1"}],
+                {"red": 10}, 10, 4) == {(4, 10, "10.5.0.1/32", lk.DROP)},
+      "a blackhole in a VRF's table goes to that VRF's VPP table")
+D = (4, 0, "45.226.76.128/27", lk.DROP)
+check(lk.route_command("add", D)
+      == "ip route add 45.226.76.128/27 table 0 via drop"
+      and lk.route_command("del", D)
+      == "ip route del 45.226.76.128/27 table 0 via drop",
+      "a drop is added and deleted as `via drop` (`drop` alone is a parse error in VPP 26.06), not as a lookup")
+COVER = ("ipv4-VRF:0, fib_index:0, flow hash:[src dst sport dport proto "
+         "flowlabel ] epoch:0 flags:none locks:[default-route:1, ]\r\n"
+         "0.0.0.0/0 fib:0 index:0 locks:2\r\n"
+         "  default-route refs:1 entry-flags:drop, src-flags:added,"
+         "contributing,active,\r\n"
+         "    path-list:[0] locks:2 flags:drop, uPRF-list:0 len:0 itfs:[]\r\n"
+         "      path:[0] pl-index:0 ip4 weight=1 pref=0 special:  "
+         "cfg-flags:drop,\r\n"
+         "        [@0]: dpo-drop ip4\r\n")
+OWN_DROP = COVER.replace("0.0.0.0/0 fib:0 index:0", "45.226.76.128/28 fib:0 "
+                         "index:14").replace("default-route refs", "lcp-rt refs")
+OWN_DROP = OWN_DROP.replace("45.226.76.128/28", "45.226.76.128/27")
+check(not lk.installed(COVER, D),
+      "VPP's covering default drop is not the prefix's own drop (the "
+      "absence #667 measured, which a substring match would call present)")
+check(lk.installed(OWN_DROP, D),
+      "an entry of the prefix itself that ends in dpo-drop is the drop")
+check(not lk.installed(OWN_DROP.replace("dpo-drop", "dpo-load-balance"), D),
+      "an entry of the prefix that is not a drop is not one")
+ran = []
+FIB = {"absent": COVER}
+
+
+def vpp_bh(line):
+    ran.append(line)
+    if line.startswith("show "):
+        return FIB["absent"]
+    return ""
+
+
+reports = []
+st = lk.reconcile({D}, set(), vpp_bh, lambda leak, what: reports.append(what))
+check(st == {D} and "ip route add 45.226.76.128/27 table 0 via drop" in ran
+      and reports == ["installed"],
+      "a blackhole VPP lacks is added, once, and owned")
+ran.clear()
+FIB["absent"] = OWN_DROP
+st = lk.reconcile({D}, set(), vpp_bh, lambda *a: None)
+check(not any(r.startswith("ip route add") for r in ran) and st == {D},
+      "one linux-nl already copied is left alone")
+ran.clear()
+st = lk.reconcile(set(), {D}, vpp_bh, lambda *a: None)
+check(ran == ["ip route del 45.226.76.128/27 table 0 via drop"] and st == set(),
+      "the kernel's blackhole gone, the one this added is deleted")
+check(lk.describe(D, {}) == "45.226.76.128/27 in default, a blackhole the "
+      "kernel holds (VPP table 0, a drop)", "the journal says it in words")
 
 print("\n=== the state file ===")
 with tempfile.TemporaryDirectory() as d:
