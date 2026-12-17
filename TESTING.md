@@ -139,6 +139,33 @@ follows - so a third one added tomorrow is named on the next run by nobody's
 decision. There is no allowlist to keep true, because an allowlist is what the
 next person does not update.
 
+### The Rust crates: `rust/`
+
+The port of [#675](https://github.com/andrediashexa/prismarouting/issues/675)
+is written in `rust/`, and two suites hold it
+([#677](https://github.com/andrediashexa/prismarouting/issues/677)):
+
+* `test/test_rust_toolchain.sh` - the toolchain's version is written once, in
+  `rust/rust-toolchain.toml`, and `build/Dockerfile.dev` installs exactly that
+  version. It is a version and not a channel, because `stable` means a
+  different compiler on a different day.
+* `test/test_rust.sh` - `cargo fmt --check`, `cargo clippy` with every warning
+  an error, `cargo test`, and `cargo deny` over licences, bans and sources.
+  About 13 s on a cold build tree and under a second on a warm one, on the
+  build VM.
+
+**Offline, like the rest of `make test`.** The crates are not in git. Vendored
+there they were 16 MB for two crates, and every crate added would stay in the
+history for ever. `Cargo.lock` pins each crate by checksum. `make rust-vendor`,
+run once with the network, writes them into `/var/cache/prisma/cargo-vendor`
+(`RUST_VENDOR=` to move it) and points `rust/.cargo/config.toml` at them.
+Every cargo command is offline from then on. A machine with no cargo, no
+vendor cache or no cargo-deny is **NOT MEASURED** and says which. That is a
+state the runner reports, never a pass.
+
+`cargo deny check advisories` needs the RustSec database, which is the
+network. It belongs to the gate, not to `make test`.
+
 ### Showing a check fail: five ways the mutation lies
 
 Nothing here is trusted until it has been seen red. Breaking the product on
