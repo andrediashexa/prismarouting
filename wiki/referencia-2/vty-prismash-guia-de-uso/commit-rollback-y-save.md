@@ -19,26 +19,6 @@ flowchart LR
 |---------|-----------|----------|
 | `commit` |           | aplica la candidata |
 | `commit check` |           | valida sin aplicar |
-
-### Programar: `commit at` y `system reboot at`
-
-Quien programa un cambio para las 03:00 está durmiendo a las 03:00, y la sesión que lo tecleó ya terminó. Por eso lo cumple la **caja**, no la sesión: la programación es un archivo, y una unidad del sistema lo consulta cada 15 segundos. Salir del VTY no cancela nada.
-
-| Tecleado | Lo que hace la caja |
-|----------|---------------------|
-| `commit at 03:00` | valida la candidata ahora y la aplica a las 03:00 - hoy si todavía no pasó, si no mañana |
-| `commit at tomorrow 03:00` | lo mismo, al día siguiente (también `today`, un día de la semana en inglés o `2026-12-20 03:00`) |
-| `system reboot at 04:30` | reinicia la caja en ese momento; las sesiones terminan y vuelve sola |
-| `show schedule` | lo que está programado, cuándo y por quién |
-| `clear schedule [commit \| reboot]` | cancela uno, o los dos |
-
-La hora es la del reloj de la caja. Se acepta desde 1 minuto hasta 30 días por delante; más allá la caja rechaza, para que una programación olvidada no espere para siempre.
-
-**Un `commit at` solo se cumple en una caja que no cambió.** Guarda la configuración en vigor contra la que se escribió la candidata. En el momento fijado, si la configuración en vigor es otra, alguien tocó la caja entretanto y aplicar la candidata vieja desharía su trabajo: la caja **rechaza**, registra el motivo en el historial de eventos y borra la programación.
-
-**Una caja apagada en el momento fijado no "recupera el atraso".** Pasados 10 minutos la acción se descarta y el evento lo dice: un reinicio fijado para las 03:00 que encuentra la caja arrancando a las 09:00 es el reinicio que acaba de hacer.
-
-Hay un `commit at` y un `system reboot at` a la vez; programar de nuevo reemplaza el anterior. Toda programación, ejecución, rechazo y cancelación va al historial de eventos.
 | `commit remap` |           | aplica un cambio que mueve suscriptores existentes a nuevas direcciones públicas y bloques |
 | `commit cutoff` |           | aplica un cambio que deja de anunciar el prefijo por donde llegó esta sesión |
 | `commit diverge` |           | aplica un cambio que mapea suscriptores de forma diferente al par con quien este equipo comparte una dirección de servicio |
@@ -57,6 +37,26 @@ Hay un `commit at` y un `system reboot at` a la vez; programar de nuevo reemplaz
 | `commit comment "teste confirmed 5"` | graba el comentario `teste confirmed 5`, sin ventana: entre comillas es texto |
 
 El rechazo de la segunda línea existe porque quien escribe eso espera un deshacer automático; antes se grababa todo como comentario y no se abría ninguna ventana.
+
+### Programar: `commit at` y `system reboot at`
+
+Quien programa un cambio para las 03:00 está durmiendo a las 03:00, y la sesión que lo tecleó ya terminó. Por eso lo cumple la **caja**, no la sesión: la programación es un archivo, y una unidad del sistema lo consulta cada 15 segundos. Salir del VTY no cancela nada.
+
+| Tecleado | Lo que hace la caja |
+|----------|---------------------|
+| `commit at 03:00` | valida la candidata ahora y la aplica a las 03:00 - hoy si todavía no pasó, si no mañana |
+| `commit at tomorrow 03:00` | lo mismo, al día siguiente (también `today`, un día de la semana en inglés o `2026-12-20 03:00`) |
+| `system reboot at 04:30` | reinicia la caja en ese momento; las sesiones terminan y vuelve sola |
+| `show schedule` | lo que está programado, cuándo y por quién |
+| `clear schedule [commit \| reboot]` | cancela uno, o los dos |
+
+La hora es la del reloj de la caja. Se acepta desde 1 minuto hasta 30 días por delante; más allá la caja rechaza, para que una programación olvidada no espere para siempre.
+
+**Un** `**commit at**` **solo se cumple en una caja que no cambió.** Guarda la configuración en vigor contra la que se escribió la candidata. En el momento fijado, si la configuración en vigor es otra, alguien tocó la caja entretanto y aplicar la candidata vieja desharía su trabajo: la caja **rechaza**, registra el motivo en el historial de eventos y borra la programación.
+
+**Una caja apagada en el momento fijado no "recupera el atraso".** Pasados 10 minutos la acción se descarta y el evento lo dice: un reinicio fijado para las 03:00 que encuentra la caja arrancando a las 09:00 es el reinicio que acaba de hacer.
+
+Hay un `commit at` y un `system reboot at` a la vez; programar de nuevo reemplaza el anterior. Toda programación, ejecución, rechazo y cancelación va al historial de eventos.
 
 `commit check` va solo: es una pregunta, no aplica nada, y lo que venga después de `check` no cambia la respuesta.
 
