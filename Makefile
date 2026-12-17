@@ -642,6 +642,9 @@ bench-dyn:
 # clock runs out says nothing about the inputs it did not reach. `make fuzz`
 # builds them; `make fuzz-run` runs each for FUZZ_SECONDS over its corpus in
 # $(BUILD)/fuzz-corpus and keeps any crash there. Needs clang's libFuzzer.
+# test/fuzz/seeds/<harness> holds every crash found, reduced, under the issue
+# that tracks it; it is read as a second corpus, so a run starts from each of
+# them and a defect that comes back is the first thing reported.
 FUZZ_CC      ?= clang
 FUZZ_SECONDS ?= 60
 FUZZ_FLAGS   := -g -O1 -fsanitize=fuzzer,address,undefined \
@@ -661,7 +664,8 @@ fuzz-run: fuzz
 	  echo "=== fuzz_$$f, $(FUZZ_SECONDS) s"; \
 	  $(BUILD)/fuzz_$$f -max_total_time=$(FUZZ_SECONDS) \
 	    -artifact_prefix=$(BUILD)/fuzz-crash/$$f/ \
-	    $(BUILD)/fuzz-corpus/$$f 2>&1 | grep -E "ERROR|SUMMARY|DONE" ; \
+	    $(BUILD)/fuzz-corpus/$$f $$(ls -d test/fuzz/seeds/$$f 2>/dev/null) \
+	    2>&1 | grep -E "ERROR|SUMMARY|DONE" ; \
 	done
 
 # Validates the reference model itself.
