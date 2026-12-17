@@ -586,7 +586,8 @@ VLIB_NODE_FN (bpa_out2in_node)
 	  next[0] = r ? BPA_OUT2IN_NEXT_NAT64_FRAG : BPA_OUT2IN_NEXT_LOOKUP6;
 	  goto trace;
 	}
-      if (proto == BPA_PROTO_TCP)
+      /* A non-first fragment has no TCP header: l4h is null (#672). */
+      if (bpa_has_tcp_header ((u8) proto, l4h))
 	{
 	  tcp_header_t *tcp = l4h;
 

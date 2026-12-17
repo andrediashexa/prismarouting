@@ -310,6 +310,23 @@ bpa_tcp_next (u8 state, u8 flags)
 }
 
 /*
+ * Does this packet carry a TCP header the node may read? (#672)
+ *
+ * `l4h` is null for a non-first fragment: the session was found from the
+ * ports VPP's shallow reassembly kept, and the packet has no TCP header at
+ * all. bpa_out2in_node_fn read the flags through that null pointer - a byte
+ * at offset 13, faulting address 0xd - and took the whole dataplane down on the
+ * first production box on 2026-12-17 (`SIGSEGV ... bpa_out2in_node_fn +
+ * 0x75a`, ~1,050 subscribers). bpa_in2out_node_fn had the same read. Every
+ * read of a TCP field in the two nodes sits behind this.
+ */
+static_always_inline int
+bpa_has_tcp_header (u8 proto, const void *l4h)
+{
+  return proto == BPA_PROTO_TCP && l4h != 0;
+}
+
+/*
  * Has a session outlived its timeout? Strictly: one heard exactly `timeout`
  * seconds ago is still alive, and a closed one (timeout 0) goes on the first
  * sweep after the moment it was last heard.

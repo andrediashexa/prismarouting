@@ -30,12 +30,22 @@ sport, dport = int(sys.argv[3]), int(sys.argv[4])
 which = sys.argv[5]
 
 data = bytes(range(8)) * 2          # 16 bytes de carga
-udp = struct.pack("!HHHH", sport, dport, 8 + len(data), 0)
+# A sixth argument "tcp" cuts a TCP segment instead (#672): the first fragment
+# holds the 20-byte TCP header (ACK set), the second holds payload only.
+proto = sys.argv[6] if len(sys.argv) > 6 else "udp"
+if proto == "tcp":
+    l4 = struct.pack("!HHIIBBHHH", sport, dport, 1, 1, 5 << 4, 0x10, 8192,
+                     0, 0)
+    ipproto, hdr_len, cut = 6, len(l4), 4   # 20 + 4 = 24, a multiple of 8
+else:
+    l4 = struct.pack("!HHHH", sport, dport, 8 + len(data), 0)
+    ipproto, hdr_len, cut = 17, len(l4), 8
 
 if which == "first":
-    # the UDP header plus the first half of the payload
-    pkt = ip4(src, dst, 17, udp + data[:8], 0, mf=1)
+    # the L4 header plus the first half of the payload
+    pkt = ip4(src, dst, ipproto, l4 + data[:cut], 0, mf=1)
 else:
-    # only the second half: no UDP header at all
-    pkt = ip4(src, dst, 17, data[8:], 16, mf=0)
+    # only the second half: no L4 header at all. The offset is the header's
+    # length plus the first half, a multiple of 8 as a fragment offset must be.
+    pkt = ip4(src, dst, ipproto, data[cut:], hdr_len + cut, mf=0)
 print("0x" + pkt.hex())

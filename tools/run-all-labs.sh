@@ -272,7 +272,7 @@ echo
 # unable to extend anybody - and this is the only run in the suite where the
 # box says so at creation, which is the screen #370 found had never been
 # printed by anything in this repository.
-BOTH_WAYS="bypass detreserve dynamic esp extblocks forward frag ftp-alg
+BOTH_WAYS="bypass detreserve dynamic esp extblocks forward frag frag-tcp ftp-alg
            hairpin icmp-tcp ipfix-stop mss nat-behaviour nat64 pptp rtsp sip
            two-pools ftp64 log-container-streams"
 
