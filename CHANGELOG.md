@@ -21,22 +21,7 @@ to drift from.
 
 **Renaming `## Unreleased` to a version MUST leave an empty `## Unreleased`
 above it.** Without one, a branch cut before the rename has nowhere to put its
-entry: git no longer finds that heading, anchors on the `### Fixed`
-- **A blackhole the kernel already holds is in the dataplane's FIB, after a
-  boot and after a dataplane restart**
-  ([#667](https://github.com/andrediashexa/hexarouting/issues/667)).
-  linux-nl copies the routes the kernel announces from the first pair on and
-  never reads the ones it already holds, so a `next-hop blackhole` loaded at
-  boot - or one zebra installed before the dataplane's socket existed - was in
-  FRR and the kernel and absent from VPP, and a packet for a pool address with
-  no session followed the default route to the edge instead of being dropped.
-  Measured by `lab/blackhole-boot.sh`, and on the first production box on
-  2026-12-17, where all four pool blackholes were absent after the dataplane
-  restarted. `prisma-routing-leaks`, which already puts into VPP what linux-nl
-  does not copy, now reads the kernel's blackhole routes in every tenant table
-  and adds each one VPP lacks as `ip route add <prefix> table <t> via drop`,
-  removing only what it added; one linux-nl copied is left alone.
- of the
+entry: git no longer finds that heading, anchors on the `### Fixed` of the
 
 * **The RFC timeout floors are written down three times and nothing compared
   them.** The X-macro in `src/plugins/bpa/bpa_pool.h` is what the dataplane
@@ -93,6 +78,27 @@ version has a chance of seeing it.
 ### Added
 
 ### Fixed
+
+## 0.160.1 - A blackhole the kernel already holds is in the dataplane
+
+### Added
+
+### Fixed
+
+- **A blackhole the kernel already holds is in the dataplane's FIB, after a
+  boot and after a dataplane restart**
+  ([#667](https://github.com/andrediashexa/hexarouting/issues/667)).
+  linux-nl copies the routes the kernel announces from the first pair on and
+  never reads the ones it already holds, so a `next-hop blackhole` loaded at
+  boot - or one zebra installed before the dataplane's socket existed - was in
+  FRR and the kernel and absent from VPP, and a packet for a pool address with
+  no session followed the default route to the edge instead of being dropped.
+  Measured by `lab/blackhole-boot.sh`, and on the first production box on
+  2026-12-17, where all four pool blackholes were absent after the dataplane
+  restarted. `prisma-routing-leaks`, which already puts into VPP what linux-nl
+  does not copy, now reads the kernel's blackhole routes in every tenant table
+  and adds each one VPP lacks as `ip route add <prefix> table <t> via drop`,
+  removing only what it added; one linux-nl copied is left alone.
 
 ## 0.160.0 - The dataplane survives a TCP fragment, the history survives a restart, the configuration is in sectors
 
