@@ -5522,12 +5522,44 @@ def stats_ok(stats_factory):
         return False
 
 
+def close_stats(stats):
+    """Let go of a statistics reader's mapping; never raises (#673)."""
+    try:
+        stats.disconnect()
+    except Exception:  # noqa: BLE001 - nothing to let go of
+        pass
+
+
+def with_stats(stats_factory, use):
+    """
+    `use(reader)` on a statistics reader opened for it and closed after (#673).
+
+    WHY ONE READER A SAMPLE. A VPPStats maps the statistics segment once and
+    reads `epoch` and `in_progress` out of that mapping. When the dataplane
+    dies the memfd stays mapped in this process, nobody writes to it, the epoch
+    never moves and a read does not raise: it returns the last values, for
+    ever. The sampler held one reader for the life of the process, so after the
+    dataplane restarted on the first production box (2026-12-17 10:12, #672)
+    every sample was the counters of 10:12 and prisma-web read 0 bps for 26
+    minutes, on a box forwarding 120 kpps. The cards beside the chart opened a
+    reader a request and read the new segment, which is why only it was wrong.
+    Opened and closed here, the reader a sample uses is the live dataplane's
+    by construction, and no mapping outlives the call that made it.
+    """
+    stats = stats_factory()
+    try:
+        return use(stats)
+    finally:
+        close_stats(stats)
+
+
 # not a unit: the sampler's thread body - take_sample() is what it does each
-# time and is tested; lab/api-grpc.sh runs this with a one-second interval.
+# time and with_stats() is what it reads through, both tested; lab/api-grpc.sh
+# runs this with a one-second interval.
 def sampler(history, stats_factory, stop, meter, path=HISTORY_PATH,
             interval=HISTORY_INTERVAL, cpus=None):
     """Sample every `interval` seconds, keep the file current, until `stop`."""
-    stats, n = None, 0
+    n = 0
     if cpus is not None:
         # The first reading now, so the first sample has a window (#598).
         try:
@@ -5537,12 +5569,10 @@ def sampler(history, stats_factory, stop, meter, path=HISTORY_PATH,
             pass
     while not stop.wait(interval):
         try:
-            if stats is None:
-                stats = stats_factory()
-            take_sample(history, stats, startup_worker_cpus(), meter=meter,
-                        cpus=cpus, main_cpu=startup_main_cpu())
-        except Exception:  # noqa: BLE001 - reconnect at the next tick
-            stats = None
+            with_stats(stats_factory, lambda stats: take_sample(
+                history, stats, startup_worker_cpus(), meter=meter,
+                cpus=cpus, main_cpu=startup_main_cpu()))
+        except Exception:  # noqa: BLE001 - the next tick opens another reader
             history.add(time.time())
         n += 1
         if n % HISTORY_SAVE_EVERY == 0:
@@ -5594,7 +5624,16 @@ def main(argv):
     # not a unit: the statistics reader the telemetry and the counters share.
     def stats_factory():
         from vpp_papi.vpp_stats import VPPStats
-        s = VPPStats(a.stats)
+
+        class ClosingStats(VPPStats):
+            """A reader that gives its mapping back when the last reference
+            to it goes: every rpc opens one and none closed it (#673), and 30
+            seconds after a start the process held 13 of them."""
+
+            def __del__(self):
+                close_stats(self)
+
+        s = ClosingStats(a.stats)
         s.connect()
         return s
 
