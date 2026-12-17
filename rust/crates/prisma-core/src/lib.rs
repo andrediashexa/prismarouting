@@ -1,0 +1,9 @@
+//! Prisma Routing's management plane in Rust (#675).
+//!
+//! Each module is the port of the Python module of the same name in
+//! src/prismash, function for function, so the original's suites can hold
+//! the port to the same behaviour. `pyval` is the exception: it is the
+//! semantics of Python's builtins that those modules rely on.
+
+pub mod pyval;
+pub mod system;
