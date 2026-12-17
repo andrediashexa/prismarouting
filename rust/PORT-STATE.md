@@ -16,7 +16,7 @@ is only the index a session starts from.
   own unmodified `test/test_*.py` through the PyO3 bridge, and the plugin
   passes its own `test/test_bpa_*.c` harnesses and labs.
 * **The baseline** is `make test` at `a9372da`: 204 of 204 suites on the
-  build VM. A child is done when that run is still clean with the child's
+  build VM (206 with #677's two Rust suites). A child is done when that run is still clean with the child's
   Rust in place.
 * **Security findings** go to a private repository advisory, never to a
   public issue.
@@ -25,9 +25,9 @@ is only the index a session starts from.
 
 | # | child | state |
 |---|---|---|
-| [#676](https://github.com/andrediashexa/prismarouting/issues/676) | Experiment 0: fuzzing, 0a standalone parsers, 0b real node | 0a on its branch; 0b lab written, waiting for the dev image |
-| [#677](https://github.com/andrediashexa/prismarouting/issues/677) | Pinned Rust toolchain, vendored crates, `cargo` in `make test` | next |
-| [#678](https://github.com/andrediashexa/prismarouting/issues/678) | Python bridge and the screen parsers | four modules drafted locally, not compiled |
+| [#676](https://github.com/andrediashexa/prismarouting/issues/676) | Experiment 0: fuzzing, 0a standalone parsers, 0b real node | **done**, merged here. 0a: 30 min each, only #690 found. 0b: kills the dataplane in batch 0 before #672's fix for 5 of 5 seeds, survives 256k-512k packets at the fix and at master's tip |
+| [#677](https://github.com/andrediashexa/prismarouting/issues/677) | Pinned Rust toolchain, crates cached outside git, `cargo` in `make test` | **done**, merged here. 206/206 suites. Run `make rust-vendor` once per machine |
+| [#678](https://github.com/andrediashexa/prismarouting/issues/678) | Python bridge and the screen parsers | **in progress**: bridge, hook and wgkeys, dropshow, opshow, cgnatshow pass their own and their callers' suites (9) unmodified. Left: loadview, cpuview (both need tuneadvice), logstate, schedule |
 | [#679](https://github.com/andrediashexa/prismarouting/issues/679) | Configuration grammar | open |
 | [#680](https://github.com/andrediashexa/prismarouting/issues/680) | Operational modules | open |
 | [#681](https://github.com/andrediashexa/prismarouting/issues/681) | Process boundary and daemons | open |
@@ -46,4 +46,16 @@ is only the index a session starts from.
 |---|---|
 | [#690](https://github.com/andrediashexa/prismarouting/issues/690) | A TCP segment shorter than 20 bytes is read past its end (found by `fuzz_l4`) |
 | [#691](https://github.com/andrediashexa/prismarouting/issues/691) | `make -j test` on a clean tree fails: no rule for the vector headers |
+| [#692](https://github.com/andrediashexa/prismarouting/issues/692) | A call through the bridge costs up to 26x the Python's when it converts a dict; condition 2 of the decision rule is not met there |
 | private | One finding is held for a private security advisory. The token in use cannot file advisories, so it waits for the maintainer |
+
+## Starting a session
+
+1. `make rust-vendor` once per machine (network), then `make vectors` before
+   `make -j test` (#691).
+2. Children are worked in their own worktree, `git worktree add ~/wt-<n>
+   issue/675-<n>-<slug>`, so a lab running from one tree is never disturbed
+   by a branch switch in another.
+3. A Python suite runs against the port with
+   `python3 rust/pyshim/run.py test/test_<module>.py`; the first stderr line
+   names the modules Rust answered.
