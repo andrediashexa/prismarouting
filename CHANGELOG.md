@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+* **The medium's kernel moves to Debian's 6.1.195-1** (ABI 6.1.0-59), from
+  6.1.192-3. The release gate refused 0.159.0's first cut because Debian's
+  archive had already replaced 6.1.192-3 (`tools/kernel-current.sh`). Rebuilt
+  by `make kernel` with the same module cut (#449): 2722 of Debian's modules,
+  in 847 s. A box upgraded with `system upgrade` keeps its kernel.
+
 - **`commit at <when>` and `system reboot at <when>`: the box does it, at the
   moment named**
   ([#666](https://github.com/andrediashexa/hexarouting/issues/666)).
