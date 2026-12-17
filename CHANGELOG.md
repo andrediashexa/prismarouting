@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.159.0 - commit at and system reboot at: the box does it at the moment named
+
+### Added
+
 * **The medium's kernel moves to Debian's 6.1.195-1** (ABI 6.1.0-59), from
   6.1.192-3. The release gate refused 0.159.0's first cut because Debian's
   archive had already replaced 6.1.192-3 (`tools/kernel-current.sh`). Rebuilt
