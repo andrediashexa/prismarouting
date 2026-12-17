@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.158.11 - show system load through the API
+
+### Added
+
 - **`show system load` through the API: `GetSystemLoad`**
   ([#671](https://github.com/andrediashexa/hexarouting/issues/671)).
   `GetSystem.worker_load` had vectors per call and the busy ratio, not how far
