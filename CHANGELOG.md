@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.160.0 - The dataplane survives a TCP fragment, the history survives a restart, the configuration is in sectors
+
+### Added
+
 - **`show running-config` prints the box in labelled sectors**
   ([#663](https://github.com/andrediashexa/hexarouting/issues/663)).
   Only `! cgnat` and `! routing` were marked: between them the interfaces, the
