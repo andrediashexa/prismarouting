@@ -277,6 +277,42 @@ does not offer is one the operator never learns is there.*
 * `save` keeps its refusal while a card the boot left out is pending (#575),
   and its warning inside a `commit confirmed` window: it is the same function.
 
+## `commit at` and `system reboot at` (#666)
+
+An action the box carries out by itself at a moment the operator named. The
+schedule is a file (`/etc/prisma-routing/schedule-commit`, `schedule-reboot`),
+not a deadline in the session that typed it, and `prisma-routing-schedule.timer`
+polls it every 15 s - the arrangement `commit confirmed` has had since #212,
+and for the same reason: the operator who schedules a 03:00 change is asleep at
+03:00, and arming a transient unit from their session would grant every role
+account the power to make the box run units.
+
+```mermaid
+flowchart LR
+    T["commit at 03:00"] --> C["check now: apply(check_only)"]
+    C --> F["schedule-commit: when, who, base hash, candidate"]
+    F -->|"timer, every 15 s"| D{"due?"}
+    D -->|"not yet"| F
+    D -->|"more than 10 min late"| X["dropped, said"]
+    D -->|"yes"| H{"running config = base?"}
+    H -->|"no"| R["refused, said, cleared"]
+    H -->|"yes"| A["apply the candidate"]
+```
+
+**Decided, and why.** A scheduled commit applies the candidate *as it was when
+typed*, bound to the running configuration it was written against (a SHA-256 of
+its text): a box somebody else changed in between is refused rather than
+overwritten. It is checked twice, once at the prompt so a refusal is read by a
+person, and again at the moment. A box that was off at the moment does not
+catch up (`schedule.LATE_SECONDS`, 600 s): a reboot scheduled for 03:00 that
+finds the box coming up at 09:00 is the one it has just done. One of each kind
+at a time, so what is pending is one screen. `<when>` is the box's local time,
+from one minute to 30 days ahead; `schedule.parse_when` has the grammar.
+
+`show schedule`, `clear schedule [commit | reboot]`, the event history
+(`kind schedule`) and the API (`GetSchedule`, `CommitRequest.at`,
+`SystemActionRequest.at`, `Clear` targets) are the rest of it.
+
 ## `show interface` - the dataplane's own
 
 ```
