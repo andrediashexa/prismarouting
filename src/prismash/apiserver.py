@@ -57,6 +57,7 @@ import opshow  # noqa: E402 - the rest of the screens, typed (#558, phase 7)
 import typedcfg  # noqa: E402 - typed configuration (#558, phase 2)
 import transceiver  # noqa: E402 - a module's EEPROM, decoded (#590)
 import tuneadvice  # noqa: E402 - the box's own tuning, judged (#596)
+import loadview  # noqa: E402 - the load screen's own reading (#671)
 import cpuview  # noqa: E402 - the CPUs one by one (#598)
 from tuneadvice import busy_between, runtime_clocks  # noqa: E402,F401 - #598
 
