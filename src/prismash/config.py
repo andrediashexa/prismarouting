@@ -74,6 +74,15 @@ VRRP_PRIORITY_DEFAULT = 100        # RFC 5798 section 6.1
 VRRP_DECREMENT_MIN, VRRP_DECREMENT_MAX = 1, 254
 ROUTING_HEADER = "! routing"
 
+#: The headers of the printed configuration's other sectors (#663). Comments:
+#: the parser skips every `!` line that is not one of the two above, so a file
+#: with them and a file without load to the same candidate.
+SECTOR_INTERFACES = "! interfaces"
+SECTOR_SYSTEM = "! system"
+SECTOR_SERVICES = "! services"
+SECTOR_ACCESS = "! access"
+SECTOR_SNMP = "! snmp"
+
 #: The hierarchy CGNAT lives under, and the block static routes live in.
 #:
 #: Neither exists in the tool underneath: VPP's plugin knows `cgnat`, and FRR
@@ -5372,30 +5381,41 @@ class Config:
         """
         out = [CGNAT_HEADER]
         out += self.cgnat_block(effective)
-        # Ahead of the interfaces whose `vrf <n>` names their tables (#540).
-        out += [f"vrf {name} table {self.vrf_devices[name]}"
-                for name in sorted(self.vrf_devices)]
+        out += self._sector(SECTOR_INTERFACES, self._interface_sector())
+        out += self._sector(SECTOR_SYSTEM, nest_system(
+            self.dataplane_if, self.cpu, self.memory, self.hardware,
+            self.logging_hosts, self.management))
+        out += self._sector(SECTOR_SERVICES, policy_mod.nest(self.policy)
+                            + aaa_mod.nest(self.aaa)
+                            + pppoe_mod.nest(self.pppoe)
+                            + steering_mod.nest(self.steering))
+        out += self._sector(SECTOR_ACCESS, self._access_sector())
+        out += self._sector(SECTOR_SNMP, self._snmp_sector())
+        out.append(ROUTING_HEADER)
+        out += with_list_descriptions(
+            group_static(self.routing, self.static_descriptions),
+            self.list_descriptions)
+        return "\n".join(out) + "\n"
+
+    @staticmethod
+    def _sector(header, lines):
+        """A sector's lines under its header; nothing at all when it is empty."""
+        return [header] + list(lines) if lines else []
+
+    def _interface_sector(self):
+        """The VRF tables, then every interface block; the tables come first
+        because the interfaces' `vrf <n>` names them (#540)."""
+        out = [f"vrf {name} table {self.vrf_devices[name]}"
+               for name in sorted(self.vrf_devices)]
         for ifname in sorted(self.interface_names()):
             out.append(f"interface {ifname}")
             out += self.interface_lines(ifname)
             out.append(" exit")
-        # With the box's own configuration - the SSH daemon, the accounts,
-        # SNMP - and not with the interface blocks above, because it is the
-        # same kind of statement as those: a property of the machine, applied
-        # by writing a file on it and running a program, rather than something
-        # handed to the dataplane over its API.
-        #
-        # Written only when there is one. A box that has not been given a card
-        # carries no statement, the same way an interface nobody shut down
-        # carries no `shutdown`: recording an absence would put a line on every
-        # box and make the file describe a decision nobody took.
-        out += nest_system(self.dataplane_if, self.cpu, self.memory,
-                           self.hardware, self.logging_hosts,
-                           self.management)
-        out += policy_mod.nest(self.policy)
-        out += aaa_mod.nest(self.aaa)
-        out += pppoe_mod.nest(self.pppoe)
-        out += steering_mod.nest(self.steering)
+        return out
+
+    def _access_sector(self):
+        """The name, SSH, DNS, accounts and the API: how the box is reached."""
+        out = []
         if self.hostname:
             out.append(f"hostname {self.hostname}")
         for k in SSH_FIELDS:
@@ -5410,6 +5430,11 @@ class Config:
             v = self.api.get(k, API_DEFAULTS[k])
             if v != API_DEFAULTS[k]:
                 out.append(f"api {k} {v}")
+        return out
+
+    def _snmp_sector(self):
+        """The SNMP agent, its communities, trap hosts and users."""
+        out = []
         for k in SNMP_FIELDS:
             v = self.snmp.get(k, SNMP_DEFAULTS[k])
             # The product's number is not written (#508): a saved file that
@@ -5426,11 +5451,7 @@ class Config:
                        + (" inform" if kind == "inform" else ""))
         for name in sorted(self.snmp_users):
             out += self.snmp_users[name].lines()
-        out.append(ROUTING_HEADER)
-        out += with_list_descriptions(
-            group_static(self.routing, self.static_descriptions),
-            self.list_descriptions)
-        return "\n".join(out) + "\n"
+        return out
 
     def frr_interface_names(self) -> list:
         """
