@@ -12228,6 +12228,9 @@ with spoken() as o:
 check("does not validate" in " ".join(o.getvalue().split()),
       f"and one the box would refuse is not either: {o.getvalue()!r}")
 _ssh.apply = lambda cfg, check_only=False: True
+_sf = _ssh.schedule_facts()
+check(set(_sf) == {"commit", "reboot"} and _sf["reboot"] is None,
+      f"schedule_facts: one entry per kind, None for what is not scheduled: {_sf}")
 _ssh.clear_schedule(["commit"])
 with spoken() as o:
     _ssh.clear_schedule([])
