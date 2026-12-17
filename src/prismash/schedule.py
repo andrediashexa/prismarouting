@@ -25,6 +25,8 @@ import hashlib
 import os
 import time
 
+from system import is_number
+
 #: How long after its moment an action may still be carried out. The unit
 #: polls every 15 s, so this is the allowance for a busy dataplane, not for a
 #: box that was off.
@@ -50,7 +52,7 @@ USAGE_WHEN = ("<HH:MM> | tomorrow <HH:MM> | <monday..sunday> <HH:MM> | "
 def _hhmm(word):
     """(hour, minute) of `HH:MM`, or None."""
     h, sep, m = word.partition(":")
-    if sep != ":" or not (h.isdigit() and m.isdigit()) or len(m) != 2 \
+    if sep != ":" or not (is_number(h) and is_number(m)) or len(m) != 2 \
             or len(h) > 2:
         return None
     h, m = int(h), int(m)
@@ -72,7 +74,7 @@ def parse_when(words, now=None):
         return None, "a moment is needed: " + USAGE_WHEN
     w = [x.lower() for x in words]
     if w[0] == "in":
-        if len(w) != 3 or not w[1].isdigit() or w[2] not in (
+        if len(w) != 3 or not is_number(w[1]) or w[2] not in (
                 "minute", "minutes", "hour", "hours"):
             return None, "in <n> minutes|hours: n is a whole number"
         return _bounded(now + int(w[1]) * (60 if w[2].startswith("minute")
