@@ -588,7 +588,8 @@ VLIB_NODE_FN (bpa_in2out_node)
        * that moves to a new remote must be able to hear the new one reply.
        * Free under endpoint-independent filtering, which never reads it. */
       s->remote = clib_net_to_host_u32 (ip->dst_address.as_u32);
-      if (proto == BPA_PROTO_TCP)
+      /* A non-first fragment has no TCP header: l4h is null (#672). */
+      if (bpa_has_tcp_header ((u8) proto, l4h))
 	{
 	  tcp_header_t *tcp = l4h;
 

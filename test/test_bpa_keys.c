@@ -240,6 +240,21 @@ main (void)
 	   "an ACK reopened a reset connection");
   }
 
+  printf ("\n=== a non-first fragment has no TCP header to read (#672) ===\n");
+  {
+    u8 hdr[20] = { 0 };
+
+    CHECK (!bpa_has_tcp_header (BPA_PROTO_TCP, 0),
+	   "a TCP fragment with no L4 header was said to have one: the node "
+	   "read flags at 0xd and the dataplane died");
+    CHECK (bpa_has_tcp_header (BPA_PROTO_TCP, hdr),
+	   "a TCP segment with its header was said to have none");
+    CHECK (!bpa_has_tcp_header (BPA_PROTO_UDP, hdr),
+	   "a UDP packet was said to carry a TCP header");
+    CHECK (!bpa_has_tcp_header (BPA_PROTO_UDP, 0),
+	   "a UDP fragment was said to carry a TCP header");
+  }
+
   printf ("\n%u checks, %d failures\n", checks, failures);
   printf (failures ? "%d FAILURES\n" : "ALL TESTS PASSED\n", failures);
   return failures ? 1 : 0;
