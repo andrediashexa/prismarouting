@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/prisma-core"]
+members = ["crates/prisma-core", "crates/prisma-py"]
 
 [workspace.package]
 edition = "2021"

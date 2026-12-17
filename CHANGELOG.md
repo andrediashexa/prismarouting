@@ -91,6 +91,18 @@ version has a chance of seeing it.
   #690. Neither runs in `make test`: a fuzzer has no end. The TCP shim the
   unit harnesses share now reads an unaligned field as VPP does.
 
+* **Four screen modules run in Rust under their own unmodified suites**
+  ([#678](https://github.com/andrediashexa/hexarouting/issues/678), a child
+  of [#675](https://github.com/andrediashexa/hexarouting/issues/675)).
+  `wgkeys`, `dropshow`, `opshow` and `cgnatshow` are ported to
+  `rust/crates/prisma-core` and exposed to Python by `rust/crates/prisma-py`.
+  `rust/pyshim/run.py` runs an original suite with the port answering its
+  imports. `test/test_rust_bridge.sh` runs the nine suites that reach those
+  modules that way, and they pass. Through the bridge, a function that takes
+  a dict costs up to 26 times the Python's
+  ([#692](https://github.com/andrediashexa/hexarouting/issues/692)). The
+  Python is what a box runs; nothing a box runs changes.
+
 * **Rust is part of the build, pinned and offline**
   ([#677](https://github.com/andrediashexa/hexarouting/issues/677), a child
   of [#675](https://github.com/andrediashexa/hexarouting/issues/675)). The

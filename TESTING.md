@@ -163,6 +163,23 @@ Every cargo command is offline from then on. A machine with no cargo, no
 vendor cache or no cargo-deny is **NOT MEASURED** and says which. That is a
 state the runner reports, never a pass.
 
+**A ported Python module is held to the original's own suite**
+([#678](https://github.com/andrediashexa/prismarouting/issues/678)).
+`rust/crates/prisma-py` builds the Python module `prisma_native`, one
+submodule for each module ported. `python3 rust/pyshim/run.py
+test/test_<module>.py` runs the suite as `python3` would, unmodified, with an
+import hook first in `sys.meta_path` that answers `import <module>` with the
+port. The first line on stderr names the modules the port answered, so a
+green run cannot be mistaken for the Python's. `test/test_rust_bridge.sh`
+runs every suite that imports a ported module, directly or through its
+caller, and fails a run where the hook did not answer. `PRISMA_RUST_ONLY=a,b`
+narrows the swap to those modules, to find which one a failure is in.
+
+`python3 rust/pyshim/bench.py [module ...]` records every call a module's
+suite makes, replays each on both sides, and prints the median ns per call.
+It measures; it is not a suite yet
+([#692](https://github.com/andrediashexa/prismarouting/issues/692)).
+
 `cargo deny check advisories` needs the RustSec database, which is the
 network. It belongs to the gate, not to `make test`.
 
