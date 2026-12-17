@@ -3,9 +3,12 @@
 # NO-OFF-RUN: this lab measures a ceiling and takes no switch; there is no "off" to run it against.
 # The forwarding ceiling of one worker and of all of them, on the bench (#660).
 #
-#   W=1 sh tools/lab.sh ceiling       one worker (no handoff)
-#   W=7 sh tools/lab.sh ceiling       seven, the first production box's count
-#   CEIL_SECONDS=5 CEIL_SIZES="64 512 1500" CEIL_SUBS=64
+#   sh tools/lab.sh ceiling                   one worker (no handoff)
+#   LAB_WORKERS=7 sh tools/lab.sh ceiling     seven, the first production box's count
+#
+# The worker count is LAB_WORKERS, the one variable tools/lab.sh carries into
+# the container. A first version read `W`, which it does not: three runs said
+# "workers: 1" under a heading that asked for seven.
 #
 # WHAT IT MEASURES. `show system load` cannot say how much more a worker
 # carries while the traffic is far below its limit: at one packet a call a
@@ -33,10 +36,11 @@ mkdir -p /run/vpp /vpp_plugins /etc/prisma-routing
 cd /src
 use_binary_api
 
-W=${W:-1}
-T=${CEIL_SECONDS:-5}
-SIZES=${CEIL_SIZES:-"64 512 1500"}
-SUBS=${CEIL_SUBS:-64}
+W=${LAB_WORKERS:-1}
+[ "$W" -ge 1 ] 2>/dev/null || W=1
+T=5
+SIZES="64 512 1500"
+SUBS=64
 CONF=$(LAB_WORKER_COUNT=$W startup_conf test workers)
 vpp -c "$CONF" > /tmp/vpp.log 2>&1 &
 wait_vpp /tmp/vpp.log || exit 1
