@@ -677,6 +677,41 @@ check(_lg["facts"] is _SL and _ls.asked == 3
       and A.system_load_read(_LoadSh(), None)["facts"] is _SL,
       f"one window, and the screen is drawn from the reading: {_lg}")
 
+# `commit at`, `system reboot at`, `clear schedule`, `show schedule` through
+# the API (#666).
+check(A.commit_line(at="tomorrow 03:00") == "commit at tomorrow 03:00"
+      and A.commit_line(at="03:00", comment="x") == "commit at 03:00"
+      and A.commit_line(comment="x") == "commit comment x",
+      "commit_line: at is the whole line, the VTY takes it first and alone")
+check(A.clear_line("schedule_commit") == "clear schedule commit"
+      and A.clear_line("schedule_reboot") == "clear schedule reboot"
+      and A.clear_line("schedule_all") == "clear schedule",
+      "clear_line: the three schedule targets")
+_sc = A.schedule_fields({"commit": {"when": 1800000000.0, "by": "ana",
+                                    "base": "x", "body": "", "kind": "commit"},
+                         "reboot": None})
+check(_sc == {"commit": {"scheduled": True, "by": "ana", "when": 1800000000.0},
+              "reboot": {"scheduled": False}},
+      f"schedule_fields: what waits, who asked and when; nothing is not: {_sc}")
+check(A.schedule_fields({"commit": {"when": 1.0, "by": "-"}, "reboot": None}
+                        )["commit"]["by"] == ""
+      and A.schedule_fields(None)["commit"] == {"scheduled": False},
+      "no account recorded is empty, and no reading is nothing scheduled")
+
+
+class _SchedSh:
+    def schedule_facts(self):
+        return {"commit": None, "reboot": {"kind": "reboot", "when": 5.0, "by": "a",
+                                           "base": "-", "body": ""}}
+
+    def show_schedule(self, facts=None):
+        print("  sched", sum(1 for v in facts.values() if v))
+
+
+_sg = A.handle(_SchedSh(), "schedule", None)
+check(_sg["facts"]["reboot"]["by"] == "a" and _sg["text"] == "  sched 1\n",
+      f"the screen is drawn from the reading the fields come from: {_sg}")
+
 print("=== Worker and Sessions: each account's own process ===")
 me = __import__("pwd").getpwuid(os.getuid()).pw_name
 A.become(me)

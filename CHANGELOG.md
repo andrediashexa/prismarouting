@@ -77,6 +77,26 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`commit at <when>` and `system reboot at <when>`: the box does it, at the
+  moment named**
+  ([#666](https://github.com/andrediashexa/hexarouting/issues/666)).
+  `commit at 03:00` validates the candidate now and has the box apply it at
+  03:00; `system reboot at tomorrow 04:30` restarts it then. `<when>` is
+  `HH:MM` (today's if still ahead, else tomorrow's), `today`/`tomorrow`, a
+  weekday, `YYYY-MM-DD HH:MM` or `in <n> minutes|hours`, in the box's clock,
+  from one minute to 30 days ahead. The schedule is a file under
+  `/etc/prisma-routing` that `prisma-routing-schedule.timer` polls every 15 s,
+  as `commit confirmed`'s deadline is (#212): logging out cancels nothing.
+  A scheduled commit records the running configuration it was written
+  against and is **refused** at the moment if the box changed since; an
+  action more than 10 minutes late (a box that was off) is dropped and said,
+  never caught up. One of each at a time; `show schedule` lists them,
+  `clear schedule [commit | reboot]` cancels, and every schedule, execution,
+  refusal and cancellation is in the event history. Through the API:
+  `GetSchedule`, `CommitRequest.at`, `SystemActionRequest.at` (Reboot) and
+  `Clear` targets `SCHEDULE_COMMIT`, `_REBOOT` and `_ALL`. The wiki's commit
+  page says it in the three languages.
+
 ### Fixed
 
 ## 0.158.11 - show system load through the API

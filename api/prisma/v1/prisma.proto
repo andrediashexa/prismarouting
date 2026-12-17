@@ -299,6 +299,11 @@ message CommitRequest {
   bool acknowledge_remap = 4;
   bool acknowledge_cutoff = 5;
   bool acknowledge_diverge = 6;
+  // `commit at <when>` (#666): the box applies the candidate at that moment
+  // by itself - "03:00", "tomorrow 03:00", a weekday, "YYYY-MM-DD HH:MM" or
+  // "in <n> minutes|hours", in the box's local time - and nothing is applied
+  // now. Cannot be combined with the other fields (INVALID_ARGUMENT).
+  string at = 7;
 }
 
 message CommitResponse {
@@ -1822,6 +1827,9 @@ service OperationalService {
   // file for a card the box did not have, and goes on when it appears.
   rpc GetPendingConfiguration(GetPendingConfigurationRequest)
       returns (PendingConfiguration);
+  // `show schedule` (#666): the commit and the reboot the box will carry out
+  // by itself, and when. Any account.
+  rpc GetSchedule(GetScheduleRequest) returns (Schedule);
   // `show cgnat memory`: the dataplane's main heap, which holds every
   // session, and how many more sessions still fit in it.
   rpc GetCgnatMemory(GetCgnatMemoryRequest) returns (CgnatMemory);
@@ -2756,6 +2764,24 @@ message InterfaceDropsReport {
 
 message GetPendingConfigurationRequest {}
 
+message GetScheduleRequest {}
+
+// One scheduled action.
+message ScheduledAction {
+  bool scheduled = 1;
+  // The moment the box will carry it out; unset when not scheduled.
+  google.protobuf.Timestamp when = 2;
+  // The account that scheduled it.
+  string by = 3;
+}
+
+message Schedule {
+  ScheduledAction commit = 1;
+  ScheduledAction reboot = 2;
+  // `show schedule`, verbatim.
+  string text = 3;
+}
+
 // What `prismash --load` left out on this boot (#575). The health service
 // prisma.v1.Configuration is NOT_SERVING exactly while `pending` is true.
 message PendingConfiguration {
@@ -3442,6 +3468,11 @@ message ClearRequest {
     TARGET_PPPOE_ADDRESS = 10;
     // `clear pppoe session all`: every session. No `name`.
     TARGET_PPPOE_ALL = 11;
+    // `clear schedule commit`, `clear schedule reboot` and `clear schedule`
+    // (#666): cancel what the box was told to do by itself. No `name`.
+    TARGET_SCHEDULE_COMMIT = 12;
+    TARGET_SCHEDULE_REBOOT = 13;
+    TARGET_SCHEDULE_ALL = 14;
   }
   Target target = 1;
   string name = 2;
@@ -4666,6 +4697,10 @@ service SystemService {
 message SystemActionRequest {
   // Act despite REASON_UNSAVED or REASON_CONFIRM_PENDING.
   bool force = 1;
+  // `system reboot at <when>` (#666): schedule it for that moment, as
+  // CommitRequest.at spells one; nothing happens now, so `force` does not
+  // apply. Reboot only - Shutdown refuses it (INVALID_ARGUMENT).
+  string at = 2;
 }
 
 message SystemActionResponse {

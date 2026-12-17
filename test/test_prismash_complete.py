@@ -499,8 +499,8 @@ check(o == {"system"} and prefix == "syst",
 o, _, _ = opts("operational", "system re")
 check(o == {"reboot"}, f"'system re' completes to reboot alone: {sorted(o)}")
 o, hint, _ = opts("operational", "system reboot ")
-check(o == {prismash.ENTER} and hint is None,
-      f"and nothing follows the verb - Enter runs it, said as such (#557): "
+check(o == {prismash.ENTER, "at"} and hint is None,
+      f"Enter runs it, and only 'at' (#666) may follow - said as such (#557): "
       f"options={sorted(o)} hint={hint!r}")
 # The help beside each verb has to say what it costs, because `?` is where
 # an operator reads that before typing it. Read through _options, which is
@@ -3772,7 +3772,7 @@ check(offered("show isis ")[0] == {"adjacency", "interface"},
 
 print("\n=== clear reaches the IGPs too ===")
 check(offered("clear ")[0] == {"bgp", "ospf", "isis", "interface", "cgnat",
-                                "nat64", "pppoe", "configuration"},
+                                "nat64", "pppoe", "configuration", "schedule"},
       f"clear offers: {sorted(offered('clear ')[0])}")
 check(offered("clear ospf ")[0] == {"process", "neighbor"},
       f"clear ospf offers: {sorted(offered('clear ospf ')[0])}")

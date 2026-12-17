@@ -1,0 +1,23 @@
+[Unit]
+Description=Prisma Routing - carry out a 'commit at' or 'system reboot at' that has come due
+Documentation=file:///usr/share/doc/prisma-routing/routing.md
+After=prisma-routing.service
+Wants=prisma-routing.service
+# Nothing is started when nothing is scheduled: systemd stats one glob every
+# fifteen seconds and the interpreter runs only while an action waits (#666).
+# The FILE is the schedule, and `clear schedule` removes it.
+ConditionPathExistsGlob=/etc/prisma-routing/schedule-*
+
+[Service]
+Type=oneshot
+# After a reboot the dataplane may still be starting, and a scheduled commit
+# refused because VPP had not answered yet would be read as one that did not
+# happen: the same wait the confirm unit makes.
+ExecStartPre=/usr/lib/prisma-routing/wait-for-vpp 60
+ExecStart=/usr/bin/prismash --schedule-due
+MemoryMax=512M
+# On the console as well as in the journal: a box that applied a change or
+# restarted itself with nobody at the keyboard is the event the person who
+# scheduled it will look for.
+StandardOutput=journal+console
+StandardError=journal+console
