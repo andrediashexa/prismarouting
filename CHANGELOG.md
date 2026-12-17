@@ -79,6 +79,21 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **The history reads the live dataplane after it restarts, and the API closes
+  what it opens**
+  ([#673](https://github.com/andrediashexa/hexarouting/issues/673)).
+  After the dataplane restarted on the first production box (2026-12-17 10:12,
+  #672) prisma-web's traffic chart read 0 bps for 26 minutes on a box
+  forwarding 120 kpps. The sampler kept one statistics reader for the life of
+  the process; a reader maps the segment once and reads its epoch out of that
+  mapping, so on a dead dataplane's segment nothing changes and nothing raises:
+  every sample was the counters of the moment it died. The cards beside the
+  chart opened a reader a request and were right, which is what made the box
+  look half alive. A sample opens its own reader and closes it now, and a
+  reader any rpc opens gives its mapping back when it is let go: the process
+  held 13 of them 30 seconds after it started. The 26 minutes already saved
+  stay at zero.
+
 ## 0.159.0 - commit at and system reboot at: the box does it at the moment named
 
 ### Added

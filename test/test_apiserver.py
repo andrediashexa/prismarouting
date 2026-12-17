@@ -1332,6 +1332,45 @@ s10 = list(H4.samples())[-1]
 check(s10["interfaces"] == [] and s10["cgnat"] is None and s10["memory_used_bytes"] is None,
       "a dataplane that answers nothing is a sample of nothing, not of zeros")
 
+print("=== #673: a sample reads the live dataplane, not the one that died ===")
+
+
+class _Reader:
+    """A statistics reader that remembers it was opened and closed."""
+
+    def __init__(self, serial):
+        self.serial, self.closed = serial, 0
+
+    def disconnect(self):
+        self.closed += 1
+
+
+_opened = []
+
+
+def _factory():
+    r = _Reader(len(_opened))
+    _opened.append(r)
+    return r
+
+
+check(A.with_stats(_factory, lambda r: r.serial) == 0
+      and A.with_stats(_factory, lambda r: r.serial) == 1,
+      "each sample opens its own reader: the second is not the first's")
+check(all(r.closed == 1 for r in _opened),
+      "and each reader is closed after its sample, so no mapping outlives it")
+try:
+    A.with_stats(_factory, lambda r: 1 / 0)
+except ZeroDivisionError:
+    pass
+check(_opened[-1].closed == 1,
+      "a sample that raises still gives its reader back")
+_r = _Reader(9)
+_r.disconnect = lambda: (_ for _ in ()).throw(OSError("gone"))
+A.close_stats(_r)
+check(True, "closing a reader that cannot be closed does not raise")
+A.close_stats(_Reader(10))
+
 print("=== #598: each CPU's usage, in the sampler ===")
 _wl = [{"worker": 0, "cpu": 3, "busy_ratio": 0.25, "loops_per_second": 3e6},
        {"worker": 1, "cpu": 4, "busy_ratio": 0.0, "loops_per_second": 98.0}]
