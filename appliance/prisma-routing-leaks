@@ -43,6 +43,17 @@ VPP's table holds. A dataplane that restarted has lost them all; each tick
 asks VPP whether each wanted route is still there and puts back the ones
 that are not.
 
+A BLACKHOLE THE KERNEL ALREADY HELD (#667). linux-nl copies what the kernel
+ANNOUNCES from the first pair on and never reads what it already holds, so a
+`next-hop blackhole` loaded at boot, or one zebra installed before the
+dataplane's socket existed, is in the kernel and absent from VPP's FIB - and a
+packet for a pool address that is not a session then follows the default
+route instead of being dropped. Measured by lab/blackhole-boot.sh: absent
+after a boot and after a dataplane restart, `drop` when added live. The same
+reconciliation adds it, as `ip route add <prefix> table <t> via drop`, when the
+kernel holds it and VPP does not, and removes it again when the kernel's goes.
+A route linux-nl did copy is left as it is: its entry is already a drop.
+
 THE BOX'S OWN VRFS ARE LEFT ALONE: a VRF whose name starts with prisma-
 (prisma-bp, the containers' backplane) is neither read nor written - no
 route leaks into or out of it, which the VTY already refuses.
@@ -65,6 +76,9 @@ SETTLE = 0.3
 
 MAIN = 254          # the kernel's main table: VPP's table 0
 OWN = "prisma-"     # the box's own VRFs
+# The "source table" of a leak that is not a lookup but a drop: a blackhole
+# the kernel holds (#667). A table number is never negative.
+DROP = -1
 
 
 def say(msg):
@@ -107,7 +121,8 @@ def leaked(routes, vrfs, table, family):
     """
     The routes of one kernel table, from `ip -j -<family> route show table
     <table>`, whose way out is a VRF device: {(family, VPP table, prefix,
-    VPP table to look up in)}. A route the kernel made (`proto kernel`), one
+    VPP table to look up in)}; and a blackhole route, whose last member is
+    DROP (#667). A route the kernel made (`proto kernel`), one
     that is not unicast, an IPv6 link-local or multicast prefix, and an
     ECMP route (its paths are `nexthops`, and one path through a VRF among
     real ones is not a lookup) are not leaks this can copy.
@@ -115,6 +130,16 @@ def leaked(routes, vrfs, table, family):
     out = set()
     by_table = {t: n for n, t in vrfs.items()}
     for r in routes:
+        if r.get("type") == "blackhole":
+            prefix = prefix_of(r.get("dst", ""), family)
+            # The table's own default is already VPP's drop; a link-local or
+            # multicast IPv6 prefix is the kernel's, not an operator's.
+            if r.get("protocol") == "kernel" or prefix in ("0.0.0.0/0", "::/0"):
+                continue
+            if family == 6 and prefix.lower().startswith(("fe80:", "ff")):
+                continue
+            out.add((family, vpp_table(table), prefix, DROP))
+            continue
         if r.get("type", "unicast") != "unicast":
             continue
         if r.get("protocol") == "kernel" or "nexthops" in r:
@@ -136,6 +161,8 @@ def leaked(routes, vrfs, table, family):
 def route_command(op, leak):
     """The vppctl line that adds or deletes one leak's route."""
     family, table, prefix, source = leak
+    if source == DROP:
+        return f"ip route {op} {prefix} table {table} via drop"
     return (f"ip route {op} {prefix} table {table} "
             f"via ip{family}-lookup-in-table {source}")
 
@@ -167,6 +194,8 @@ def installed(text, leak):
             entry.append(more)
         # The forwarding line names the TABLE (`lookup in ipv4-VRF:10`);
         # the path's `fib-index:` is VPP's index of it, a different number.
+        if source == DROP:
+            return any("dpo-drop" in more for more in entry)
         kind = "ipv6" if family == 6 else "ipv4"
         return any(more.endswith(f"lookup in {kind}-VRF:{source}")
                    for more in entry)
@@ -242,6 +271,9 @@ def describe(leak, vrfs):
     family, table, prefix, source = leak
     names = {vpp_table(t): n for n, t in vrfs.items()}
     names.setdefault(0, "default")
+    if source == DROP:
+        return (f"{prefix} in {names.get(table, 'table %d' % table)}, "
+                f"a blackhole the kernel holds (VPP table {table}, a drop)")
     return (f"{prefix} in {names.get(table, 'table %d' % table)}, "
             f"through {names.get(source, 'table %d' % source)} "
             f"(VPP table {table}, a lookup in table {source})")
