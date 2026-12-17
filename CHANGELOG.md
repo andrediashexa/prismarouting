@@ -77,6 +77,22 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`show system load` prints what the bench measured a worker forwards**
+  ([#660](https://github.com/andrediashexa/hexarouting/issues/660)).
+  The headroom line is a floor - a packet costs far more at one a call than
+  under load - and nothing said how far below the ceiling it sits. `lab/ceiling.sh`
+  runs the CGNAT's own graph with the packet generator in place of the card,
+  flat out at 256 packets a call, both directions at 64, 512 and 1500 bytes, over
+  one, four and seven workers with the handoff in the figure: seven workers
+  forwarded 5.7 to 6.0 million packets a second at 1500 bytes and 10.6 to
+  10.9 million at 64, with no packet dropped by the handoff's queues. One worker
+  forwards about 800 thousand to 1.5 million; the production box's floor read
+  77 thousand. The lower direction of the seven-worker rows is printed under the
+  headroom as `bench reference`, with its source and the words that a card, a
+  VM and its hyperthreads carry less; `docs/architecture.md` records the runs
+  and the CPU, and `docs/snmp-plan.md` takes 70% of the ceiling as the worker
+  load warning, a proposal to be argued with a production box's own figures.
+
 ### Fixed
 
 ## 0.160.1 - A blackhole the kernel already holds is in the dataplane
