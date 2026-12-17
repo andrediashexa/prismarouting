@@ -23,6 +23,7 @@ flowchart LR
 | `commit cutoff` |           | aplica uma mudança que deixa de anunciar o prefixo por onde esta sessão chegou |
 | `commit diverge` |           | aplica uma mudança que mapeia assinantes de forma diferente do par com quem esta caixa divide um endereço de serviço |
 | `commit confirmed [<1-60>]` | minutos; sem número, 10 | aplica, e desfaz sozinho a menos que seja confirmado |
+| `commit at <quando>` | `03:00`, `amanhã`/`tomorrow 03:00`, dia da semana, `AAAA-MM-DD HH:MM` ou `in <n> minutes\|hours` | a própria caixa aplica a candidata nesse momento; nada é aplicado agora |
 | `commit comment <texto>` | texto livre; aspas em volta são retiradas | registra uma nota junto com este commit, que `show rollback` mostra ao lado da revisão |
 
 `commit` funciona em qualquer nível do modo de configuração — dentro de `nat`, de `cgnat`, de um pool, de uma conta, de um bloco de roteamento — e depois dele você continua no nível em que estava. No modo operacional ele é recusado: entre com `configure` antes.
@@ -38,6 +39,26 @@ flowchart LR
 A recusa da segunda linha existe porque quem digita aquilo espera um desfazer automático; antes ela gravava tudo como comentário e não abria janela nenhuma.
 
 `commit check` vem sozinho: é uma pergunta, não aplica nada, e o que vier depois de `check` não muda a resposta.
+
+### Agendar: `commit at` e `system reboot at`
+
+Quem agenda uma mudança para as 03:00 está dormindo às 03:00, e a sessão que digitou o comando já acabou. Por isso quem cumpre é a **caixa**, não a sessão: o agendamento é um arquivo, e uma unidade do sistema o consulta a cada 15 segundos. Sair do VTY não cancela nada.
+
+| Digitado | O que a caixa faz |
+|----------|-------------------|
+| `commit at 03:00` | valida a candidata agora e a aplica às 03:00 — hoje, se ainda não passou, senão amanhã |
+| `commit at tomorrow 03:00` | o mesmo, no dia seguinte (também `today`, um dia da semana em inglês ou `2026-12-20 03:00`) |
+| `system reboot at 04:30` | reinicia a caixa nesse momento; as sessões terminam e ela volta sozinha |
+| `show schedule` | o que está agendado, quando, e por quem |
+| `clear schedule [commit \| reboot]` | cancela o agendamento, ou os dois |
+
+O horário é o do relógio da caixa. Aceita-se de 1 minuto a 30 dias à frente; depois disso a caixa recusa, para que um agendamento esquecido não fique para sempre.
+
+**Um `commit at` só se cumpre em uma caixa que não mudou.** Ele guarda a configuração em vigor contra a qual a candidata foi escrita. No momento marcado, se a configuração em vigor já é outra, alguém mexeu na caixa no intervalo e aplicar a candidata antiga desfaria o trabalho dessa pessoa: a caixa **recusa**, registra o motivo no histórico de eventos e apaga o agendamento.
+
+**Uma caixa desligada no momento marcado não "tira o atraso".** Passados 10 minutos do horário, a ação é descartada e o evento diz isso: um reinício marcado para as 03:00 que encontra a caixa subindo às 09:00 é o reinício que ela acabou de fazer.
+
+Há um `commit at` e um `system reboot at` por vez; agendar de novo troca o anterior. Todo agendamento, cumprimento, recusa e cancelamento vai para o histórico de eventos.
 
 ### `commit check` antes de qualquer coisa
 

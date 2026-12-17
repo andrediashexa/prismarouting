@@ -330,8 +330,12 @@ def edit_lines(path, lines):
 
 
 def commit_line(comment="", confirmed_minutes=0, remap=False, cutoff=False,
-                diverge=False):
-    """The `commit` an API Commit is, in the order the VTY reads its words."""
+                diverge=False, at=""):
+    """The `commit` an API Commit is, in the order the VTY reads its words.
+    `at` is `commit at <when>` and is the whole line: the VTY takes it first
+    and alone (#666)."""
+    if at:
+        return " ".join(["commit", "at"] + at.split())
     words = ["commit"]
     words += [w for w, on in (("remap", remap), ("cutoff", cutoff),
                               ("diverge", diverge)) if on]
@@ -1513,6 +1517,9 @@ READERS = {
     "tuning_advice": lambda sh, a: tuning_advice_read(sh, a or {}),
     # `show system load` over a window (#671).
     "system_load": lambda sh, a: system_load_read(sh, a),
+    # `show schedule` (#666).
+    "schedule": lambda sh, a: facts_screen(sh, sh.schedule_facts,
+                                           sh.show_schedule),
     # #598: the CPUs' topology and `show system cpu cores`, drawn from it and
     # from the sampler's usage `a` ({"rows", "said"}) - nothing measured.
     "cpu_cores": lambda sh, a: facts_screen(
@@ -1557,6 +1564,21 @@ def cpu_topology_pb(pb, t):
         logical_cpus=t["logical_cpus"],
         socket_cores=[pb.CpuSocket(**s) for s in t["socket_cores"]],
         cpus=[pb.LogicalCpu(**c) for c in t["cpus"]])
+
+
+def schedule_fields(facts):
+    """
+    Schedule's two actions from Shell.schedule_facts(): {"commit": {...},
+    "reboot": {...}}, each {"scheduled", "by", "when"} with "when" the epoch
+    the box will carry it out (the rpc turns it into a Timestamp), or just
+    {"scheduled": False} when nothing waits.
+    """
+    out = {}
+    for kind in ("commit", "reboot"):
+        p = (facts or {}).get(kind)
+        out[kind] = ({"scheduled": True, "by": p["by"] if p["by"] != "-" else "",
+                      "when": p["when"]} if p else {"scheduled": False})
+    return out
 
 
 def system_load_read(sh, a):
@@ -2085,6 +2107,10 @@ CLEAR_LINES = {
     "ospf_neighbor": "clear ospf neighbor {name}",
     "isis_adjacency": "clear isis adjacency {name}",
     "configuration_pending": "clear configuration pending",
+    # #666: what the box was told to do by itself.
+    "schedule_commit": "clear schedule commit",
+    "schedule_reboot": "clear schedule reboot",
+    "schedule_all": "clear schedule",
     # #597: PPPoE sessions, by id, by user, by inside address, or all.
     "pppoe_session": "clear pppoe session {name}",
     "pppoe_user": "clear pppoe session user {name}",
@@ -4122,11 +4148,18 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                 c = sessions.get(acct, req.candidate_id)
             except KeyError:
                 gone(context, acct, req.candidate_id)
+            if req.at and (req.comment or req.confirmed_minutes
+                           or req.acknowledge_remap or req.acknowledge_cutoff
+                           or req.acknowledge_diverge):
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT,
+                              "at schedules the commit as it is: it cannot "
+                              "be combined with comment, confirmed_minutes "
+                              "or an acknowledgement")
             c["worker"].ask("feed", ["top"])
             r = commit(sessions, acct, req.candidate_id, comment=req.comment,
                        confirmed_minutes=req.confirmed_minutes,
                        remap=req.acknowledge_remap, cutoff=req.acknowledge_cutoff,
-                       diverge=req.acknowledge_diverge)
+                       diverge=req.acknowledge_diverge, at=req.at)
             if r["moved"]:
                 fail(context, grpc.StatusCode.FAILED_PRECONDITION, r["moved"],
                      "the running configuration changed since this candidate "
@@ -4785,6 +4818,20 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                 transceivers=[pb.Transceiver(**transceiver.transceiver_fields(m))
                               for m in f["modules"]])
 
+        # not a unit: an rpc, driven by lab/api-grpc.sh; schedule_fields() is
+        # what it does, and is tested.
+        def GetSchedule(self, req, context):
+            got = self._ask(context, "schedule")
+            f = schedule_fields(got["facts"])
+            out = pb.Schedule(text=got["text"])
+            for kind in ("commit", "reboot"):
+                a = dict(f[kind])
+                when = a.pop("when", None)
+                getattr(out, kind).CopyFrom(pb.ScheduledAction(**a))
+                if when:
+                    getattr(out, kind).when.CopyFrom(ts(when))
+            return out
+
         # not a unit: an rpc, driven by lab/api-grpc.sh; system_load_read()
         # and system_load_fields() are what it does, and are tested.
         def GetSystemLoad(self, req, context):
@@ -5297,10 +5344,24 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
 
         # not a unit: an rpc, driven by lab/api-grpc.sh.
         def Reboot(self, req, context):
+            if req.at:
+                # Scheduling restarts nothing now, so what a restart would
+                # lose is not asked: the VTY says it when it is carried out.
+                res = self._worker(context).ask(
+                    "feed", ["system reboot at " + req.at])
+                if res["failed"]:
+                    why = action_reason(res["output"])
+                    fail(context, action_code(grpc, why), res["output"],
+                         stage="action", reason=why)
+                return pb.SystemActionResponse(output=res["output"])
             return self._box(req, context, "reboot")
 
         # not a unit: an rpc, driven by lab/api-grpc.sh.
         def Shutdown(self, req, context):
+            if req.at:
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT,
+                              "at is for Reboot; a shutdown cannot be "
+                              "scheduled")
             return self._box(req, context, "shutdown")
 
         # not a unit: an rpc, driven by lab/api-grpc.sh; hostrun() and

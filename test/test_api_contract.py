@@ -105,7 +105,7 @@ want = {
                            # #670: `show interface drops`.
                            "GetInterfaceDrops",
                            # #575: what the boot left out for a card.
-                           "GetPendingConfiguration",
+                           "GetPendingConfiguration", "GetSchedule",
                            "GetCgnatMemory", "ListBlocks", "GetIdentity",
                            "VerifyHistory", "ListAlgs", "ListForwards",
                            "GetHaStatus",

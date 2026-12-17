@@ -4672,10 +4672,11 @@ n = len(frr.asked)
 rv, text = driven(lambda: sh.do_clear("clear bgp"))
 check(len(frr.asked) == n and rows(text)[0]
       == "error: usage: clear bgp <neighbour> [soft [in|out]]"
-      and len(rows(text)) == 7 and rows(text)[6].strip() == "clear configuration pending"
+      and len(rows(text)) == 8 and rows(text)[6].strip() == "clear configuration pending"
+      and rows(text)[7].strip() == "clear schedule [commit | reboot]"
       and rows(text)[5].strip() == "clear pppoe session <id> | user <name> | "
       "address <A.B.C.D> | all",
-      f"no neighbour is the usage, all seven shapes (#558 phase 5 added "
+      f"no neighbour is the usage, all eight shapes (#666 added the last; #558 phase 5 added "
       f"interface counters and a CGNAT subscriber): {text!r}")
 sh = shell(frr=frr, running=cfg, caps={prismash.CAP_CGNAT})
 rv, text = driven(lambda: sh.do_clear("clear bgp 10.0.0.2"))
@@ -12055,6 +12056,184 @@ check("not answering" in _dead.load_refusal,
 rv, text = driven(lambda: _dead.show_system_load([], facts=None))
 check("not answering" in text, "and a None reading is the refusal")
 ok("show system load reads two windows and draws the busiest worker")
+
+print("\n=== commit at, system reboot at, show and clear schedule (#666) ===")
+import tempfile as _tf
+import schedule as _sch
+_sd = _tf.mkdtemp()
+_ssh = shell()
+_ssh.sched = {k: _sch.Slot(_sd, k) for k in _sch.KINDS}
+_ssh.candidate = _ssh.running_config()
+_applied = []
+_ssh.apply = lambda cfg, check_only=False: (_applied.append(
+    (cfg.text(), check_only)) or True)
+_events = []
+_ssh.record_event = lambda *a, **k: _events.append((a, k))
+_ssh.record_applied = lambda *a, **k: _applied.append(("record", a[0]))
+_ssh.record_reboot = lambda kind: _applied.append(("reboot", kind))
+_ssh.record_asked = lambda *a, **k: None
+_ssh.ask_systemd = lambda verb: (_applied.append(("systemd", verb)) or (0, []))
+with spoken() as o:
+    _ssh.do_commit(["at", "03:00"])
+check("no changes to commit; nothing was scheduled" in o.getvalue()
+      and _ssh.sched["commit"].read() is None,
+      f"commit at with nothing to commit schedules nothing: {o.getvalue()!r}")
+_ssh.candidate = Config.parse(_ssh.running_config().text() + "\nhostname WHEN\n") \
+    if False else _ssh.candidate
+with spoken() as o:
+    _ssh.do_commit(["at", "25:00"])
+check(rows_of(o.getvalue())[0] == "error: commit at: the time is not accepted"
+      and "'25:00' is not a time" in " ".join(o.getvalue().split())
+      and _ssh.sched["commit"].read() is None,
+      f"a time that is not one is refused: {o.getvalue()!r}")
+with spoken() as o:
+    _ssh.do_system(["reboot", "at", "in", "5", "minutes"])
+_r = _ssh.sched["reboot"].read()
+check(_r and "reboot scheduled for" in o.getvalue()
+      and abs(_r["when"] - (time.time() + 300)) < 5,
+      f"system reboot at is armed on disk for the moment named: {o.getvalue()!r}")
+check(_applied == [], "and nothing was done now")
+with spoken() as o:
+    _ssh.show_or_pass("show schedule")
+check("system reboot" in o.getvalue() and ("in 0h05m" in o.getvalue() or "in 0h04m" in o.getvalue())
+      and "schedule' does" in o.getvalue(),
+      f"show schedule lists it: {o.getvalue()!r}")
+check(all(len(x) <= 79 for x in rows_of(o.getvalue())),
+      "every row fits the console")
+check(_ssh.schedule_due() == 0 and _applied == [],
+      "the unit, before its moment, does nothing")
+_r["when"] = time.time() - 5
+_ssh.sched["reboot"].arm(_r["when"], "ana")
+check(_ssh.schedule_due() == 0 and ("systemd", "reboot") in _applied
+      and _ssh.sched["reboot"].read() is None,
+      f"at its moment the box restarts itself, once: {_applied}")
+_ssh.sched["reboot"].arm(time.time() - 3600, "ana")
+_applied.clear()
+with spoken() as o:
+    _ssh.schedule_due()
+check(_applied == [] and "dropped" in o.getvalue()
+      and _ssh.sched["reboot"].read() is None,
+      f"a reboot an hour late is dropped and said, not done: {o.getvalue()!r}")
+
+# A scheduled commit: bound to the running configuration it was written against.
+_base = _ssh.running_config()
+_cand = _base.text() + "\n"
+_ssh.sched["commit"].arm(time.time() - 5, "ana", _sch.config_hash(_base.text()),
+                         _base.text())
+_applied.clear()
+check(_ssh.schedule_due() == 0
+      and [a for a in _applied if a[0] == "record"] == [("record", "scheduled")]
+      and _ssh.sched["commit"].read() is None,
+      f"a commit due is applied as the box's own, once: {_applied}")
+_ssh.sched["commit"].arm(time.time() - 5, "ana", _sch.config_hash("other"),
+                         _base.text())
+_applied.clear()
+with spoken() as o:
+    _rc = _ssh.schedule_due()
+check(_rc == 1 and _applied == [] and "changed after it was scheduled"
+      in " ".join(o.getvalue().split())
+      and _ssh.sched["commit"].read() is None,
+      f"a box that changed under it refuses and clears: {o.getvalue()!r}")
+_ssh.sched["commit"].arm(time.time() + 600, "ana", "-", _base.text())
+_ssh.sched["reboot"].arm(time.time() + 600, "ana")
+with spoken() as o:
+    _ssh.do_clear("clear schedule reboot")
+check("the scheduled reboot is cancelled" in o.getvalue()
+      and _ssh.sched["reboot"].read() is None
+      and _ssh.sched["commit"].read() is not None,
+      f"clear schedule reboot cancels that one only: {o.getvalue()!r}")
+with spoken() as o:
+    _ssh.do_clear("clear schedule")
+check(_ssh.sched["commit"].read() is None
+      and "scheduled commit is cancelled" in o.getvalue(),
+      "clear schedule cancels what is left")
+with spoken() as o:
+    _ssh.do_clear("clear schedule")
+check("nothing was scheduled" in o.getvalue(), "and says so when nothing is")
+with spoken() as o:
+    _ssh.do_clear("clear schedule now")
+check("usage: clear schedule [commit | reboot]" in o.getvalue(),
+      "a word it does not take is refused")
+# The same functions, called by name, with a candidate that holds a change.
+_ssh.running_config = lambda: Config.parse("hostname OLD\n")
+_ssh.candidate = Config.parse("hostname NEW\n")
+with spoken() as o:
+    _ssh.schedule_commit(["tomorrow", "03:00"])
+_c = _ssh.sched["commit"].read()
+check(_c and "commit scheduled for" in o.getvalue()
+      and "hostname NEW" in _c["body"]
+      and _c["base"] == _sch.config_hash(Config.parse("hostname OLD\n").text()),
+      f"commit at arms the candidate, bound to the running one: {o.getvalue()!r}")
+check((_ssh.candidate.text(), True) in _applied,
+      "and checked it first, while somebody is here to read the refusal")
+with spoken() as o:
+    _ssh.show_schedule()
+check("commit" in o.getvalue() and "  in " in o.getvalue(),
+      f"show_schedule lists it: {o.getvalue()!r}")
+_ssh.apply = lambda cfg, check_only=False: False
+with spoken() as o:
+    _ssh.schedule_commit(["tomorrow", "04:00"])
+check("does not validate" in o.getvalue()
+      and _ssh.sched["commit"].read() == _c,
+      "a candidate the box would refuse is refused now, and the earlier one "
+      "stays")
+_ssh.apply = lambda cfg, check_only=False: True
+with spoken() as o:
+    _ssh.schedule_reboot(["26:00"])
+check("system reboot at: the time is not accepted" in o.getvalue()
+      and "'26:00' is not a time" in " ".join(o.getvalue().split())
+      and _ssh.sched["reboot"].read() is None,
+      f"schedule_reboot refuses a time that is not one: {o.getvalue()!r}")
+check(_ssh.when_or_refuse(["in", "2", "hours"], "commit") is not None
+      and _ssh.when_or_refuse(["never"], "commit") is None,
+      "when_or_refuse gives the moment, or says why not and gives None")
+check(_ssh.scheduled_commit({"when": time.time(), "base": "-",
+                             "body": "hostname NEW\n"}) is True
+      and ("record", "scheduled") in _applied,
+      "scheduled_commit applies what it was handed")
+check(_ssh.scheduled_commit({"when": time.time(), "base": "-",
+                             "body": "nonsense line here\n"}) is False,
+      "and refuses a body with lines this VTY cannot read")
+# The refusals a box meets: an unwritable directory, and a candidate it
+# would not take. Each printed here, so each has been watched firing.
+_real_slots = _ssh.sched
+_ssh.sched = {k: _sch.Slot("/proc/nope", k) for k in _sch.KINDS}
+with spoken() as o:
+    _ssh.schedule_commit(["tomorrow", "05:00"])
+    _ssh.schedule_reboot(["tomorrow", "05:00"])
+check("cannot schedule the commit" in o.getvalue()
+      and "cannot schedule the reboot" in o.getvalue()
+      and all(len(x) <= 79 for x in rows_of(o.getvalue())),
+      f"a directory that cannot be written is said, twice: {o.getvalue()!r}")
+_ssh.sched = _real_slots
+_ssh.sched["commit"].arm(time.time() + 600, "ana", "-", "hostname X\n")
+_real_clear = _ssh.sched["commit"].clear
+_ssh.sched["commit"].clear = lambda: (_ for _ in ()).throw(
+    PermissionError(13, "Permission denied"))
+with spoken() as o:
+    _ssh.clear_schedule(["commit"])
+check("cannot cancel the scheduled commit" in o.getvalue(),
+      f"a schedule that cannot be removed is said: {o.getvalue()!r}")
+_ssh.sched["commit"].clear = _real_clear
+_ssh.candidate = Config.parse("hostname NEW\n")
+_ssh.candidate.unknown = [(1, "what is this", "not a statement")]
+with spoken() as o:
+    _ssh.schedule_commit(["tomorrow", "06:00"])
+check("lines this VTY does not understand" in " ".join(o.getvalue().split()),
+      f"a candidate with lines nobody can apply is not scheduled: {o.getvalue()!r}")
+_ssh.candidate = Config.parse("hostname NEW\n")
+_ssh.apply = lambda cfg, check_only=False: False
+with spoken() as o:
+    _ssh.schedule_commit(["tomorrow", "06:00"])
+check("does not validate" in " ".join(o.getvalue().split()),
+      f"and one the box would refuse is not either: {o.getvalue()!r}")
+_ssh.apply = lambda cfg, check_only=False: True
+_ssh.clear_schedule(["commit"])
+with spoken() as o:
+    _ssh.clear_schedule([])
+check("nothing was scheduled" in o.getvalue(),
+      "clear_schedule by name: what is gone is gone")
+ok("commit at and system reboot at are the box's, not the session's")
 
 print("\n=== a second BGP instance in the default VRF is refused (#665) ===")
 _bsh = shell()

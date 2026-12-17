@@ -106,6 +106,7 @@ import doors
 import cpuview
 import tuneadvice
 import loadview
+import schedule
 import events
 import eventfwd
 import aaa as aaa_mod
@@ -2977,6 +2978,9 @@ SHOW = {
     "ipsec": ("IPsec tunnels: each one's IKE SA, peer, SAs and last failure",
               {"pki": ("the certificates and CAs this box holds; never a "
                        "key", None)}),
+    # #666: what the box will do by itself, and when.
+    "schedule": ("what the box will do by itself: a commit or a reboot, and "
+                 "when", None),
     "policy": ("routing policies: each one, its terms, where it is "
                "applied; named, what each term matched; route <prefix>, "
                "which decided it", "[<policy> | route <prefix>]"),
@@ -4341,6 +4345,7 @@ COMMIT = {
     "diverge": ("apply a change that maps subscribers differently from the "
                 "peer this box shares a service address with", None),
     "confirmed": ("apply, and roll back unless confirmed", "<1-60> minutes"),
+    "at": ("apply at a given time, by the box itself", "<when>"),
     "comment": ("record a note with this commit", "<text>"),
 }
 
@@ -5349,6 +5354,10 @@ TREE = {
                 "adjacency": ("all of them, or one system id",
                               "[<system-id>]"),
             }),
+            # #666: cancel what was scheduled.
+            "schedule": ("cancel what is scheduled", {
+                "commit": ("the scheduled commit", None),
+                "reboot": ("the scheduled reboot", None)}),
             # #575: give up what waits for a missing card, so `save` writes.
             "configuration": ("the saved file's statements kept for a card", {
                 "pending": ("give them up; 'save' then writes without them",
@@ -5367,7 +5376,7 @@ TREE = {
         "system": ("restart or shut down the box (root); it says what it "
                    "costs first", {
             "reboot": ("every session ends, unsaved changes are lost; comes "
-                       "back by itself", None),
+                       "back by itself", "[at <when>]"),
             "shutdown": ("every session ends, unsaved changes are lost; the "
                          "box stays off", None),
             "upgrade": ("the newest published release, or download, verify "
@@ -10659,6 +10668,8 @@ class Shell:
         self.log_watch = None
         self.rb = Rollback()
         self.confirm = ConfirmPending()
+        self.sched = {k: schedule.Slot(os.path.dirname(CONFIRM_PATH), k)
+                      for k in schedule.KINDS}
         self.state = ConfigState()
         # Set by `rollback <n>`, so the commit that applies it is counted
         # as a rollback in prConfigRollbacks (#524).
@@ -18624,6 +18635,9 @@ class Shell:
         if self.candidate is None:
             self.err("no candidate configuration")
             return
+        if args[:1] == ["at"]:
+            self.schedule_commit(args[1:])
+            return
 
         # THE REFUSAL load() MAKES ABOUT A FILE, on the batch that is this
         # box's other way of being handed a configuration. feed_batch()
@@ -20559,6 +20573,9 @@ class Shell:
         apply_dataplane_if gives the tuner, because nothing was written - a
         reboot that did not happen has no half that did.
         """
+        if rest[:2] == ["reboot", "at"]:
+            self.schedule_reboot(rest[2:])
+            return
         if rest == ["reboot"]:
             if not self.require(CAP_OPERATOR, "system reboot"):
                 return
@@ -25821,6 +25838,9 @@ class Shell:
         if line == "show configuration pending":
             self.show_pending()
             return
+        if line == "show schedule":
+            self.show_schedule()
+            return
         if line == "show configuration":
             self.print_config(self.candidate or self.running_config())
             return
@@ -29781,6 +29801,9 @@ class Shell:
         if w[1:3] == ["configuration", "pending"] and len(w) == 3:
             self.clear_pending()
             return
+        if w[1:2] == ["schedule"] and len(w) <= 3:
+            self.clear_schedule(w[2:])
+            return
         if w[:2] != ["clear", "bgp"] or len(w) < 3:
             self.err("usage: clear bgp <neighbour> [soft [in|out]]")
             print("       clear ospf process | clear ospf neighbor <A.B.C.D>")
@@ -29789,6 +29812,7 @@ class Shell:
             print("       clear cgnat subscriber <A.B.C.D>")
             print(f"       {pppoe_mod.CLEAR_USAGE}")
             print("       clear configuration pending")
+            print("       clear schedule [commit | reboot]")
             return
         if not self.require(CAP_ALL, "clear bgp"):
             return
@@ -32146,6 +32170,193 @@ class Shell:
         except OSError:
             pass
 
+    def schedule_facts(self):
+        """What is scheduled, {kind: pending or None} (#666): the one reading
+        `show schedule` draws and GetSchedule carries."""
+        return {k: self.sched[k].read() for k in schedule.KINDS}
+
+    def show_schedule(self, facts=None):
+        """`show schedule` (#666): what the box will do by itself, and when."""
+        facts = self.schedule_facts() if facts is None else facts
+        pend = [p for p in facts.values() if p]
+        for row in schedule.rows(pend):
+            print(row)
+        if pend:
+            print_prose("the box does it, not this session: logging out "
+                        "cancels nothing; 'clear schedule' does")
+
+    def clear_schedule(self, args):
+        """`clear schedule [commit | reboot]` (#666): cancel what waits."""
+        if args and (len(args) > 1 or args[0] not in schedule.KINDS):
+            self.err("usage: clear schedule [commit | reboot]")
+            return
+        kinds = args or list(schedule.KINDS)
+        if not self.require(CAP_OPERATOR if kinds == ["reboot"] else CAP_ALL,
+                            "clear schedule"):
+            return
+        done = 0
+        for k in kinds:
+            if not self.sched[k].read():
+                continue
+            try:
+                self.sched[k].clear()
+            except OSError as e:
+                self.err_prose(f"cannot cancel the scheduled {k}",
+                               f"{e.strerror}: {self.sched[k].path}")
+                return
+            self.record_event("info", f"the scheduled {k} was cancelled",
+                              kind="schedule")
+            print({"commit": "the scheduled commit is cancelled",
+                   "reboot": "the scheduled reboot is cancelled"}[k])
+            done += 1
+        if not done:
+            print("nothing was scheduled")
+
+    def when_or_refuse(self, words, what):
+        """The moment `words` name, or None after saying why not."""
+        when, why = schedule.parse_when(words)
+        if why:
+            self.err_prose(f"{what} at: the time is not accepted", why)
+            return None
+        return when
+
+    def schedule_commit(self, words):
+        """
+        `commit at <when>` (#666): the candidate, applied by the box at that
+        moment. Nothing is applied now. It is checked now, so a candidate that
+        would be refused is refused while somebody is here to read it, and
+        again at the moment against the running configuration it was written
+        against.
+        """
+        if not self.require(CAP_ALL, "commit at"):
+            return
+        when = self.when_or_refuse(words, "commit")
+        if when is None:
+            return
+        running = self.running_config()
+        if self.candidate.unknown or running.unknown:
+            self.err_prose("refusing to schedule: there are lines this VTY does "
+                           "not understand", "'commit check' prints them")
+            return
+        if not self.unapplied(running):
+            print("no changes to commit; nothing was scheduled")
+            return
+        if not self.apply(self.candidate, check_only=True):
+            self.err_prose("refusing to schedule: the candidate does not "
+                           "validate on this box", "nothing was scheduled; "
+                           "'commit check' says why")
+            return
+        try:
+            self.sched["commit"].arm(when, vppapi.identity()[0],
+                                     schedule.config_hash(running.text()),
+                                     self.candidate.text(),
+                                     umask=CONFIG_UMASK)
+        except OSError as e:
+            self.err_prose("cannot schedule the commit",
+                           f"{e.strerror}: {self.sched['commit'].path}")
+            return
+        self.record_event("info", f"a commit was scheduled for "
+                          f"{schedule.stamp(when)}", kind="schedule")
+        print(f"commit scheduled for {schedule.stamp(when)}")
+        print_prose("the box applies the candidate as it is now, if the "
+                    "running configuration is still this one; 'show "
+                    "schedule' lists it, 'clear schedule commit' cancels")
+
+    def schedule_reboot(self, words):
+        """`system reboot at <when>` (#666): the box restarts itself then."""
+        if not self.require(CAP_OPERATOR, "system reboot at"):
+            return
+        when = self.when_or_refuse(words, "system reboot")
+        if when is None:
+            return
+        try:
+            self.sched["reboot"].arm(when, vppapi.identity()[0], umask=CONFIG_UMASK)
+        except OSError as e:
+            self.err_prose("cannot schedule the reboot",
+                           f"{e.strerror}: {self.sched['reboot'].path}")
+            return
+        self.record_event("info", f"a reboot was scheduled for "
+                          f"{schedule.stamp(when)}", kind="schedule")
+        print(f"reboot scheduled for {schedule.stamp(when)}")
+        print_prose("every session ends then and the box comes back by "
+                    "itself; 'show schedule' lists it, 'clear schedule "
+                    "reboot' cancels")
+
+    def schedule_due(self):
+        """
+        Carry out what is scheduled and has come due; what is late is dropped
+        and said (#666). What the unit prisma-routing-schedule.service runs,
+        as root. 0 when nothing failed.
+        """
+        rc = 0
+        for kind in schedule.KINDS:
+            pend = self.sched[kind].read()
+            if pend is None:
+                continue
+            state = schedule.due(pend)
+            if state == "wait":
+                continue
+            self.sched[kind].clear()
+            if state == "late":
+                self.record_event(
+                    "warning", f"the scheduled {kind} for "
+                    f"{schedule.stamp(pend['when'])} was not carried out: "
+                    "the box was not running then", kind="schedule",
+                    source="host", who="", origin="the box")
+                print_prose(f"the scheduled {kind} for "
+                            f"{schedule.stamp(pend['when'])} was dropped: "
+                            "the box was not running at that moment")
+                continue
+            if kind == "reboot":
+                self.record_event("info", "the scheduled reboot is being "
+                                  "carried out", kind="schedule",
+                                  source="host", who="", origin="the box")
+                self.record_reboot("reboot")
+                self.record_asked("reboot", "", "scheduled system reboot")
+                code, said = self.ask_systemd("reboot")
+                if code != 0:
+                    self.err_prose("the scheduled reboot could not be done",
+                                   *said)
+                    rc = 1
+                continue
+            if not self.scheduled_commit(pend):
+                rc = 1
+        return rc
+
+    def scheduled_commit(self, pend):
+        """Apply a scheduled commit as revert_confirm applies its own: parsed,
+        checked whole, then applied - refused when the box changed since."""
+        stamp = schedule.stamp(pend["when"])
+        refuse = lambda why: (  # noqa: E731
+            self.err("the scheduled commit was not applied"),
+            print_prose(f"it was scheduled for {stamp}: {why}", indent="    "),
+            self.record_event("warning", f"the commit scheduled for {stamp} "
+                              "was not applied: " + why, kind="schedule",
+                              source="host", who="", origin="the box"),
+            False)[-1]
+        with self.reads_cached():
+            running = self.running_config()
+            if pend["base"] not in ("-", schedule.config_hash(running.text())):
+                return refuse("the running configuration changed after it was "
+                              "scheduled, and applying the old candidate would "
+                              "undo that")
+            target = Config.parse(pend["body"])
+            if target.unknown:
+                return refuse("the candidate has lines this VTY cannot read")
+            before = self.failed
+            if not self.apply(target, check_only=True):
+                return refuse("the candidate no longer validates on this box")
+            self.failed = before
+        print(f"applying the commit scheduled for {stamp}")
+        if not self.apply(target):
+            return refuse("applying it failed; the box may hold part of it")
+        self.record_applied("scheduled", target,
+                            comment=f"commit at {stamp}")
+        self.record_event("info", f"the commit scheduled for {stamp} was "
+                          "applied", kind="schedule", source="host", who="",
+                          origin="the box")
+        return True
+
     def show_pending(self):
         """`show configuration pending` (#575)."""
         rec = self.read_pending()
@@ -32885,6 +33096,15 @@ def main():
     # to be able to run, and it prints nothing at all unless a deadline has
     # actually passed - prisma-routing-confirm.service fires it every few
     # seconds while a window is open.
+    # The other thing the box does by itself (#666): a `commit at` or a
+    # `system reboot at` whose moment has come. Like the one above it prints
+    # nothing unless something was due.
+    if args and args[0] == "--schedule-due":
+        sh.booting = True
+        rc = sh.schedule_due()
+        sh.retry_snmp()
+        return rc
+
     if args and args[0] == "--confirm-expired":
         # UNATTENDED, LIKE A BOOT: an SNMP setting snmpd does not come up with
         # is a warning and is tried again after the interfaces (#591), never

@@ -1,0 +1,17 @@
+[Unit]
+Description=Prisma Routing - watch for a 'commit at' or 'system reboot at' that has come due
+Documentation=file:///usr/share/doc/prisma-routing/routing.md
+
+[Timer]
+# Polled, for the reason prisma-routing-confirm.timer is (#212): arming a
+# transient unit from an operator's session would grant every role account
+# the power to make this box run units, and writing a file into a directory
+# its role group already owns grants nothing. The error this adds to a moment
+# the operator gave to the minute is the interval, 15 seconds.
+OnBootSec=60
+OnUnitActiveSec=15
+AccuracySec=1s
+Unit=prisma-routing-schedule.service
+
+[Install]
+WantedBy=timers.target

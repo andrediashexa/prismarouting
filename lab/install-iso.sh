@@ -2212,6 +2212,10 @@ drive_console() {
   send 'echo "HX""LAB confirm-unit=$(systemctl is-enabled prisma-routing-confirm.timer 2>&1) $(systemctl is-active prisma-routing-confirm.timer 2>&1)"'
   wait_for "HXLAB confirm-unit=" 30 \
     "systemd to say whether the timer is enabled and running" || return 1
+  # The schedule's timer (#666), asked the same way and for the same reason.
+  send 'echo "HX""LAB schedule-unit=$(systemctl is-enabled prisma-routing-schedule.timer 2>&1) $(systemctl is-active prisma-routing-schedule.timer 2>&1)"'
+  wait_for "HXLAB schedule-unit=" 30 \
+    "systemd to say whether the schedule's timer is enabled and running" || return 1
   send 'echo "HX""LAB confirm-left=$(ls /etc/prisma-routing/confirm-pending 2>/dev/null | wc -l)"'
   wait_for "HXLAB confirm-left=" 30 \
     "the box to say whether anything is still pending" || return 1
@@ -3778,6 +3782,7 @@ else
   CONF_BEFORE=$(field confirm-before)
   CONF_AFTER=$(field confirm-after)
   CONF_UNIT=$(field confirm-unit)
+  SCHED_UNIT=$(field schedule-unit)
   CONF_ARMED=$(field confirm-armed)
   CONF_LEFT=$(field confirm-left)
   if [ "$CONF_BEFORE" = "$TMP_USER" ]; then
@@ -3848,6 +3853,16 @@ else
       echo "         not 'enabled active'. A unit that was installed and never"
       echo "         enabled reads exactly like one that works, on a feature"
       echo "         whose whole job is to do nothing most of the time"
+      fail=1 ;;
+  esac
+  case "$SCHED_UNIT" in
+    "enabled active")
+      echo "  [ ok ] and prisma-routing-schedule.timer, which carries out a"
+      echo "         'commit at' or a 'system reboot at', is enabled and active" ;;
+    *)
+      echo "  [FAIL] prisma-routing-schedule.timer is '${SCHED_UNIT:-<no answer>}',"
+      echo "         not 'enabled active'. A scheduled commit or reboot would"
+      echo "         be written to disk and never carried out"
       fail=1 ;;
   esac
   if [ "${CONF_LEFT:-1}" = 0 ]; then
