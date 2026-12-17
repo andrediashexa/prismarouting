@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.160.2 - The bench measured what a worker forwards, and show system load says so
+
+### Added
+
 - **`show system load` prints what the bench measured a worker forwards**
   ([#660](https://github.com/andrediashexa/hexarouting/issues/660)).
   The headroom line is a floor - a packet costs far more at one a call than
@@ -92,6 +98,8 @@ version has a chance of seeing it.
   VM and its hyperthreads carry less; `docs/architecture.md` records the runs
   and the CPU, and `docs/snmp-plan.md` takes 70% of the ceiling as the worker
   load warning, a proposal to be argued with a production box's own figures.
+
+### Fixed
 
 ### Fixed
 
