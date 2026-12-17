@@ -1,0 +1,7 @@
+# The one place the Rust toolchain's version is written (#677). rustup reads
+# this file and installs exactly this version; build/Dockerfile.dev installs
+# the same, and test/test_rust_toolchain.sh holds the two to each other.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
