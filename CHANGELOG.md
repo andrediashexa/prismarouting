@@ -79,6 +79,23 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A non-first TCP fragment no longer takes the dataplane down**
+  ([#672](https://github.com/andrediashexa/hexarouting/issues/672)).
+  On the first production box, 2026-12-17 at 10:12, a worker died with
+  `SIGSEGV` in `bpa_out2in_node_fn` (faulting address `0xd`) and the dataplane
+  started again, dropping every session of about 1,050 subscribers for eight
+  seconds. A fragment after the first carries no TCP header; its session is
+  found from the ports VPP's shallow reassembly kept, and `l4h` comes out null.
+  Both translation nodes read the TCP flags through it before looking, at
+  offset 13. The node that crashed was out2in; in2out had the same read, and a
+  new lab (`lab/frag-tcp.sh`) sends a TCP segment in two fragments in each
+  direction and kills the unfixed dataplane at the same address in
+  `bpa_in2out_node_fn`. Every read of a TCP field in the two nodes sits behind
+  `bpa_has_tcp_header()` now, which `test/test_bpa_keys.c` holds. Until the
+  box is upgraded to a build with this, a fragmented TCP segment that matches a
+  session can restart it; `lab/frag.sh` sent UDP only, which is why nothing had
+  seen it.
+
 ## 0.159.0 - commit at and system reboot at: the box does it at the moment named
 
 ### Added
