@@ -44,7 +44,9 @@ MIN_BUSY = 0.05
 #: forwarding ceiling of a worker"). Measured by lab/ceiling.sh on one CPU, with
 #: the packet generator in place of the card: a REFERENCE for the bench's CPU,
 #: never a promise for this box, and the card, the hypervisor and a VM's
-#: hyperthreads are not in it. The live figure above is a floor; this is the
+#: hyperthreads are not in it. The first production VM, measured inside its own
+#: dataplane (0.160.2, #674), processed 130 to 190 kpps a worker at 1500 B, 4 to
+#: 6 times less (#697). The live figure above is a floor; this is the
 #: other side of it.
 REFERENCE = ((1500, 808), (512, 1100), (64, 1513))
 
@@ -177,8 +179,9 @@ def reference_lines():
     """
     sizes = ", ".join(f"{k} at {b} B" for b, k in REFERENCE)
     return ["  bench reference: one worker flat out, graph only (lab/ceiling.sh), does",
-            f"    {sizes}, in kpps;",
-            "    a card, a VM and its hyperthreads carry less than this"]
+            f"    {sizes}, in kpps. The same run in the",
+            "    first production VM (hyperthreads, a busy host) gave 130 to 190 at",
+            "    1500 B: plan with that figure, not the bench's"]
 
 
 def facts(rt0, rt1, c0, c1, buffers_text, seconds):

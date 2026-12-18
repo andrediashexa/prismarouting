@@ -991,6 +991,19 @@ clocks a packet through the whole graph, for one worker and for seven:
   and this lab cannot tell the two apart. It is the figure to plan with, because
   it is the one that has both.
 
+**Measured inside the first production VM (0.160.2,
+[#674](https://github.com/andrediashexa/hexarouting/issues/674)).** The same
+packet generator, run in the VM's own dataplane (E5-2440, 8 vCPUs on 4 physical
+cores and their siblings, a host with a load average of 16 and other VMs
+floating over every thread), counting what the CGNAT node processed: a worker
+carries **130 to 190 kpps at 1500 B**, 340 to 490 at 512 B and 400 to 650 at 64
+B, with the handoff queues dropping in every cell. That is 4 to 6 times below
+the table above; the generator shares the worker's core, so the real ceiling is
+somewhat higher, but not by that factor. Letting the VM use all twelve threads
+of its NUMA node raised the small-frame figures 40 to 60%. The total at 1500 B
+is about 1 Mpps, five times what the box carried in production. `show system
+load` prints both figures ([#697](https://github.com/andrediashexa/hexarouting/issues/697)).
+
 **What it does not say.** Anything about the card, the PCIe link, DPDK's ring,
 interrupts, or the cores a VM is given: that is what the affinity plan
 ([#674](https://github.com/andrediashexa/hexarouting/issues/674)) and a run on
