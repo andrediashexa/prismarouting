@@ -83,7 +83,7 @@ version has a chance of seeing it.
 
 ### Added
 
-- **Not in this release:** #695 (the review of #676-#678, part of the Rust evaluation in #675) is closed as complete on the branch `issue/675-rust-evaluation` and is NOT on `master`; this release carries none of it. It is named here only so that the record says where it is, and its own entry belongs to the release that merges that branch.
+- **Not in this release:** [#695](https://github.com/andrediashexa/hexarouting/issues/695) (the review of #676-#678, part of the Rust evaluation in #675) is closed as complete on the branch `issue/675-rust-evaluation` and is NOT on `master`; this release carries none of it. It is named here only so that the record says where it is, and its own entry belongs to the release that merges that branch.
 
 ### Fixed
 
