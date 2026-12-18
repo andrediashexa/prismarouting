@@ -83,6 +83,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Not in this release:** #695 (the review of #676-#678, part of the Rust evaluation in #675) is closed as complete on the branch `issue/675-rust-evaluation` and is NOT on `master`; this release carries none of it. It is named here only so that the record says where it is, and its own entry belongs to the release that merges that branch.
+
 ### Fixed
 
 - **`show system load` no longer lets the bench's figure stand for the box's** (#697). Its reference line read 808 thousand packets a second a worker at 1,500 bytes; measured inside the first production VM (0.160.2, packet generator in its own dataplane, 7 workers, hyperthreads, a busy host) a worker processes 130 to 190 thousand, 4 to 6 times less, and the caption said only that a VM "carries less". The line now gives both figures and says which to plan with; `docs/architecture.md` records the run.
