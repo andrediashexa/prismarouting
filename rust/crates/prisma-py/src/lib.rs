@@ -39,6 +39,7 @@ pub(crate) fn err(e: PyErrKind) -> PyErr {
         PyErrKind::Index(s) => PyIndexError::new_err(s),
         PyErrKind::AddressValue(s) => ipaddress_error("AddressValueError", s),
         PyErrKind::NetmaskValue(s) => ipaddress_error("NetmaskValueError", s),
+        PyErrKind::Recursion(s) => pyo3::exceptions::PyRecursionError::new_err(s),
     }
 }
 

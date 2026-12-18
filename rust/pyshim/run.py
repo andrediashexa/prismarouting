@@ -46,9 +46,52 @@ def overlay(module, rust):
     if missing:
         raise ImportError(f"{module.__name__}: the port defines {missing}, "
                           "which the Python module does not")
+    swap = {}
     for n in names:
+        swap[id(getattr(module, n))] = getattr(rust, n)
         setattr(module, n, getattr(rust, n))
+    # A table the module built while it ran holds the Python functions it
+    # was built with: config's SYSTEM_SETTINGS maps each level to its
+    # validator, and the shell calls them through it (#679). Those references
+    # are swapped too, in the module's own dicts, lists and tuples, or the
+    # shell's real path would go on running the Python.
+    for g, v in list(vars(module).items()):
+        if g not in names:
+            new = _rebind(v, swap, set())
+            if new is not v:
+                setattr(module, g, new)
     return len(names)
+
+
+def _rebind(v, swap, seen):
+    """v with every function in `swap` replaced, inside the builtin
+    containers it is made of; the same object where nothing changed, and a
+    dict or list changed in place, so a reference to it held elsewhere sees
+    the change."""
+    if id(v) in swap:
+        return swap[id(v)]
+    if id(v) in seen:
+        return v
+    if isinstance(v, dict):
+        seen.add(id(v))
+        for k, x in list(v.items()):
+            y = _rebind(x, swap, seen)
+            if y is not x:
+                v[k] = y
+        return v
+    if isinstance(v, list):
+        seen.add(id(v))
+        for i, x in enumerate(v):
+            y = _rebind(x, swap, seen)
+            if y is not x:
+                v[i] = y
+        return v
+    if type(v) is tuple:
+        seen.add(id(v))
+        items = [_rebind(x, swap, seen) for x in v]
+        if any(y is not x for x, y in zip(items, v)):
+            return tuple(items)
+    return v
 
 
 class OverlayLoader(importlib.abc.Loader):

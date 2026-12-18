@@ -1743,8 +1743,14 @@ pub fn tunnel_overhead(tunnel: &Value) -> PyResult<i64> {
     if !truthy(get(tunnel, "mode")) || !tunnel_has_source(tunnel) {
         return Ok(0);
     }
+    // `tunnel.get("source") or tunnel.get("destination") or ""`: a missing
+    // or None end is "", which has no colon (#679's review).
     let ends = or(get(tunnel, "source"), get(tunnel, "destination"));
-    let family = if has_colon(ends)? { 6 } else { 4 };
+    let family = if truthy(ends) && has_colon(ends)? {
+        6
+    } else {
+        4
+    };
     let extra = if get(tunnel, "protection") == "ipsec" {
         IPSEC_TRANSPORT_OVERHEAD
     } else {

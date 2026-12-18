@@ -545,7 +545,7 @@ pub fn findings(pol: &Policies) -> PyResult<Vec<(Option<String>, String)>> {
         }
     }
     out.extend(call_cycles(pol).into_iter().map(|w| (None, w)));
-    out.extend(reject_calls(pol).into_iter().map(|(p, w)| (Some(p), w)));
+    out.extend(reject_calls(pol)?.into_iter().map(|(p, w)| (Some(p), w)));
     Ok(out)
 }
 
@@ -633,7 +633,7 @@ pub fn call_cycles(pol: &Policies) -> Vec<String> {
 /// map a term with `from policy` can only be an accept term; a reject, next
 /// term or next policy term with `from policy` would need a call whose deny
 /// goes on, which FRR has no word for.
-pub fn reject_calls(pol: &Policies) -> Vec<(String, String)> {
+pub fn reject_calls(pol: &Policies) -> PyResult<Vec<(String, String)>> {
     let mut out = Vec::new();
     for (pname, terms) in &pol.statements {
         for (_, term) in terms {
@@ -641,7 +641,7 @@ pub fn reject_calls(pol: &Policies) -> Vec<(String, String)> {
                 continue;
             }
             for x in &term.policies {
-                if let Some(why) = not_invertible(pol, x, &mut HashSet::new()) {
+                if let Some(why) = not_invertible(pol, x, &mut HashSet::new())? {
                     out.push((
                         pname.clone(),
                         format!(
@@ -655,33 +655,38 @@ pub fn reject_calls(pol: &Policies) -> Vec<(String, String)> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Why `policy` cannot be called inverted (#542), or None. The Python
 /// `_not_invertible` stays Python: it fills the caller's `seen`.
-fn not_invertible(pol: &Policies, policy: &str, seen: &mut HashSet<String>) -> Option<String> {
+fn not_invertible(
+    pol: &Policies,
+    policy: &str,
+    seen: &mut HashSet<String>,
+) -> PyResult<Option<String>> {
+    let _frame = crate::pyval::enter()?;
     seen.insert(policy.to_string());
     for term in pol.terms(policy) {
         if term.policies.is_empty() {
             continue;
         }
         if !term.then_is("accept") {
-            return Some(format!(
+            return Ok(Some(format!(
                 "{policy} term {} has from policy and then {}",
                 term.name,
                 term.then_or("next term")
-            ));
+            )));
         }
         for y in &term.policies {
             if !seen.contains(y) {
-                if let Some(why) = not_invertible(pol, y, seen) {
-                    return Some(why);
+                if let Some(why) = not_invertible(pol, y, seen)? {
+                    return Ok(Some(why));
                 }
             }
         }
     }
-    None
+    Ok(None)
 }
 
 /// The single-value conditions of a term as FRR clauses take them: one
@@ -2829,6 +2834,7 @@ fn walk(
     origin: Option<&str>,
     depth: i64,
 ) -> PyResult<Option<(String, ClauseOwner)>> {
+    let _frame = crate::pyval::enter()?;
     let by = |t: &Term| (Some(name.to_string()), Some(t.name.clone()));
     let step = |t: &Term, o: &str, w: String| {
         (
@@ -3360,12 +3366,14 @@ mod tests {
             call_cycles(&p),
             v(&["policy-statement LOOP: from policy reaches itself again"])
         );
-        assert_eq!(reject_calls(&p).len(), 1);
+        assert_eq!(reject_calls(&p).unwrap().len(), 1);
         assert_eq!(
-            not_invertible(&p, "LOOP", &mut HashSet::new()).unwrap(),
+            not_invertible(&p, "LOOP", &mut HashSet::new())
+                .unwrap()
+                .unwrap(),
             "LOOP term 1 has from policy and then next term"
         );
-        assert_eq!(not_invertible(&p, "UP-IN", &mut HashSet::new()), None);
+        assert_eq!(not_invertible(&p, "UP-IN", &mut HashSet::new()), Ok(None));
         let mut many = Term::new("m");
         many.neighbors = v(&["1.1.1.1", "2.2.2.2", "3.3.3.3"]);
         many.origins = v(&["igp", "egp"]);
