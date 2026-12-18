@@ -165,7 +165,7 @@ if fail:
 print("=== the bench's reference stands beside the live figure (#660) ===")
 ref = L.reference_lines()
 check(all(len(x) <= 79 for x in ref) and "lab/ceiling.sh" in ref[0],
-      "the reference is three rows inside 79 columns, and names its source")
+      "the reference is four rows inside 79 columns, and names its source")
 rows = {"floor": L.render(L.facts(before, after, {}, {}, "", 10.0))}
 check(all(r in rows["floor"] for r in ref),
       "the screen carries the reference under the headroom")
