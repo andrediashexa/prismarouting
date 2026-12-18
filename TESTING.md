@@ -268,7 +268,10 @@ bytes nobody on this box controls and that already builds without VPP
 
 `make fuzz-run FUZZ_SECONDS=1800` runs each for that long, keeps any crash
 under `.build/fuzz-crash/`, and **exits non-zero when any harness found
-one** ([#695](https://github.com/andrediashexa/prismarouting/issues/695)). Every
+one** ([#695](https://github.com/andrediashexa/prismarouting/issues/695)),
+except a harness in `FUZZ_KNOWN_RED`, red on a defect an open issue tracks
+(`l4_strict`, on #690's seed): its result is printed and does not set the
+exit code, so a non-zero exit always means a new crash. Every
 crash found is kept reduced in `test/fuzz/seeds/<harness>`, which a run reads
 first. It is **not** part of `make test`, and that is a
 decision: a fuzzer has no end, and a suite that stops when a clock runs out
