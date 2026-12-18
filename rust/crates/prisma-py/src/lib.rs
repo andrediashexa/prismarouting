@@ -14,6 +14,7 @@ use pyo3::prelude::*;
 use pythonize::{depythonize, pythonize};
 
 mod cgnatshow;
+mod config_b;
 mod cpuview;
 mod dropshow;
 mod loadview;
@@ -75,7 +76,8 @@ const MODULES: &[(&str, Register)] = &[
 /// Python, and calls the ported functions through the module's globals as it
 /// called the Python ones. A name may appear more than once: each register
 /// adds its functions to the same submodule.
-const PARTIAL: &[(&str, Register)] = &[("system", system::register)];
+const PARTIAL: &[(&str, Register)] =
+    &[("system", system::register), ("config", config_b::register)];
 
 #[pymodule]
 fn prisma_native(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
