@@ -269,7 +269,32 @@ pub fn round_int(x: f64) -> i64 {
 /// `py_re` for a pattern a caller handed in: Err with the complaint where
 /// Python's `re.compile` would raise `re.error` (or where the two dialects
 /// disagree), instead of a panic.
+/// What Python's `re` module does for a pattern passed as text: compiled once
+/// and kept. `re` keeps 512; a caller that builds its pattern per call (as
+/// logstate's `_num` does) otherwise recompiles on every call, which made it
+/// 200 times the Python's cost (#678). A `Regex` clone shares its program.
 pub fn py_re_checked(pattern: &str, multiline: bool) -> Result<regex::Regex, String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static CACHE: std::sync::LazyLock<Mutex<HashMap<(String, bool), regex::Regex>>> =
+        std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+    const KEEP: usize = 512;
+    let key = (pattern.to_string(), multiline);
+    if let Some(re) = CACHE.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return Ok(re);
+    }
+    let re = py_re_compile(pattern, multiline)?;
+    if let Ok(mut c) = CACHE.lock() {
+        // As `re` does: past the limit, start again rather than track age.
+        if c.len() >= KEEP {
+            c.clear();
+        }
+        c.insert(key, re.clone());
+    }
+    Ok(re)
+}
+
+fn py_re_compile(pattern: &str, multiline: bool) -> Result<regex::Regex, String> {
     let mut out = String::with_capacity(pattern.len() + 16);
     if multiline {
         out.push_str("(?m)");
@@ -792,6 +817,15 @@ pub fn py_re(pattern: &str, multiline: bool) -> regex::Regex {
 #[cfg(test)]
 mod re_tests {
     use super::py_re;
+
+    #[test]
+    fn a_pattern_is_compiled_once() {
+        let a = super::py_re_checked(r"x(\d+)", false).unwrap();
+        let b = super::py_re_checked(r"x(\d+)", false).unwrap();
+        assert_eq!(a.as_str(), b.as_str());
+        assert!(super::py_re_checked(r"x(\d+", false).is_err());
+        assert!(super::py_re_checked(r"x(\d+", false).is_err());
+    }
 
     #[test]
     fn whitespace_and_anchors_are_pythons() {
