@@ -1983,6 +1983,121 @@ service OperationalService {
   rpc SetPrefixSets(SetPrefixSetsRequest) returns (SetPrefixSetsResponse);
   rpc ListPrefixSetCounters(ListPrefixSetCountersRequest)
       returns (ListPrefixSetCountersResponse);
+  // The capture of one subscriber's packets (#706), for troubleshooting from
+  // a console. A capture is an access to a customer, so every rpc here is an
+  // administrator's (PERMISSION_DENIED otherwise) and every start and stop
+  // is in the box's log with who asked.
+  //  * StartCapture: INVALID_ARGUMENT, in the VTY's words, for a request it
+  //    refuses (no address, a prefix, IPv6, more than 16 addresses, packets
+  //    above 200,000, seconds above 120); FAILED_PRECONDITION when another
+  //    capture is running (one at a time) or the busiest worker is above 70%
+  //    busy; UNAVAILABLE when the dataplane refused it.
+  //  * A capture keeps the first `snaplen` bytes of each packet (96 by
+  //    default, 256 at most): headers and the first bytes, never the payload.
+  //    It is IPv4, on the inside interfaces of the CGNAT: the upload before
+  //    the CGNAT and the download after it, which is what a tcpdump on the
+  //    subscriber's machine sees.
+  //  * A capture ends at its packets or seconds, at StopCapture, or when the
+  //    busiest worker reaches 70% busy (state "stopped", `why` says so).
+  //  * An ended capture is kept 15 minutes, then deleted; nothing survives a
+  //    restart of the dataplane.
+  //  * StreamCapture sends the pcap (LINKTYPE_RAW: IP packets, no link
+  //    header) in chunks; AnalyzeCapture the table per port of the
+  //    subscriber's side: packets out and in, remotes, remote ports, whether
+  //    the first packet was inbound.
+  rpc StartCapture(StartCaptureRequest) returns (CaptureInfo);
+  rpc GetCapture(CaptureRef) returns (CaptureInfo);
+  rpc ListCaptures(ListCapturesRequest) returns (ListCapturesResponse);
+  rpc StopCapture(CaptureRef) returns (CaptureInfo);
+  rpc DeleteCapture(CaptureRef) returns (DeleteCaptureResponse);
+  rpc StreamCapture(StreamCaptureRequest) returns (stream CaptureChunk);
+  rpc AnalyzeCapture(CaptureRef) returns (CaptureAnalysis);
+}
+
+// ---------------------------------------------- Packet capture (#706)
+
+message StartCaptureRequest {
+  // The subscriber's inside IPv4 addresses, hosts and never a prefix; 1 to 16.
+  repeated string addresses = 1;
+  // 0 any, else 1 (icmp), 6 (tcp) or 17 (udp).
+  uint32 proto = 2;
+  // 0 any; the subscriber's side of the flow.
+  uint32 port = 3;
+  // 0 for the default of 20,000; at most 200,000.
+  uint32 packets = 4;
+  // 0 for the default of 30; at most 120.
+  uint32 seconds = 5;
+  // 0 for 96; clamped to 64..256.
+  uint32 snaplen = 6;
+}
+
+message CaptureRef {
+  uint32 id = 1;
+}
+
+message ListCapturesRequest {}
+
+message CaptureInfo {
+  uint32 id = 1;
+  // "running", "ended" (its bounds were reached) or "stopped" (by an
+  // operator or by the load).
+  string state = 2;
+  string why = 3;
+  string who = 4;
+  repeated string addresses = 5;
+  uint32 proto = 6;
+  uint32 port = 7;
+  // Packets read back so far, and the ones the dataplane's ring dropped.
+  uint32 packets = 8;
+  uint64 dropped = 9;
+  uint32 snaplen = 10;
+  uint32 max_packets = 11;
+  uint32 seconds = 12;
+  int64 started = 13;   // unix seconds
+  int64 ended = 14;     // unix seconds, 0 while running
+}
+
+message ListCapturesResponse {
+  repeated CaptureInfo captures = 1;
+}
+
+message DeleteCaptureResponse {}
+
+message StreamCaptureRequest {
+  uint32 id = 1;
+  // 0 for 64 KiB.
+  uint32 chunk_bytes = 2;
+}
+
+message CaptureChunk {
+  bytes data = 1;
+  uint64 offset = 2;
+  bool last = 3;
+}
+
+message CapturePort {
+  uint32 proto = 1;
+  uint32 port = 2;
+  uint64 packets_out = 3;
+  uint64 packets_in = 4;
+  uint64 bytes_out = 5;
+  uint64 bytes_in = 6;
+  uint32 remotes = 7;
+  repeated uint32 remote_ports = 8;
+  // "out" or "in": which way the first packet of this port went.
+  string first = 9;
+  // Seconds the first inbound packet came before the first outbound one; 0
+  // when it did not.
+  double inbound_before_outbound_s = 10;
+  // "both-ways", "inbound-first", "receive-only" or "send-only".
+  string reading = 11;
+}
+
+message CaptureAnalysis {
+  CaptureInfo capture = 1;
+  repeated CapturePort ports = 2;
+  // The screen `capture` prints from the same reading.
+  string text = 3;
 }
 
 // ------------------------------------------- Traffic by prefix set (#701)

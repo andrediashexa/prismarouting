@@ -80,6 +80,34 @@ test_filter (void)
 }
 
 static void
+test_ip_offset (void)
+{
+  u8 eth[64], vlan[64], raw[64], v6[64], mac4[64];
+
+  memset (eth, 0, sizeof (eth));
+  memset (vlan, 0, sizeof (vlan));
+  memset (raw, 0, sizeof (raw));
+  memset (v6, 0, sizeof (v6));
+  memset (mac4, 0, sizeof (mac4));
+  eth[12] = 0x08; eth[13] = 0x00; eth[14] = 0x45;
+  vlan[12] = 0x81; vlan[13] = 0x00; vlan[16] = 0x08; vlan[17] = 0x00;
+  vlan[18] = 0x45;
+  raw[0] = 0x45;
+  v6[12] = 0x86; v6[13] = 0xdd; v6[14] = 0x60;
+  /* a destination MAC that begins with 0x4 is not an IP header */
+  mac4[0] = 0x45; mac4[12] = 0x08; mac4[13] = 0x00; mac4[14] = 0x45;
+
+  CHECK (bpa_cap_ip_offset (eth, 64) == 14, "Ethernet: the header is at 14");
+  CHECK (bpa_cap_ip_offset (vlan, 64) == 18,
+	 "Ethernet with a VLAN tag: at 18, the first production box's case");
+  CHECK (bpa_cap_ip_offset (raw, 64) == 0, "a midchain starts at the IP header");
+  CHECK (bpa_cap_ip_offset (v6, 64) == -1, "IPv6 is not found");
+  CHECK (bpa_cap_ip_offset (mac4, 64) == 14,
+	 "a MAC beginning with 0x4 does not fool it: the ethertype decides");
+  CHECK (bpa_cap_ip_offset (eth, 20) == -1, "a short buffer is not guessed at");
+}
+
+static void
 test_ring (void)
 {
   bpa_cap_ring_t r;
@@ -133,6 +161,7 @@ int
 main (void)
 {
   test_filter ();
+  test_ip_offset ();
   test_ring ();
   printf ("test_bpa_capture: %u checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;

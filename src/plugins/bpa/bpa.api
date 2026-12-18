@@ -171,7 +171,14 @@
  * per set plus one for what no set holds. New messages, so no existing layout
  * moves and no client has to be rebuilt.
  */
-option version = "0.23.0";
+/*
+ * 0.24.0 adds bpa_capture_start, bpa_capture_stop, bpa_capture_status and
+ * bpa_capture_read: the capture of one subscriber's packets for an operator's
+ * troubleshooting (#706). The packets leave as a stream of records the control
+ * plane drains while the capture runs. New messages, so no existing layout
+ * moves and no client has to be rebuilt.
+ */
+option version = "0.24.0";
 
 import "vnet/interface_types.api";
 import "vnet/ip/ip_types.api";
@@ -918,4 +925,82 @@ define bpa_pfxset_details
   u64 packets_in;
   u64 packets_out;
   u64 loaded_at; /* unix seconds */
+};
+
+/** \brief Start capturing one subscriber's packets (#706).
+
+    The dataplane keeps its own bounds whatever the caller does: the packet
+    cap, the deadline and a ring per worker that drops when full.
+
+    @param addr - the inside addresses to capture, host order, n_addr of them
+    @param proto - 0 for any
+    @param port - 0 for any; the subscriber's side of the flow
+    @param snaplen - bytes kept of each packet; 0 is the default, clamped to 64..256
+    @param max_packets - 1..200000
+    @param seconds - 1..120
+*/
+define bpa_capture_start
+{
+  u32 client_index;
+  u32 context;
+
+  u32 n_addr;
+  u32 addr[16];
+  u8 proto;
+  u16 port;
+  u32 snaplen;
+  u32 max_packets;
+  u32 seconds;
+};
+
+define bpa_capture_start_reply
+{
+  u32 context;
+  i32 retval;
+  u32 id;
+};
+
+/** \brief Stop the running capture; what it kept is still to be read */
+autoreply define bpa_capture_stop
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bpa_capture_status
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bpa_capture_status_reply
+{
+  u32 context;
+  i32 retval;
+  u8 active;
+  u32 id;
+  u32 kept;
+  u64 dropped;
+  u32 left_ms;
+};
+
+/** \brief Drain the rings: records packed one after another, each
+    [u64 ts_ns][u16 orig_len][u16 cap_len][u8 dir][u8 pad x3][cap_len bytes],
+    numbers in the dataplane's byte order, up to max_bytes. done is 1 when the
+    capture has ended and nothing is left, and the rings are released then. */
+define bpa_capture_read
+{
+  u32 client_index;
+  u32 context;
+
+  u32 max_bytes;
+};
+
+define bpa_capture_read_reply
+{
+  u32 context;
+  i32 retval;
+  u8 done;
+  u32 n_bytes;
+  u8 data[n_bytes];
 };
