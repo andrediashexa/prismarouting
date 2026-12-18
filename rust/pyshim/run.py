@@ -11,8 +11,10 @@ prisma_native.dropshow, the port, and never by src/prismash/dropshow.py. The
 suite file itself is not touched: it is run as __main__, as `python3 <suite>`
 would run it, with its own __file__ and argv.
 
-Which modules are swapped is prisma_native.PORTED, narrowed by PRISMA_RUST_ONLY
-(a comma-separated list) when it is set. The first line on stderr says which
+Which modules are swapped is prisma_native.PORTED; prisma_native.PARTIAL
+names the modules whose Python runs with the ported functions laid over it.
+Both are narrowed by PRISMA_RUST_ONLY (a comma-separated
+list) when it is set. The first line on stderr says which
 ones answered, so a green run cannot be mistaken for the Python's.
 """
 import importlib.abc
@@ -29,14 +31,60 @@ import prisma_native  # noqa: E402
 
 ONLY = [m for m in os.environ.get("PRISMA_RUST_ONLY", "").split(",") if m]
 SWAPPED = [m for m in prisma_native.PORTED if not ONLY or m in ONLY]
+OVERLAID = [m for m in prisma_native.PARTIAL if not ONLY or m in ONLY]
+
+
+def overlay(module, rust):
+    """
+    Replace each function the Rust submodule holds on the Python module just
+    executed. A Rust name the Python module does not define is a port of
+    nothing - a typo, or a function renamed since - and stops the run rather
+    than adding a name the original never had.
+    """
+    names = [n for n in vars(rust) if not n.startswith("__")]
+    missing = [n for n in names if not hasattr(module, n)]
+    if missing:
+        raise ImportError(f"{module.__name__}: the port defines {missing}, "
+                          "which the Python module does not")
+    for n in names:
+        setattr(module, n, getattr(rust, n))
+    return len(names)
+
+
+class OverlayLoader(importlib.abc.Loader):
+    """Runs the Python module's own loader, then overlays the port on it."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def create_module(self, spec):
+        return self.inner.create_module(spec)
+
+    def exec_module(self, module):
+        self.inner.exec_module(module)
+        n = overlay(module, getattr(prisma_native, module.__name__))
+        COUNTS[module.__name__] = n
+
+
+COUNTS = {}
 
 
 class RustModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):
-    """Answers `import <name>` for every swapped module with the port."""
+    """
+    Answers `import <name>` with the port for every module ported whole, and
+    with the Python module overlaid by the port for every module ported in
+    part.
+    """
 
     def find_spec(self, name, path=None, target=None):
         if name in SWAPPED:
             return importlib.machinery.ModuleSpec(name, self, origin="rust")
+        if name in OVERLAID:
+            spec = importlib.machinery.PathFinder.find_spec(name, path)
+            if spec is None:
+                return None
+            spec.loader = OverlayLoader(spec.loader)
+            return spec
         return None
 
     def create_module(self, spec):
@@ -48,6 +96,20 @@ class RustModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 sys.meta_path.insert(0, RustModules())
 print(f"rust: {', '.join(SWAPPED)} answered by prisma_native", file=sys.stderr)
+if OVERLAID:
+    print(f"rust: {', '.join(OVERLAID)} overlaid in part by prisma_native",
+          file=sys.stderr)
+
+
+def said_counts():
+    """At exit, how many functions the port answered in each partial module."""
+    if COUNTS:
+        print("rust: overlaid " + ", ".join(f"{m} {n}" for m, n in sorted(COUNTS.items())),
+              file=sys.stderr)
+
+
+import atexit  # noqa: E402
+atexit.register(said_counts)
 
 suite = os.path.abspath(sys.argv[1])
 sys.argv = sys.argv[1:]
