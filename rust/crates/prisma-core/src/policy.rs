@@ -41,8 +41,8 @@
 //! twins the ported functions use.
 
 use crate::pyval::{
-    decimal_value, ip_address_scoped, ip_network, py_eq, repr_str, rstrip, split_ws, str_py,
-    type_name, IpNet, PyErrKind, PyResult,
+    decimal_value, ip_address_scoped, ip_network_p, py_eq, repr_str, rstrip, split_ws, str_py,
+    type_name, IpNetP, PyErrKind, PyResult,
 };
 use num_bigint::BigInt;
 use serde_json::{Map, Value};
@@ -434,7 +434,7 @@ pub fn name_error(kind: &str, name: &str) -> Option<String> {
 
 /// Why `text` is not a network in canonical form, or None.
 pub fn network_error(text: &str) -> Option<String> {
-    match ip_network(text, true) {
+    match ip_network_p(text, true) {
         Ok(_) => None,
         Err(_) => Some(format!(
             "'{text}' is not a network (address/length, host bits zero)"
@@ -1158,7 +1158,7 @@ fn upto_str(upto: Option<i64>) -> String {
 
 /// The prefix-list entry for one route-filter, after `permit`.
 pub fn filter_entry(network: &str, kind: &str, upto: Option<i64>) -> PyResult<Option<String>> {
-    let net = ip_network(network, true)?;
+    let net = ip_network_p(network, true)?;
     let top = net.max_prefixlen();
     Ok(match kind {
         "exact" => Some(network.to_string()),
@@ -1898,8 +1898,8 @@ pub fn owner_words(owner: &Owner) -> PyResult<String> {
 
 /// Whether `route` matches one route-filter. The Python `_filter_matches`
 /// stays Python: it takes an `ipaddress` network.
-fn filter_matches(route: &IpNet, network: &str, kind: &str, upto: Option<i64>) -> PyResult<bool> {
-    let net = ip_network(network, true)?;
+fn filter_matches(route: &IpNetP, network: &str, kind: &str, upto: Option<i64>) -> PyResult<bool> {
+    let net = ip_network_p(network, true)?;
     if route.version() != net.version() || !route.subnet_of(&net) {
         return Ok(false);
     }
@@ -1931,7 +1931,7 @@ pub type Row = (Option<String>, String, String);
 /// prefix. Prefix lists match exactly, as FRR's `permit <network>` does;
 /// route filters as their kind says.
 pub fn evaluate(pol: &Policies, policy: &str, prefix: &str, direction: &str) -> PyResult<Vec<Row>> {
-    let route = ip_network(prefix, false)?;
+    let route = ip_network_p(prefix, false)?;
     let fam = if route.version() == 6 {
         "inet6"
     } else {
@@ -1953,7 +1953,7 @@ pub fn evaluate(pol: &Policies, policy: &str, prefix: &str, direction: &str) -> 
         let mut hit = false;
         for n in &term.prefix_lists {
             for net in get(&pol.prefix_lists, n).into_iter().flatten() {
-                if ip_network(net, true)? == route {
+                if ip_network_p(net, true)? == route {
                     hit = true;
                 }
             }
@@ -2341,11 +2341,11 @@ fn join_strs(sep: &str, v: &Value) -> PyResult<String> {
     Ok(out.join(sep))
 }
 
-/// `ipaddress.ip_network(route["prefix"], strict=False)`.
-fn route_prefix(route: &Map<String, Value>) -> PyResult<IpNet> {
+/// `ipaddress.ip_network_p(route["prefix"], strict=False)`.
+fn route_prefix(route: &Map<String, Value>) -> PyResult<IpNetP> {
     match route.get("prefix") {
         None => Err(PyErrKind::Key("prefix".into())),
-        Some(Value::String(s)) => ip_network(s, false),
+        Some(Value::String(s)) => ip_network_p(s, false),
         Some(other) => Err(PyErrKind::Value(format!(
             "{} does not appear to be an IPv4 or IPv6 network",
             crate::pyval::repr_value(other)
@@ -2390,7 +2390,7 @@ pub fn term_matches(
         let mut hit = false;
         'lists: for n in &term.prefix_lists {
             for net in get(&pol.prefix_lists, n).into_iter().flatten() {
-                if ip_network(net, true)? == prefix {
+                if ip_network_p(net, true)? == prefix {
                     hit = true;
                     break 'lists;
                 }
@@ -3034,7 +3034,7 @@ pub fn route_from_words(
     prefix: &str,
     words: &[String],
 ) -> Result<(Map<String, Value>, String), String> {
-    let net = ip_network(prefix, false).map_err(|_| format!("not a prefix: {prefix}"))?;
+    let net = ip_network_p(prefix, false).map_err(|_| format!("not a prefix: {prefix}"))?;
     let mut route = Map::new();
     route.insert("prefix".into(), Value::String(net.to_string()));
     for k in ROUTE_LISTS {
@@ -3570,7 +3570,7 @@ mod tests {
             Ok(Some("10.0.0.0/8 le None".into()))
         );
         assert!(filter_entry("10.0.0.1/8", "exact", None).is_err());
-        let r = ip_network("10.1.0.0/16", true).unwrap();
+        let r = ip_network_p("10.1.0.0/16", true).unwrap();
         assert_eq!(filter_matches(&r, "10.0.0.0/8", "longer", None), Ok(true));
         assert_eq!(filter_matches(&r, "10.0.0.0/8", "exact", None), Ok(false));
         assert_eq!(

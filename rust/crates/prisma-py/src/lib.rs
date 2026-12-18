@@ -16,6 +16,7 @@ use pyo3::prelude::*;
 use pythonize::{depythonize, pythonize};
 
 mod cgnatshow;
+mod config_a;
 mod cpuview;
 mod dropshow;
 mod loadview;
@@ -35,7 +36,24 @@ pub(crate) fn err(e: PyErrKind) -> PyErr {
         PyErrKind::Attribute(s) => PyAttributeError::new_err(s),
         PyErrKind::Overflow(s) => PyOverflowError::new_err(s),
         PyErrKind::Index(s) => PyIndexError::new_err(s),
+        PyErrKind::AddressValue(s) => ipaddress_error("AddressValueError", s),
+        PyErrKind::NetmaskValue(s) => ipaddress_error("NetmaskValueError", s),
     }
+}
+
+/// One of `ipaddress`'s own ValueErrors, the class a caller catching it
+/// names; a plain ValueError should the module not import.
+fn ipaddress_error(class: &str, s: String) -> PyErr {
+    Python::attach(|py| {
+        match py
+            .import("ipaddress")
+            .and_then(|m| m.getattr(class))
+            .and_then(|c| c.call1((s.clone(),)))
+        {
+            Ok(e) => PyErr::from_value(e),
+            Err(_) => PyValueError::new_err(s),
+        }
+    })
 }
 
 pub(crate) fn to_py<'py, T: serde::Serialize>(
@@ -79,7 +97,11 @@ const MODULES: &[(&str, Register)] = &[
 /// Python, and calls the ported functions through the module's globals as it
 /// called the Python ones. A name may appear more than once: each register
 /// adds its functions to the same submodule.
-const PARTIAL: &[(&str, Register)] = &[("policy", policy::register), ("system", system::register)];
+const PARTIAL: &[(&str, Register)] = &[
+    ("config", config_a::register),
+    ("policy", policy::register),
+    ("system", system::register),
+];
 
 #[pymodule]
 fn prisma_native(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
