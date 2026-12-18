@@ -126,7 +126,11 @@ want = {
                            "GetPppoeSummary", "ListPppoeHistory",
                            "VerifyPppoeHistory",
                            # #701: traffic counted by set of prefixes.
-                           "SetPrefixSets", "ListPrefixSetCounters"],
+                           "SetPrefixSets", "ListPrefixSetCounters",
+                           # #706: the capture of one subscriber.
+                           "StartCapture", "GetCapture", "ListCaptures",
+                           "StopCapture", "DeleteCapture", "StreamCapture",
+                           "AnalyzeCapture"],
     "TelemetryService": ["Subscribe", "GetHistory",
                          # #558 phase 5: monitor cgnat logging.
                          "WatchLogging"],

@@ -95,6 +95,28 @@ bpa_cap_match (const bpa_cap_filter_t *f, u32 src, u32 dst, u8 proto,
   return dir;
 }
 
+/*
+ * Where the IPv4 header is in what the OUTPUT arc hands over. On the output
+ * arc of an interface with a rewrite the buffer starts at the link header the
+ * rewrite has just written - Ethernet, or Ethernet with one VLAN tag, as the
+ * first production box's VLAN sub-interfaces have - and on a midchain (PPPoE) it
+ * starts at the IP header. Found by the ethertype and never by the first byte:
+ * a destination MAC can begin with 0x4. -1 when it is none of those.
+ */
+static_always_inline int
+bpa_cap_ip_offset (const u8 *p, u32 len)
+{
+  if (len >= 34 && p[12] == 0x08 && p[13] == 0x00 && (p[14] >> 4) == 4)
+    return 14;
+  if (len >= 38 && (p[12] == 0x81 || p[12] == 0x88) &&
+      (p[12] == 0x81 ? p[13] == 0x00 : p[13] == 0xa8) && p[16] == 0x08 &&
+      p[17] == 0x00 && (p[18] >> 4) == 4)
+    return 18;
+  if (len >= 20 && (p[0] >> 4) == 4)
+    return 0;
+  return -1;
+}
+
 /* ------------------------------------------------------------------ */
 /* the ring                                                            */
 

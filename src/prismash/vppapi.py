@@ -1049,7 +1049,8 @@ class Papi(Vat2):
 #: right; test/test_vppapi.py holds this list to prismash's source.
 VTY_MESSAGES = frozenset({
     "bond_add_member", "bond_create2", "bond_delete", "bond_detach_member",
-    "bpa_bypass_set", "bpa_forward_add_del", "bpa_global_set",
+    "bpa_bypass_set", "bpa_capture_read", "bpa_capture_start",
+    "bpa_capture_status", "bpa_capture_stop", "bpa_forward_add_del", "bpa_global_set",
     "bpa_identity_radius_set", "bpa_identity_source_set",
     "bpa_interface_add_del_feature", "bpa_limits_set", "bpa_logging_set",
     "bpa_logging_syslog_set", "bpa_nat64_forward_add_del",
