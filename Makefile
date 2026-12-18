@@ -33,7 +33,7 @@ test: vectors $(BUILD)/test_bpa $(BUILD)/test_bpa_ports $(BUILD)/test_bpa_rtsp \
       $(BUILD)/test_bpa_workers \
       $(BUILD)/test_bpa_local \
       $(BUILD)/test_bpa_frame $(BUILD)/test_bpa_exhaust \
-      $(BUILD)/test_bpa_log_ring $(BUILD)/test_bpa_log_layout \
+      $(BUILD)/test_bpa_log_ring $(BUILD)/test_bpa_log_layout $(BUILD)/test_bpa_capture \
       $(BUILD)/test_prisma_logd \
       $(BUILD)/test_bpa_sock $(BUILD)/test_prisma_rate \
       $(BUILD)/test_prisma_trail
@@ -104,6 +104,12 @@ $(BUILD)/test_bpa_local: test/test_bpa_local.c \
                    src/plugins/bpa/bpa_local.h test/bpa_shim.h test/bpa_vec_shim.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_local.c
+
+# The per-subscriber capture's filter and ring (#706).
+$(BUILD)/test_bpa_capture: test/test_bpa_capture.c \
+                   src/plugins/bpa/bpa_capture.h test/bpa_shim.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_capture.c
 
 # The block-event rings' shared segment (#550): layout, drop, wrap, two
 # threads, and a reader in another process through /dev/shm.

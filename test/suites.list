@@ -27,6 +27,7 @@
 .build/test_bpa_frame
 .build/test_bpa_exhaust
 .build/test_bpa_log_ring
+.build/test_bpa_capture
 .build/test_bpa_log_layout
 .build/test_prisma_logd
 .build/test_bpa_sock
