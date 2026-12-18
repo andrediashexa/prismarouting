@@ -24,6 +24,7 @@ test: vectors $(BUILD)/test_bpa $(BUILD)/test_bpa_ports $(BUILD)/test_bpa_rtsp \
       $(BUILD)/test_bpa_xcvr \
       $(BUILD)/test_bpa_wg \
       $(BUILD)/test_bpa_linkcount \
+      $(BUILD)/test_bpa_pfxset \
       $(BUILD)/test_bpa_pppoe_guard \
       $(BUILD)/test_bpa_pppoe_shaper \
       $(BUILD)/test_bpa_rate \
@@ -173,6 +174,12 @@ $(BUILD)/test_bpa_linkcount: test/test_bpa_linkcount.c \
                    src/plugins/bpa/bpa_linkcount.h test/bpa_shim.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_linkcount.c
+
+# Which named set an address is in, longest prefix wins (#701): no VPP.
+$(BUILD)/test_bpa_pfxset: test/test_bpa_pfxset.c \
+                   src/plugins/bpa/bpa_pfxset.h test/bpa_shim.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_pfxset.c
 
 # Which PPPoE frames reach VPP's pppoe plugin (#597): a verdict and a
 # bounded table, no VPP.
