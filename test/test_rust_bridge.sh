@@ -19,7 +19,8 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO" || exit 1
 SUITES="test/test_wgkeys.py test/test_dropshow.py test/test_opshow.py
 test/test_cgnatshow.py test/test_eventwatch.py test/test_bfdtraps.py
-test/test_prismash_igp.py test/test_prismash_units.py test/test_apiserver.py"
+test/test_prismash_igp.py test/test_prismash_units.py test/test_apiserver.py
+test/test_logstate.py test/test_schedule.py test/test_logmon.py"
 checks=0; failures=0
 
 echo "=== the original suites against the Rust port ==="

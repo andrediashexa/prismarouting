@@ -15,7 +15,9 @@ use pythonize::{depythonize, pythonize};
 
 mod cgnatshow;
 mod dropshow;
+mod logstate;
 mod opshow;
+mod schedule;
 mod system;
 mod wgkeys;
 use serde_json::Value;
@@ -52,7 +54,9 @@ type Register = fn(Python<'_>, &Bound<'_, PyModule>) -> PyResult<()>;
 const MODULES: &[(&str, Register)] = &[
     ("cgnatshow", cgnatshow::register),
     ("dropshow", dropshow::register),
+    ("logstate", logstate::register),
     ("opshow", opshow::register),
+    ("schedule", schedule::register),
     ("system", system::register),
     ("wgkeys", wgkeys::register),
 ];

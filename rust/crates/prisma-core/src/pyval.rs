@@ -347,6 +347,13 @@ pub fn ip_str(a: &std::net::IpAddr) -> String {
 ///
 /// Python's `\d`, `\w` and `.` already mean what the regex crate's do.
 pub fn py_re(pattern: &str, multiline: bool) -> regex::Regex {
+    py_re_checked(pattern, multiline).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `py_re` for a pattern a caller handed in: Err with the complaint where
+/// Python's `re.compile` would raise `re.error` (or where the two dialects
+/// disagree), instead of a panic.
+pub fn py_re_checked(pattern: &str, multiline: bool) -> Result<regex::Regex, String> {
     let mut out = String::with_capacity(pattern.len() + 16);
     if multiline {
         out.push_str("(?m)");
@@ -357,7 +364,9 @@ pub fn py_re(pattern: &str, multiline: bool) -> regex::Regex {
     while let Some(c) = it.next() {
         match c {
             '\\' => {
-                let n = it.next().expect("a pattern does not end in a backslash");
+                let Some(n) = it.next() else {
+                    return Err(format!("pattern {pattern:?}: bad escape (end of pattern)"));
+                };
                 match (n, in_class) {
                     ('s', false) => out.push_str(r"[\s\x1c-\x1f]"),
                     ('S', false) => out.push_str(r"[^\s\x1c-\x1f]"),
@@ -396,7 +405,7 @@ pub fn py_re(pattern: &str, multiline: bool) -> regex::Regex {
         let _ = class_start;
         class_start = false;
     }
-    regex::Regex::new(&out).unwrap_or_else(|e| panic!("pattern {pattern:?} -> {out:?}: {e}"))
+    regex::Regex::new(&out).map_err(|e| format!("pattern {pattern:?} -> {out:?}: {e}"))
 }
 
 #[cfg(test)]
@@ -413,5 +422,371 @@ mod re_tests {
         assert!(!py_re(r"^b$", false).is_match("b\nc"));
         assert!(py_re(r"[]x]", false).is_match("]"));
         assert!(py_re(r"[a[]", false).is_match("["));
+    }
+}
+
+/// `str.splitlines(True)`: the same breaks as `splitlines`, each line keeping
+/// its own.
+pub fn splitlines_keepends(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let b = s.as_bytes();
+    let mut start = 0;
+    let mut it = s.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        let brk = matches!(
+            c,
+            '\n' | '\r'
+                | '\u{0b}'
+                | '\u{0c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        );
+        if brk {
+            let mut next = i + c.len_utf8();
+            if c == '\r' && b.get(next) == Some(&b'\n') {
+                it.next();
+                next += 1;
+            }
+            out.push(&s[start..next]);
+            start = next;
+        }
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
+/// What `open(path).read()` does to line ends in text mode (universal
+/// newlines): `\r\n` and a lone `\r` both become `\n`.
+pub fn universal_newlines(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// `float(text)` for a str: surrounding whitespace, a sign, digits with single
+/// underscores between them, `inf`, `infinity` and `nan` in any case. None
+/// where Python raises ValueError. Non-ASCII digits, which Python also takes,
+/// are refused.
+pub fn float_str(s: &str) -> Option<f64> {
+    let t = strip(s);
+    let bytes = t.as_bytes();
+    for (i, &c) in bytes.iter().enumerate() {
+        if c == b'_' {
+            let ok = i > 0
+                && i + 1 < bytes.len()
+                && bytes[i - 1].is_ascii_digit()
+                && bytes[i + 1].is_ascii_digit();
+            if !ok {
+                return None;
+            }
+        } else if !(c.is_ascii_alphanumeric() || c == b'.' || c == b'+' || c == b'-') {
+            return None;
+        }
+    }
+    let plain: String = t.chars().filter(|&c| c != '_').collect();
+    let body = plain.trim_start_matches(['+', '-']);
+    if plain.len() - body.len() > 1 {
+        return None;
+    }
+    let word = body.to_ascii_lowercase();
+    if matches!(word.as_str(), "inf" | "infinity" | "nan") {
+        return plain.parse().ok();
+    }
+    // Rust takes "inf"/"nan" spellings only; everything else must be a
+    // decimal with an optional exponent, which is Python's grammar too.
+    if !body.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    plain.parse().ok()
+}
+
+/// `os.path.split(p)` (posixpath): the head without its trailing slashes,
+/// unless it is nothing but slashes, and the tail.
+pub fn posix_split(p: &str) -> (&str, &str) {
+    let i = p.rfind('/').map(|i| i + 1).unwrap_or(0);
+    let (head, tail) = (&p[..i], &p[i..]);
+    if !head.is_empty() && !head.bytes().all(|b| b == b'/') {
+        (head.trim_end_matches('/'), tail)
+    } else {
+        (head, tail)
+    }
+}
+
+/// `os.path.dirname(p)` (posixpath).
+pub fn posix_dirname(p: &str) -> &str {
+    posix_split(p).0
+}
+
+/// `os.path.join(a, b)` (posixpath), for two parts.
+pub fn posix_join(a: &str, b: &str) -> String {
+    if b.starts_with('/') {
+        b.to_string()
+    } else if a.is_empty() || a.ends_with('/') {
+        format!("{a}{b}")
+    } else {
+        format!("{a}/{b}")
+    }
+}
+
+/// A Python number held in a Value: an int stays an int, a float a float.
+/// Err(TypeError) for anything else, as arithmetic on it would raise.
+fn num_parts(v: &Value) -> PyResult<(Option<i64>, f64)> {
+    match v {
+        Value::Bool(b) => Ok((Some(*b as i64), *b as i64 as f64)),
+        Value::Number(n) => Ok((n.as_i64(), n.as_f64().unwrap_or(0.0))),
+        _ => Err(PyErrKind::Type(format!(
+            "unsupported operand type(s): '{}'",
+            type_name(v)
+        ))),
+    }
+}
+
+/// `type(v).__name__` for a Value.
+pub fn type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::Number(n) if n.is_f64() => "float",
+        Value::Number(_) => "int",
+        Value::String(_) => "str",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
+}
+
+fn num_value(i: Option<i64>, f: f64) -> Value {
+    match i {
+        Some(i) => Value::from(i),
+        None => serde_json::Number::from_f64(f)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
+    }
+}
+
+/// `a + b` for two Python numbers: int + int is an int, anything with a float
+/// a float. An int sum past i64 is a ValueError here where Python grows.
+pub fn num_add(a: &Value, b: &Value) -> PyResult<Value> {
+    let ((ai, af), (bi, bf)) = (num_parts(a)?, num_parts(b)?);
+    match (ai, bi) {
+        (Some(x), Some(y)) => x
+            .checked_add(y)
+            .map(Value::from)
+            .ok_or_else(|| PyErrKind::Value("integer past 64 bits".into())),
+        _ => Ok(num_value(None, af + bf)),
+    }
+}
+
+/// `a - b` for two Python numbers, as `num_add`.
+pub fn num_sub(a: &Value, b: &Value) -> PyResult<Value> {
+    let ((ai, af), (bi, bf)) = (num_parts(a)?, num_parts(b)?);
+    match (ai, bi) {
+        (Some(x), Some(y)) => x
+            .checked_sub(y)
+            .map(Value::from)
+            .ok_or_else(|| PyErrKind::Value("integer past 64 bits".into())),
+        _ => Ok(num_value(None, af - bf)),
+    }
+}
+
+/// A Python number as f64, for comparing (exact for the ints the callers
+/// hold: epochs, counters below 2**53).
+pub fn num_f64(v: &Value) -> PyResult<f64> {
+    num_parts(v).map(|(_, f)| f)
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn checked_patterns_do_not_panic() {
+        assert!(py_re_checked(r"a (\d+)", false).is_ok());
+        assert!(py_re_checked(r"a (\d+", false).is_err());
+        assert!(py_re_checked("a\\", false).is_err());
+    }
+
+    #[test]
+    fn splitlines_keeps_the_ends() {
+        assert_eq!(
+            splitlines_keepends("a\r\nb\rc\nd\u{2028}e"),
+            ["a\r\n", "b\r", "c\n", "d\u{2028}", "e"]
+        );
+        assert_eq!(splitlines_keepends(""), Vec::<&str>::new());
+        assert_eq!(universal_newlines("a\r\nb\rc\n"), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn float_is_pythons() {
+        assert_eq!(float_str(" 1_000.5 "), Some(1000.5));
+        assert_eq!(float_str("1e3"), Some(1000.0));
+        assert_eq!(float_str("-Infinity"), Some(f64::NEG_INFINITY));
+        assert!(float_str("nan").unwrap().is_nan());
+        assert_eq!(float_str("1."), Some(1.0));
+        assert_eq!(float_str(".5"), Some(0.5));
+        for bad in ["", "soon", "1__0", "_1", "1_", "--1", "1e", "0x10", "in f"] {
+            assert_eq!(float_str(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn paths_are_posixpaths() {
+        assert_eq!(posix_split("/a/b//c"), ("/a/b", "c"));
+        assert_eq!(posix_split("//x"), ("//", "x"));
+        assert_eq!(posix_split("x"), ("", "x"));
+        assert_eq!(posix_split("/a/"), ("/a", ""));
+        assert_eq!(posix_dirname("/proc/nope/schedule-commit"), "/proc/nope");
+        assert_eq!(posix_join("/d", "f"), "/d/f");
+        assert_eq!(posix_join("/d/", "f"), "/d/f");
+        assert_eq!(posix_join("", "f"), "f");
+        assert_eq!(posix_join("/d", "/f"), "/f");
+    }
+
+    #[test]
+    fn numbers_keep_their_type() {
+        assert_eq!(num_add(&json!(1), &json!(2)).unwrap(), json!(3));
+        assert_eq!(num_add(&json!(1), &json!(0.5)).unwrap(), json!(1.5));
+        assert_eq!(num_sub(&json!(1.5), &json!(1)).unwrap(), json!(0.5));
+        assert_eq!(num_sub(&json!(true), &json!(1)).unwrap(), json!(0));
+        assert!(num_add(&json!("a"), &json!(1)).is_err());
+        assert!(num_add(&json!(i64::MAX), &json!(1)).is_err());
+        assert_eq!(num_f64(&json!(7)).unwrap(), 7.0);
+        assert_eq!(type_name(&json!(1.0)), "float");
+    }
+}
+
+/// A Python int or float, kept apart so arithmetic gives the type Python's
+/// would: int with int is an int, anything with a float a float.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PyNum {
+    Int(i64),
+    Float(f64),
+}
+
+impl PyNum {
+    /// `float(x)`.
+    pub fn f64(self) -> f64 {
+        match self {
+            PyNum::Int(i) => i as f64,
+            PyNum::Float(f) => f,
+        }
+    }
+
+    /// `a + b`; an int sum past i64 is a ValueError here where Python grows.
+    pub fn plus(self, o: PyNum) -> PyResult<PyNum> {
+        match (self, o) {
+            (PyNum::Int(a), PyNum::Int(b)) => a
+                .checked_add(b)
+                .map(PyNum::Int)
+                .ok_or_else(|| PyErrKind::Value("integer past 64 bits".into())),
+            _ => Ok(PyNum::Float(self.f64() + o.f64())),
+        }
+    }
+
+    /// `a - b`, as `plus`.
+    pub fn minus(self, o: PyNum) -> PyResult<PyNum> {
+        match (self, o) {
+            (PyNum::Int(a), PyNum::Int(b)) => a
+                .checked_sub(b)
+                .map(PyNum::Int)
+                .ok_or_else(|| PyErrKind::Value("integer past 64 bits".into())),
+            _ => Ok(PyNum::Float(self.f64() - o.f64())),
+        }
+    }
+
+    /// `int(x)`: a float truncated toward zero; ValueError for nan and inf
+    /// (Python raises OverflowError for inf).
+    pub fn int(self) -> PyResult<i64> {
+        match self {
+            PyNum::Int(i) => Ok(i),
+            PyNum::Float(f) if f.is_nan() => Err(PyErrKind::Value(
+                "cannot convert float NaN to integer".into(),
+            )),
+            PyNum::Float(f) if f.is_infinite() || f.abs() >= 9.2e18 => Err(PyErrKind::Value(
+                "cannot convert float infinity to integer".into(),
+            )),
+            PyNum::Float(f) => Ok(f.trunc() as i64),
+        }
+    }
+}
+
+#[cfg(test)]
+mod num_tests {
+    use super::*;
+
+    #[test]
+    fn pynum_keeps_pythons_types() {
+        assert_eq!(PyNum::Int(1).plus(PyNum::Int(2)).unwrap(), PyNum::Int(3));
+        assert_eq!(
+            PyNum::Int(1).plus(PyNum::Float(0.5)).unwrap(),
+            PyNum::Float(1.5)
+        );
+        assert_eq!(
+            PyNum::Float(2.5).minus(PyNum::Int(1)).unwrap(),
+            PyNum::Float(1.5)
+        );
+        assert!(PyNum::Int(i64::MIN).minus(PyNum::Int(1)).is_err());
+        assert_eq!(PyNum::Float(-61.9).int().unwrap(), -61);
+        assert!(PyNum::Float(f64::NAN).int().is_err());
+        assert_eq!(PyNum::Int(7).f64(), 7.0);
+    }
+}
+
+static DECIMAL: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"\A\d\z").expect("a pattern"));
+
+/// The value of a Unicode decimal digit (what `\d` matches, `str.isdecimal`),
+/// or None. Unicode encodes every decimal digit in runs of ten, 0 to 9, so a
+/// digit's value is its distance from the start of its run of digits, mod 10.
+pub fn decimal_value(c: char) -> Option<u32> {
+    let is_digit = |c: char| DECIMAL.is_match(c.encode_utf8(&mut [0; 4]));
+    if !is_digit(c) {
+        return None;
+    }
+    let mut first = c as u32;
+    while let Some(p) = first.checked_sub(1).and_then(char::from_u32) {
+        if !is_digit(p) {
+            break;
+        }
+        first -= 1;
+    }
+    Some((c as u32 - first) % 10)
+}
+
+/// `int(text)` for what a `(\d+)` group captured: Unicode decimal digits, which
+/// Python's `int()` reads as their values. None past i64, where Python's int
+/// keeps growing.
+pub fn int_decimal(s: &str) -> Option<i64> {
+    let mut v: i64 = 0;
+    for c in s.chars() {
+        let d = decimal_value(c)?;
+        v = v.checked_mul(10)?.checked_add(d as i64)?;
+    }
+    if s.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+#[cfg(test)]
+mod decimal_tests {
+    use super::*;
+
+    #[test]
+    fn unicode_digits_have_their_values() {
+        assert_eq!(decimal_value('7'), Some(7));
+        assert_eq!(decimal_value('\u{663}'), Some(3)); // ARABIC-INDIC THREE
+        assert_eq!(decimal_value('\u{1d7d8}'), Some(0)); // MATHEMATICAL DOUBLE-STRUCK ZERO
+        assert_eq!(decimal_value('\u{1d7e1}'), Some(9));
+        assert_eq!(decimal_value('\u{b2}'), None); // superscript two is not decimal
+        assert_eq!(decimal_value('a'), None);
+        assert_eq!(int_decimal("1\u{663}"), Some(13));
+        assert_eq!(int_decimal("99999999999999999999"), None);
+        assert_eq!(int_decimal(""), None);
     }
 }
