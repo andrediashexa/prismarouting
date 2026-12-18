@@ -365,25 +365,60 @@ impl Slot {
         })
     }
 
-    #[pyo3(signature = (when, who, base=None, body=None, umask=None))]
+    /// arm(when, who, base="", body="", umask=0o007), with Python's
+    /// defaults: an argument given as None is None, not absent, so
+    /// `body=None` raises in write() and `umask=None` in os.umask(), as the
+    /// original does (#695). PyO3's Option cannot tell the two apart, so the
+    /// optional arguments are read off *args and **kwargs.
+    #[pyo3(signature = (when, who, *args, **kwargs))]
     fn arm(
         &self,
         py: Python<'_>,
         when: &Bound<'_, PyAny>,
         who: &Bound<'_, PyAny>,
-        base: Option<&Bound<'_, PyAny>>,
-        body: Option<&Bound<'_, PyAny>>,
-        umask: Option<&Bound<'_, PyAny>>,
+        args: &Bound<'_, pyo3::types::PyTuple>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<()> {
+        const NAMES: [&str; 3] = ["base", "body", "umask"];
+        if args.len() > NAMES.len() {
+            return Err(PyTypeError::new_err(format!(
+                "Slot.arm() takes from 3 to 6 positional arguments but {} were given",
+                args.len() + 3
+            )));
+        }
+        let mut given: [Option<Bound<'_, PyAny>>; 3] = [None, None, None];
+        for (i, a) in args.iter().enumerate() {
+            given[i] = Some(a);
+        }
+        if let Some(kw) = kwargs {
+            for (k, v) in kw.iter() {
+                let k: String = k.extract()?;
+                let Some(i) = NAMES.iter().position(|n| *n == k) else {
+                    return Err(PyTypeError::new_err(format!(
+                        "Slot.arm() got an unexpected keyword argument '{k}'"
+                    )));
+                };
+                if given[i].is_some() {
+                    return Err(PyTypeError::new_err(format!(
+                        "Slot.arm() got multiple values for argument '{k}'"
+                    )));
+                }
+                given[i] = Some(v);
+            }
+        }
+        let [base, body, umask] = given;
+        let empty = pyo3::types::PyString::new(py, "").into_any();
+        let base = base.unwrap_or_else(|| empty.clone());
+        let body = body.unwrap_or_else(|| empty.clone());
         let path: String = self.path.bind(py).extract()?;
         let tmp = format!("{path}.new");
         let os = attr(py, "os")?;
         let umask = match umask {
-            Some(u) => u.clone(),
+            Some(u) => u,
             None => 0o007_i32.into_pyobject(py)?.into_any(),
         };
         let old = os.call_method1("umask", (umask,))?;
-        let done = self.write(py, &path, &tmp, when, who, base, body);
+        let done = self.write(py, &path, &tmp, when, who, Some(&base), Some(&body));
         os.call_method1("umask", (old,))?;
         done
     }

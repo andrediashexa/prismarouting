@@ -23,6 +23,9 @@ test/test_prismash_igp.py test/test_prismash_units.py test/test_apiserver.py
 test/test_loadview.py test/test_cpuview.py test/test_logstate.py
 test/test_schedule.py test/test_logmon.py"
 checks=0; failures=0
+# PRISMA_RUST_ONLY narrows the swap; a stale one in the environment would
+# narrow it to nothing and run every suite against the Python.
+unset PRISMA_RUST_ONLY
 
 echo "=== the original suites against the Rust port ==="
 if ! command -v cargo >/dev/null 2>&1 || [ ! -f rust/.cargo/config.toml ]; then
@@ -38,15 +41,15 @@ cp rust/target/release/libprisma_native.so rust/target/pyshim/prisma_native.abi3
 
 for s in $SUITES; do
   checks=$((checks + 1))
-  out=$(timeout 900 python3 rust/pyshim/run.py "$s" 2>&1)
+  out=$(timeout 900 python3 rust/pyshim/run.py "$s" 2>&1); rc=$?
   verdict=$(printf '%s\n' "$out" | grep -E '^(ALL TESTS PASSED|[0-9]+ FAILURES)$' | tail -1)
   # The hook says which modules answered; a run where it did not is the
   # Python's, and passing it would prove nothing about the port.
-  hooked=$(printf '%s\n' "$out" | grep -c '^rust: .* answered by prisma_native$')
-  if [ "$verdict" = "ALL TESTS PASSED" ] && [ "$hooked" = 1 ]; then
+  hooked=$(printf '%s\n' "$out" | grep -c '^rust: [a-z].* answered by prisma_native$')
+  if [ "$verdict" = "ALL TESTS PASSED" ] && [ "$hooked" = 1 ] && [ "$rc" = 0 ]; then
     echo "  [ ok ] $s"
   else
-    echo "  FAIL: $s: ${verdict:-no verdict}"
+    echo "  FAIL: $s: ${verdict:-no verdict}, exit $rc, hook lines $hooked"
     printf '%s\n' "$out" | grep -E 'FAIL|Error|Traceback' | head -8 | sed 's/^/    | /'
     failures=$((failures + 1))
   fi

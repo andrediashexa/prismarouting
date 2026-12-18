@@ -8,3 +8,6 @@ rust-version = "1.100"
 
 [profile.release]
 debug = 1
+# Python's int does not wrap. Until #693 gives the port an int of any size, a
+# sum past i64 must stop with an exception, not answer a negative number.
+overflow-checks = true
