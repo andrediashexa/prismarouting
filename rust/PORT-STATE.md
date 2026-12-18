@@ -16,7 +16,7 @@ is only the index a session starts from.
   own unmodified `test/test_*.py` through the PyO3 bridge, and the plugin
   passes its own `test/test_bpa_*.c` harnesses and labs.
 * **The baseline** is `make test` at `a9372da`: 204 of 204 suites on the
-  build VM (206 with #677's two Rust suites). A child is done when that run is still clean with the child's
+  build VM (207 with #677's and #678's Rust suites). A child is done when that run is still clean with the child's
   Rust in place.
 * **Security findings** go to a private repository advisory, never to a
   public issue.
@@ -27,8 +27,8 @@ is only the index a session starts from.
 |---|---|---|
 | [#676](https://github.com/andrediashexa/prismarouting/issues/676) | Experiment 0: fuzzing, 0a standalone parsers, 0b real node | **done**, merged here. 0a: 30 min each, only #690 found. 0b: kills the dataplane in batch 0 before #672's fix for 5 of 5 seeds, survives 256k-512k packets at the fix and at master's tip |
 | [#677](https://github.com/andrediashexa/prismarouting/issues/677) | Pinned Rust toolchain, crates cached outside git, `cargo` in `make test` | **done**, merged here. 206/206 suites. Run `make rust-vendor` once per machine |
-| [#678](https://github.com/andrediashexa/prismarouting/issues/678) | Python bridge and the screen parsers | **in progress**: bridge, hook and wgkeys, dropshow, opshow, cgnatshow pass their own and their callers' suites (9) unmodified. Left: loadview, cpuview (both need tuneadvice), logstate, schedule |
-| [#679](https://github.com/andrediashexa/prismarouting/issues/679) | Configuration grammar | open |
+| [#678](https://github.com/andrediashexa/prismarouting/issues/678) | Python bridge and the screen parsers | **done**, merged here. 8 modules (wgkeys, dropshow, opshow, cgnatshow, loadview, cpuview, logstate, schedule); 14 original suites pass unmodified against them; 207/207 suites |
+| [#679](https://github.com/andrediashexa/prismarouting/issues/679) | Configuration grammar | next |
 | [#680](https://github.com/andrediashexa/prismarouting/issues/680) | Operational modules | open |
 | [#681](https://github.com/andrediashexa/prismarouting/issues/681) | Process boundary and daemons | open |
 | [#682](https://github.com/andrediashexa/prismarouting/issues/682) | gRPC API server (tonic) | open |
@@ -47,6 +47,7 @@ is only the index a session starts from.
 | [#690](https://github.com/andrediashexa/prismarouting/issues/690) | A TCP segment shorter than 20 bytes is read past its end (found by `fuzz_l4`) |
 | [#691](https://github.com/andrediashexa/prismarouting/issues/691) | `make -j test` on a clean tree fails: no rule for the vector headers |
 | [#692](https://github.com/andrediashexa/prismarouting/issues/692) | A call through the bridge costs up to 26x the Python's when it converts a dict; condition 2 of the decision rule is not met there |
+| [#693](https://github.com/andrediashexa/prismarouting/issues/693) | `pyval`'s `int()` refuses non-ASCII digits and values past 64 bits, which Python's takes; no suite sees it |
 | private | One finding is held for a private security advisory. The token in use cannot file advisories, so it waits for the maintainer |
 
 ## Starting a session
