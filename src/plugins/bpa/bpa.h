@@ -466,6 +466,15 @@ void bpa_auto_mss_interface_update (u32 sw_if_index);
  * the toggle is only the first of the things an attach has to do, and the
  * rest of them are silent when they are missing (#183).
  */
+/* Traffic counted per named prefix set (#701), bpa_pfxset.c. */
+void bpa_pfxset_interface_update (u32 sw_if_index, int is_inside, int enable);
+clib_error_t *bpa_pfxset_load (const char *path);
+void bpa_pfxset_read (u32 idx, vlib_counter_t *in, vlib_counter_t *out);
+u32 bpa_pfxset_n_sets (void);
+const char *bpa_pfxset_name (u32 idx);
+u32 bpa_pfxset_prefixes (u32 idx);
+f64 bpa_pfxset_loaded_at (void);
+
 int bpa_interface_feature_enable_disable (u32 sw_if_index, int is_inside,
 					  int enable);
 /*

@@ -114,6 +114,7 @@ import pppoe as pppoe_mod
 import pppoetrail
 import quality as quality_mod
 import steering as steering_mod
+import prefixsets as prefixsets_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
                     RESOLV_CONF, DNS_OWNED,
                     hostname_error, HOSTNAME_DEFAULT,
@@ -2970,6 +2971,10 @@ SHOW = {
     # #630: each measured path's figures and state.
     "quality": ("measured paths: loss, latency, jitter, and whether each is "
                 "demoted and why", None),
+    # #701: bytes and packets per named set of prefixes (a content's share).
+    "traffic": ("traffic counted by set of prefixes",
+                {"by-set": ("each set's download and upload bytes and its "
+                            "share, and what is in no set", None)}),
     # #642: each steering rule, its tunnel, and whether it steers or has
     # fallen back to the routing table and why.
     "traffic-steering": ("steering rules: what each matches, its tunnel, "
@@ -25762,6 +25767,9 @@ class Shell:
         if line.split()[:2] == ["show", steering_mod.HIERARCHY]:
             self.show_steering()
             return
+        if line.split()[:3] == ["show", "traffic", "by-set"]:
+            self.show_traffic_by_set()
+            return
         if line.split()[:2] == ["show", "ipsec"]:
             self.show_ipsec(line.split()[2:])
             return
@@ -28605,6 +28613,61 @@ class Shell:
                         hits[label] = got[k]
         rows = steering_mod.rule_rows(conf, state, why, counts or None)
         return conf, rows, why, hits
+
+    def prefix_sets_counters(self):
+        """
+        The per-set counters (#701), as prefixsets.rows() reads them from the
+        dataplane's bpa_pfxset_dump: {"loaded", "loaded_at", "sets", "other",
+        "scope"}. Counting off reads as `loaded` false, not as an error.
+        """
+        r = self.api.dump("bpa_pfxset_dump", {})
+        details = (r.fields or {}).get("rows", []) if getattr(r, "ok",
+                                                              False) else []
+        return prefixsets_mod.rows(details)
+
+    def prefix_sets_push(self, sets):
+        """
+        Replace every prefix set (#701): `sets` is [(name, [prefix, ...])].
+        Returns (True, "") or (False, why). The push is checked whole
+        (prefixsets.check) and handed to the dataplane as a file it reads and
+        refuses whole, so the sets already loaded are never half replaced.
+        """
+        try:
+            lines, _n_sets, _n = prefixsets_mod.check(sets)
+        except ValueError as e:
+            return False, str(e)
+        return self._prefix_sets_load("\n".join(lines) + "\n")
+
+    def prefix_sets_clear(self):
+        """Turn counting off and free the table (#701): (True, "") or (False, why)."""
+        return self._prefix_sets_load(None)
+
+    def _prefix_sets_load(self, text):
+        path = ""
+        if text is not None:
+            fd, path = tempfile.mkstemp(prefix="prefix-sets-", suffix=".txt",
+                                        dir="/run/prisma-routing")
+            with os.fdopen(fd, "w") as fh:
+                fh.write(text)
+            os.chmod(path, 0o644)
+        try:
+            r = self.api_call("bpa_pfxset_load", {"path": path})
+        finally:
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+        if getattr(r, "ok", False):
+            return True, ""
+        return False, ("the dataplane refused the sets (its log names the "
+                       "line)")
+
+    def show_traffic_by_set(self):
+        """`show traffic by-set` (#701): the sets' download and upload bytes
+        and share, and the traffic in no set."""
+        for line in prefixsets_mod.render(self.prefix_sets_counters()):
+            print(line)
 
     def show_steering(self):
         """`show traffic-steering` (#642): the interfaces and each rule -

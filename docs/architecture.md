@@ -1009,6 +1009,34 @@ interrupts, or the cores a VM is given: that is what the affinity plan
 ([#674](https://github.com/andrediashexa/hexarouting/issues/674)) and a run on
 the production VM's own shape are for.
 
+## Traffic counted by set of prefixes ([#701](https://github.com/andrediashexa/hexarouting/issues/701))
+
+**What it is for.** prisma-web draws "what share of the traffic is each content". The box counts, for each named set of prefixes the client pushed, the bytes and packets whose REMOTE address is in the set, by direction, with `other` for the rest so the shares add to 100%.
+
+**Where it counts.** On the interfaces the CGNAT runs on, before the CGNAT rewrites an address, so the address read is a public one in both directions: an outside interface counts the packet's **source** (`in`, the download), an inside interface its **destination** (`out`, the upload). IPv6 is forwarded, not translated, and sits on the same two nodes on the `ip6-unicast` arc. Traffic between two interfaces with no CGNAT role is not counted, and an IPv6 packet the NAT64 translates is counted before the translation, as the IPv6 packet it is. Bytes are layer 3: the IP header and what follows.
+
+```mermaid
+flowchart LR
+    C["prisma-web"] -->|"SetPrefixSets"| A["prismash: check, write a file"]
+    A -->|"bpa_pfxset_load"| L["parse + build aside<br/>(no barrier)"]
+    L -->|"swap under the barrier"| T["table + counters"]
+    P["packet on a CGNAT interface"] --> N["bpa-pfxset-in / -out<br/>one lookup, one counter add"]
+    T --> N
+    N --> G["bpa-in2out / bpa-out2in"]
+```
+
+**The lookup** (`bpa_pfxset.h`, no VPP in it, unit-tested against a brute-force reference). IPv4: a 2^16 root indexed by the top 16 bits, and 256-entry tables for the third and fourth byte that exist only where a prefix longer than /16 does. Prefixes go in shortest first and each is expanded over the slots it covers, so "the longest prefix wins" is a property of the insertion order and a lookup is one to three dependent loads with no hash. IPv6: one open-addressing hash of (masked address, length), probed from the longest length present to the shortest. VPP's own `ip4_mtrie_16_t` was not used: it draws its plies from the one pool the FIB shares, cannot be built aside and swapped, and VPP 26.06 has no IPv6 one.
+
+**Measured** (development machine, 50,000 random prefixes, random addresses): build 35 ms, **15.6 ns** an IPv4 lookup, **57 ns** an IPv6 lookup of an address in no set with three lengths present, 28.6 MB for the IPv4 table in the worst case (random /24s over 27,000 distinct /16s; a real catalogue clusters). The cost on the forwarding ceiling, on the bench and on the production VM's shape, is published below once measured with `lab/ceiling.sh`.
+
+**One owner of the swap.** A table is parsed and built whole outside any barrier (the message is declared thread-safe so the API dispatcher does not take one for it); the table pointer, the names and the counters are replaced inside one worker barrier, together with the nodes going on or off the interfaces' arcs. A worker therefore never reads half of one table and half of another's counter vector, and a file with a bad line changes nothing: it is refused whole and names the line.
+
+**Nothing for an empty list.** The two nodes are on an interface's arcs only while a table is loaded; with none, a packet does not meet this code at all.
+
+**Duplicates.** The same prefix in two sets stays with the one pushed first, and the build counts the other; refusing the push would make a catalogue in which one range is in two sets unloadable.
+
+**What it does not keep.** The sets are in the dataplane's memory: a restart loses them and `loaded_at` reads 0 until they are pushed again. Nothing per subscriber, no flow record: Marco Civil art. 14 forbids a connection provider from keeping application access records, and counters per set are not one.
+
 ## Memory
 
 | Structure | Sizing | Notes |

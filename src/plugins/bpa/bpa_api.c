@@ -988,6 +988,64 @@ vl_api_bpa_pool_dump_t_handler (vl_api_bpa_pool_dump_t *mp)
 }
 
 /* not a unit: a binary API message handler, VPP's machinery on both sides.
+ * The prefix sets traffic is counted against (#701): the file is read by
+ * bpa_pfxset_load(), which refuses it whole and names the line; driven on a
+ * box by lab/pfxset.sh. */
+static void
+vl_api_bpa_pfxset_load_t_handler (vl_api_bpa_pfxset_load_t *mp)
+{
+  vl_api_bpa_pfxset_load_reply_t *rmp;
+  clib_error_t *e;
+  char path[256];
+  int rv = 0;
+
+  snprintf (path, sizeof (path), "%s", (const char *) mp->path);
+  e = bpa_pfxset_load (path);
+  if (e)
+    {
+      vlib_log_err (bpa_main.log_class, "prefix sets: %U", format_clib_error,
+		    e);
+      clib_error_free (e);
+      rv = VNET_API_ERROR_INVALID_VALUE;
+    }
+  REPLY_MACRO (VL_API_BPA_PFXSET_LOAD_REPLY);
+}
+
+/* not a unit: a binary API message handler, VPP's machinery on both sides.
+ * One details message for each set and one for the traffic in none. */
+static void
+vl_api_bpa_pfxset_dump_t_handler (vl_api_bpa_pfxset_dump_t *mp)
+{
+  vl_api_registration_t *reg;
+  u32 n = bpa_pfxset_n_sets (), i;
+
+  reg = vl_api_client_index_to_registration (mp->client_index);
+  if (!reg)
+    return;
+  for (i = 0; n && i <= n; i++)
+    {
+      vl_api_bpa_pfxset_details_t *d;
+      vlib_counter_t in, out;
+
+      bpa_pfxset_read (i, &in, &out);
+      d = vl_msg_api_alloc (sizeof (*d));
+      clib_memset (d, 0, sizeof (*d));
+      d->_vl_msg_id = ntohs (VL_API_BPA_PFXSET_DETAILS + bpa_main.msg_id_base);
+      d->context = mp->context;
+      clib_strncpy ((char *) d->name, bpa_pfxset_name (i), sizeof (d->name) - 1);
+      d->is_other = i == n;
+      d->is_loaded = 1;
+      d->n_prefixes = clib_host_to_net_u32 (bpa_pfxset_prefixes (i));
+      d->bytes_in = clib_host_to_net_u64 (in.bytes);
+      d->bytes_out = clib_host_to_net_u64 (out.bytes);
+      d->packets_in = clib_host_to_net_u64 (in.packets);
+      d->packets_out = clib_host_to_net_u64 (out.packets);
+      d->loaded_at = clib_host_to_net_u64 ((u64) bpa_pfxset_loaded_at ());
+      vl_api_send_msg (reg, (u8 *) d);
+    }
+}
+
+/* not a unit: a binary API message handler, VPP's machinery on both sides.
  * A WAN set to dial by PPPoE (#643): the session's interface made or
  * removed, bpa_pppoe_client_add_del(); the VTY's commit sends it, driven on
  * a box by lab/pppoe-client.sh. */
@@ -1107,6 +1165,13 @@ bpa_api_hookup (vlib_main_t *vm)
    */
   vl_api_set_msg_thread_safe (vlibapi_get_main (),
 			      bpa_main.msg_id_base + VL_API_BPA_POOL_ADD_DEL,
+			      1);
+  /* The prefix-set load parses a file of tens of thousands of lines and
+   * builds a table: all of it outside any barrier, which bpa_pfxset_load()
+   * takes itself around the swap alone (#701). Under the dispatcher's
+   * barrier the workers would stop for the whole parse. */
+  vl_api_set_msg_thread_safe (vlibapi_get_main (),
+			      bpa_main.msg_id_base + VL_API_BPA_PFXSET_LOAD,
 			      1);
   return 0;
 }

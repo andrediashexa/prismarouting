@@ -1965,6 +1965,72 @@ service OperationalService {
   // `show pppoe history verify`: the session trail's hash chain checked.
   rpc VerifyPppoeHistory(VerifyPppoeHistoryRequest)
       returns (PppoeHistoryVerification);
+  // Traffic counted by named set of prefixes (#701), for a share-of-traffic
+  // view by content. SetPrefixSets REPLACES every set (an empty list turns
+  // counting off); ListPrefixSetCounters reads the counters, monotonic since
+  // the sets were loaded. Twin of `show traffic by-set`.
+  //  * SetPrefixSets: an administrator's (PERMISSION_DENIED otherwise);
+  //    INVALID_ARGUMENT, with the set and the prefix, for a name or a prefix
+  //    it refuses, and the sets already loaded stay; UNAVAILABLE when the
+  //    dataplane refused the file.
+  //  * The longest prefix wins; the same prefix in two sets stays with the
+  //    first set pushed.
+  //  * Counted on the interfaces the CGNAT runs on, before it rewrites an
+  //    address: `in` is a packet whose source is in the set, `out` one whose
+  //    destination is; bytes are layer 3.
+  //  * The sets live in the dataplane's memory: a restart loses them and
+  //    loaded_at reads 0 until they are pushed again.
+  rpc SetPrefixSets(SetPrefixSetsRequest) returns (SetPrefixSetsResponse);
+  rpc ListPrefixSetCounters(ListPrefixSetCountersRequest)
+      returns (ListPrefixSetCountersResponse);
+}
+
+// ------------------------------------------- Traffic by prefix set (#701)
+
+message PrefixSet {
+  // 1 to 63 letters, digits, '.', '-' or '_'; "other" is the row for the
+  // traffic in no set and is refused as a name.
+  string name = 1;
+  // `192.0.2.0/24`, `2001:db8::/32`: a prefix with bits beyond its length is
+  // refused, not masked.
+  repeated string prefixes = 2;
+}
+
+message SetPrefixSetsRequest {
+  repeated PrefixSet sets = 1;
+}
+
+message SetPrefixSetsResponse {
+  uint32 sets = 1;
+  uint32 prefixes = 2;
+}
+
+message ListPrefixSetCountersRequest {}
+
+message PrefixSetCounters {
+  string name = 1;
+  // How many prefixes the set holds (0 for "other").
+  uint32 prefixes = 6;
+  // Counters: monotonic since loaded_at.
+  uint64 bytes_in = 2;      // source in the set (download)
+  uint64 bytes_out = 3;     // destination in the set (upload)
+  uint64 packets_in = 4;
+  uint64 packets_out = 5;
+}
+
+message ListPrefixSetCountersResponse {
+  repeated PrefixSetCounters sets = 1;
+  // Traffic in no set, so the shares add up to 100%.
+  PrefixSetCounters other = 2;
+  // Unix seconds the sets were loaded; 0 when none is loaded.
+  int64 loaded_at = 3;
+  // What the counters cover: "the interfaces the CGNAT runs on, before it
+  // rewrites an address".
+  string scope = 4;
+  // False when counting is off (no set loaded).
+  bool loaded = 5;
+  // The screen `show traffic by-set` draws from the same reading.
+  string text = 6;
 }
 
 // ------------------------------------------------- PPPoE sessions (#597)
