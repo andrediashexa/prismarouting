@@ -27,7 +27,7 @@ is only the index a session starts from.
 |---|---|---|
 | [#676](https://github.com/andrediashexa/prismarouting/issues/676) | Experiment 0: fuzzing, 0a standalone parsers, 0b real node | **done**, merged here. 0a: 30 min each, only #690 found. 0b: kills the dataplane in batch 0 before #672's fix for 5 of 5 seeds, survives 256k-512k packets at the fix and at master's tip |
 | [#677](https://github.com/andrediashexa/prismarouting/issues/677) | Pinned Rust toolchain, crates cached outside git, `cargo` in `make test` | **done**, merged here. 206/206 suites. Run `make rust-vendor` once per machine |
-| [#678](https://github.com/andrediashexa/prismarouting/issues/678) | Python bridge and the screen parsers | **in progress**: bridge, hook and wgkeys, dropshow, opshow, cgnatshow pass their own and their callers' suites (9) unmodified. Left: loadview, cpuview (both need tuneadvice), logstate, schedule |
+| [#678](https://github.com/andrediashexa/prismarouting/issues/678) | Python bridge and the screen parsers | **in progress**: bridge, hook and wgkeys, dropshow, opshow, cgnatshow, logstate, schedule pass their own and their callers' suites (12) unmodified. Left: loadview, cpuview (both need tuneadvice) |
 | [#679](https://github.com/andrediashexa/prismarouting/issues/679) | Configuration grammar | open |
 | [#680](https://github.com/andrediashexa/prismarouting/issues/680) | Operational modules | open |
 | [#681](https://github.com/andrediashexa/prismarouting/issues/681) | Process boundary and daemons | open |

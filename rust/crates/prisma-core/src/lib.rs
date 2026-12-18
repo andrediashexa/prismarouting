@@ -7,7 +7,9 @@
 
 pub mod cgnatshow;
 pub mod dropshow;
+pub mod logstate;
 pub mod opshow;
 pub mod pyval;
+pub mod schedule;
 pub mod system;
 pub mod wgkeys;
