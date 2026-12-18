@@ -113,4 +113,8 @@ atexit.register(said_counts)
 
 suite = os.path.abspath(sys.argv[1])
 sys.argv = sys.argv[1:]
+# `python3 <suite>` puts the suite's own directory first on sys.path, and a
+# suite that imports a fixture beside it (test/policy_golden_fixtures.py)
+# finds it there; runpy does not, so it is put there as the interpreter would.
+sys.path.insert(0, os.path.dirname(suite))
 runpy.run_path(suite, run_name="__main__")
