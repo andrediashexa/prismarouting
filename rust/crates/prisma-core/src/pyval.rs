@@ -295,6 +295,9 @@ pub fn py_re_checked(pattern: &str, multiline: bool) -> Result<regex::Regex, Str
 }
 
 fn py_re_compile(pattern: &str, multiline: bool) -> Result<regex::Regex, String> {
+    // An inline `(?m)` at the start is re.M as much as the argument is: `$`
+    // keeps its multi-line meaning and is not rewritten below (#695).
+    let multiline = multiline || leading_flags(pattern).contains('m');
     let mut out = String::with_capacity(pattern.len() + 16);
     if multiline {
         out.push_str("(?m)");
@@ -314,6 +317,14 @@ fn py_re_compile(pattern: &str, multiline: bool) -> Result<regex::Regex, String>
                     ('s', true) => out.push_str(r"\s\x1c-\x1f"),
                     ('S', true) => out.push_str(r"[^\s\x1c-\x1f]"),
                     ('Z', false) => out.push_str(r"\z"),
+                    // Python reads a backslash before a character that is not
+                    // a letter or digit as that character. The regex crate
+                    // gives some of them a meaning: `\<` and `\>` are word
+                    // boundaries there (#695).
+                    (n, _) if !n.is_ascii_alphanumeric() => {
+                        let mut b = [0; 4];
+                        out.push_str(&regex::escape(n.encode_utf8(&mut b)));
+                    }
                     _ => {
                         out.push('\\');
                         out.push(n);
@@ -341,12 +352,64 @@ fn py_re_compile(pattern: &str, multiline: bool) -> Result<regex::Regex, String>
                 out.push(']');
             }
             '$' if !in_class && !multiline => out.push_str(r"(?:\n?\z)"),
+            // `&&`, `~~` and `--` are set operations inside a class in the
+            // regex crate and literal characters in Python's (#695).
+            '&' | '~' if in_class => {
+                out.push('\\');
+                out.push(c);
+            }
+            '-' if in_class && it.peek() == Some(&'-') => out.push_str(r"\-"),
             _ => out.push(c),
         }
         let _ = class_start;
         class_start = false;
     }
     regex::Regex::new(&out).map_err(|e| format!("pattern {pattern:?} -> {out:?}: {e}"))
+}
+
+/// The flags of a global inline group at the very start of a pattern, as
+/// Python reads them: `(?im)` gives "im"; anything else gives "".
+fn leading_flags(pattern: &str) -> &str {
+    pattern
+        .strip_prefix("(?")
+        .and_then(|r| r.split_once(')'))
+        .map(|(f, _)| f)
+        .filter(|f| !f.is_empty() && f.chars().all(|c| "aiLmsux".contains(c)))
+        .unwrap_or("")
+}
+
+#[cfg(test)]
+mod format_review_tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_zero_before_the_width_pads_with_zeros() {
+        assert_eq!(super::format(&json!(5), "08").unwrap(), "00000005");
+        assert_eq!(super::format(&json!(-5), "05").unwrap(), "-0005");
+        assert_eq!(super::format(&json!(1.5), "08.2f").unwrap(), "00001.50");
+        assert_eq!(super::format(&json!("ab"), "05").unwrap(), "ab000");
+    }
+}
+
+#[cfg(test)]
+mod re_review_tests {
+    use super::py_re_checked;
+
+    #[test]
+    fn what_the_review_of_675_found() {
+        // \< is '<' in Python, a word boundary in the regex crate
+        assert!(py_re_checked(r"\<(\d)", false).unwrap().is_match("<5"));
+        // && inside a class is two '&' in Python, intersection in the crate
+        assert!(py_re_checked(r"[a&&b](\d)", false).unwrap().is_match("&5"));
+        assert!(py_re_checked(r"[a~~b]", false).unwrap().is_match("~"));
+        assert!(py_re_checked(r"[a--]", false).unwrap().is_match("-"));
+        // an inline (?m) keeps $ multi-line
+        assert!(py_re_checked(r"(?m)(\d)$\n", false)
+            .unwrap()
+            .is_match("5\n"));
+        assert_eq!(super::leading_flags("(?im)x"), "im");
+        assert_eq!(super::leading_flags("(?:x)"), "");
+    }
 }
 
 /// `str.splitlines(True)`: the same breaks as `splitlines`, each line keeping
@@ -974,6 +1037,13 @@ pub fn format(v: &Value, spec: &str) -> PyResult<String> {
         align = Some(chars[0]);
         i = 1;
     }
+    // `08`: a zero before the width pads a number with zeros after its sign,
+    // as Python's format does; without an explicit alignment only (#695).
+    let mut zero = false;
+    if align.is_none() && chars.get(i) == Some(&'0') {
+        zero = true;
+        i += 1;
+    }
     let mut width = 0usize;
     while i < chars.len() && chars[i].is_ascii_digit() {
         width = width * 10 + chars[i].to_digit(10).unwrap() as usize;
@@ -1042,6 +1112,18 @@ pub fn format(v: &Value, spec: &str) -> PyResult<String> {
         return Ok(body);
     }
     let pad = width - n;
+    if zero {
+        let zeros = "0".repeat(pad);
+        return Ok(if numeric {
+            // after the sign, as Python's '=' alignment puts it
+            match body.strip_prefix('-') {
+                Some(rest) => format!("-{zeros}{rest}"),
+                None => zeros + &body,
+            }
+        } else {
+            body + &zeros
+        });
+    }
     let fills = |k: usize| std::iter::repeat_n(fill, k).collect::<String>();
     Ok(match align.unwrap_or(if numeric { '>' } else { '<' }) {
         '<' => body + &fills(pad),

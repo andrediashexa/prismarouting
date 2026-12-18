@@ -650,7 +650,7 @@ FUZZ_SECONDS ?= 60
 FUZZ_FLAGS   := -g -O1 -fsanitize=fuzzer,address,undefined \
                 -fno-sanitize-recover=undefined -DBPA_STANDALONE \
                 -I test -I src/plugins/bpa
-FUZZERS      := l4 sip rtsp ftp64
+FUZZERS      := l4 l4_strict sip rtsp ftp64
 
 fuzz: $(FUZZERS:%=$(BUILD)/fuzz_%)
 
@@ -658,15 +658,24 @@ $(BUILD)/fuzz_%: test/fuzz/fuzz_%.c
 	@mkdir -p $(BUILD)
 	$(FUZZ_CC) $(FUZZ_FLAGS) -o $@ $<
 
+# fuzz_l4 with an allocation of exactly the packet: stricter than VPP's
+# buffer, so it reports a read past the packet that is not a fault (#695).
+$(BUILD)/fuzz_l4_strict: test/fuzz/fuzz_l4.c
+	@mkdir -p $(BUILD)
+	$(FUZZ_CC) $(FUZZ_FLAGS) -DFUZZ_STRICT_END -o $@ $<
+
 fuzz-run: fuzz
-	@for f in $(FUZZERS); do \
+	@rc=0; for f in $(FUZZERS); do \
 	  mkdir -p $(BUILD)/fuzz-corpus/$$f $(BUILD)/fuzz-crash/$$f; \
 	  echo "=== fuzz_$$f, $(FUZZ_SECONDS) s"; \
 	  $(BUILD)/fuzz_$$f -max_total_time=$(FUZZ_SECONDS) \
 	    -artifact_prefix=$(BUILD)/fuzz-crash/$$f/ \
 	    $(BUILD)/fuzz-corpus/$$f $$(ls -d test/fuzz/seeds/$$f 2>/dev/null) \
-	    2>&1 | grep -E "ERROR|SUMMARY|DONE" ; \
-	done
+	    > $(BUILD)/fuzz-$$f.log 2>&1 || rc=1; \
+	  grep -E "ERROR|SUMMARY|DONE" $(BUILD)/fuzz-$$f.log; \
+	done; \
+	if [ $$rc -ne 0 ]; then echo "fuzz-run: a fuzzer found a crash; it is in $(BUILD)/fuzz-crash"; fi; \
+	exit $$rc
 
 # The Rust crates' sources, fetched once from Cargo.lock (#677). Not in git:
 # vendored, they were 16 MB for two crates and would grow with every one
@@ -679,6 +688,9 @@ RUST_VENDOR ?= /var/cache/prisma/cargo-vendor
 
 rust-vendor:
 	@mkdir -p $(RUST_VENDOR) rust/.cargo
+	@# The configuration this writes is offline and points at the cache; a
+	@# second run, to fetch a crate added since, needs neither.
+	@rm -f rust/.cargo/config.toml
 	@cd rust && cargo vendor -q --locked --no-delete --versioned-dirs $(RUST_VENDOR) >/dev/null
 	@printf '[source.crates-io]\nreplace-with = "vendored"\n\n[source.vendored]\ndirectory = "%s"\n\n[net]\noffline = true\n' \
 	    "$$(cd $(RUST_VENDOR) && pwd)" > rust/.cargo/config.toml
