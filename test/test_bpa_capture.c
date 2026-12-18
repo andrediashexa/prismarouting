@@ -163,6 +163,7 @@ main (void)
   test_filter ();
   test_ip_offset ();
   test_ring ();
-  printf ("test_bpa_capture: %u checks, %d failures\n", checks, failures);
+  printf ("%u checks, %d failures\n", checks, failures);
+  printf (failures ? "%d FAILURES\n" : "ALL TESTS PASSED\n", failures);
   return failures ? 1 : 0;
 }

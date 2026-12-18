@@ -235,5 +235,56 @@ int main (void)
     bpa_pfxset_free (&t);
   }
 
+  /* the table's own pieces, driven one at a time */
+  {
+    bpa_pfxset_t d;
+    u64 mh, ml;
+    u32 c0, c1, ch, r;
+
+    memset (&d, 0, sizeof (d));
+    d.root = calloc (65536, sizeof (u32));
+    d.h6 = calloc (16, sizeof (bpa_pfx6_ent_t));
+    d.h6_mask = 15;
+    c0 = bpa_pfx_new_tab (&d, 7);
+    c1 = bpa_pfx_new_tab (&d, 9);
+    CHECK (c0 == 0 && c1 == 1 && d.n_tabs == 2, "new tables get the next index");
+    CHECK (d.tabs[5] == 7 && d.tabs[256 + 5] == 9,
+	   "and every slot of one holds the value it was filled with");
+    d.root[3] = 4;
+    ch = bpa_pfx_child (&d, (u32 *) &d, 3, 0);
+    CHECK ((d.root[3] & BPA_PFX_CHILD) && ch == 2 && d.tabs[2 * 256] == 4,
+	   "a root slot with a value becomes a table that keeps the value");
+    CHECK (bpa_pfx_child (&d, (u32 *) &d, 3, 0) == ch,
+	   "and asking again returns the same table, not a new one");
+    CHECK (bpa_pfx4_insert (&d, ip4 ("10.1.0.0"), 16, 5) == 0 &&
+	     d.root[0x0a01] == 5,
+	   "a /16 is one root slot");
+    CHECK (bpa_pfx4_insert (&d, ip4 ("10.2.3.0"), 24, 6) == 0 &&
+	     (d.root[0x0a02] & BPA_PFX_CHILD),
+	   "a /24 hangs a table from the root");
+    r = bpa_pfxset_lookup4 (&d, ip4 ("10.2.3.9"));
+    CHECK (r == 5, "and is found by lookup, as the set that holds it (value - 1): %u", r);
+    bpa_pfx6_mask (0x20010db800000000ull, 0xffffull, 32, &mh, &ml);
+    CHECK (mh == 0x20010db800000000ull && ml == 0, "a /32 mask keeps 32 bits");
+    bpa_pfx6_mask (0x20010db8ffffffffull, 0xff00000000000000ull, 72, &mh, &ml);
+    CHECK (mh == 0x20010db8ffffffffull && ml == 0xff00000000000000ull,
+	   "a /72 mask keeps the top half and 8 bits of the bottom");
+    bpa_pfx6_mask (1, 2, 128, &mh, &ml);
+    CHECK (mh == 1 && ml == 2, "a /128 mask keeps all");
+    bpa_pfx6_mask (~0ull, ~0ull, 0, &mh, &ml);
+    CHECK (mh == 0 && ml == 0, "a /0 mask keeps nothing");
+    CHECK (bpa_pfx6_hash (1, 2, 64) != bpa_pfx6_hash (1, 2, 65) &&
+	     bpa_pfx6_hash (1, 2, 64) == bpa_pfx6_hash (1, 2, 64),
+	   "the hash depends on the length and is stable");
+    CHECK (bpa_pfx6_insert (&d, 0x20010db800000000ull, 0, 32, 8) == 0 &&
+	     bpa_pfx6_insert (&d, 0x20010db800000000ull, 0, 32, 8) == 1,
+	   "an IPv6 prefix is stored once and a repeat is a duplicate");
+    d.lens6[0] = 32;
+    d.n_lens6 = 1;
+    CHECK (bpa_pfxset_lookup6 (&d, 0x20010db800010000ull, 5) == 7,
+	   "and is found by lookup");
+    bpa_pfxset_free (&d);
+  }
+
   return bpa_test_verdict (checks, failures);
 }

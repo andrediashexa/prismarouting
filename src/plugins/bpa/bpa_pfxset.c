@@ -239,7 +239,11 @@ bpa_pfxset_interface_update (u32 sw_if_index, int is_inside, int enable)
 }
 
 /* A set name: letters, digits, dot, dash, underscore. Nothing else is in a
- * name a catalogue gives its contents, and a name is printed in a table. */
+ * name a catalogue gives its contents, and a name is printed in a table.
+ *
+ * not a unit: it is static to the file that holds VPP's clib_error_t and its
+ * CLI, which does not compile outside VPP; lab/pfxset.sh reads the refusal of
+ * a bad name. */
 static int
 bpa_pfxset_name_ok (const char *s)
 {

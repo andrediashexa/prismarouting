@@ -97,6 +97,10 @@ OPERATIONAL_RULES = [
      "TARGET_SCHEDULE_COMMIT, _REBOOT and _ALL (#666)"),
     (["clear"], "typed", "OperationalService.Clear",
      "a ClearRequest target per clear; delivered in 0.149.25"),
+    (["capture"], "typed", "OperationalService.StartCapture, then "
+     "AnalyzeCapture and StreamCapture",
+     "#706; administrators only; the console blocks until it ends, the API "
+     "returns an id and is polled"),
     (["show", "traffic", "by-set"], "typed", "OperationalService.ListPrefixSetCounters",
      "#701; the sets are pushed with SetPrefixSets, which has no VTY twin"),
     (["ipsec", "pki", "import"], "typed", "OperationalService.ImportIpsecPki",

@@ -319,5 +319,82 @@ check(all(len(x) <= C.WIDTH for x in C.describe(wide)),
 check("no packet of the subscriber" in " ".join(C.render({"facts": facts, "rows": []})),
       "an empty capture says so")
 
-print(f"\n{'FAILED' if fail else 'ok'}: {fail} failure(s)")
-sys.exit(1 if fail else 0)
+
+print("=== the pieces the capture adds to the API server and the manager ===")
+import apiserver as A  # noqa: E402
+
+check(A.capture_status_name("invalid") == "INVALID_ARGUMENT"
+      and A.capture_status_name("busy") == "FAILED_PRECONDITION"
+      and A.capture_status_name("load") == "FAILED_PRECONDITION"
+      and A.capture_status_name("missing") == "NOT_FOUND"
+      and A.capture_status_name("refused") == "UNAVAILABLE"
+      and A.capture_status_name("denied") == "PERMISSION_DENIED"
+      and A.capture_status_name("what") == "UNKNOWN",
+      "every refusal kind has a gRPC status, and an unknown kind is UNKNOWN")
+f = {"id": 3, "state": "ended", "why": "bounds", "who": "ana",
+     "addresses": ["100.64.0.5"], "proto": 17, "port": 3074, "packets": 6,
+     "dropped": 0, "snaplen": 96, "max_packets": 1000, "seconds": 9,
+     "started": 100.7, "ended": 109.2}
+fields = A.capture_info_fields(f)
+check(fields["id"] == 3 and fields["started"] == 100 and fields["ended"] == 109
+      and fields["addresses"] == ["100.64.0.5"],
+      "CaptureInfo carries the facts, with the times as whole seconds")
+row = {"proto": "udp", "port": 3074, "packets_out": 6, "packets_in": 3,
+       "bytes_out": 100, "bytes_in": 50, "remotes": 1, "remote_ports": [30000],
+       "first": "out", "inbound_before_outbound_s": 0.0}
+check(A.capture_port_fields(row)["reading"] == C.reading(row)
+      and A.capture_port_fields(row)["remote_ports"] == [30000],
+      "CapturePort carries the row and the reading the screen prints")
+check([c[:1] + (len(c[1]),) + c[2:] for c in A.capture_chunks(b"x" * 10, 4)]
+      == [(0, 4, False), (4, 4, False), (8, 2, True)],
+      "a pcap goes in pieces and only the last says so")
+check(list(A.capture_chunks(b"", 4)) == [(0, b"", True)],
+      "an empty one is a single empty last piece")
+
+
+class Ticker:
+    def __init__(self):
+        self.n = 0
+
+    def tick(self):
+        self.n += 1
+        if self.n == 2:
+            raise RuntimeError("one bad read")
+
+
+class Stopper:
+    def __init__(self):
+        self.waits = 0
+
+    def is_set(self):
+        return self.waits >= 4
+
+    def wait(self, every):
+        self.waits += 1
+
+
+tk = Ticker()
+A.capture_loop(tk, Stopper(), every=0)
+check(tk.n == 4, "the drain outlives one bad read: four ticks, one of them failed")
+
+e = C.Refused("no", "busy")
+check(e.code == "busy" and str(e) == "no", "a refusal carries its kind and its words")
+b2 = Box()
+m2 = C.Manager(b2.call, lambda: {}, tempfile.mkdtemp(), audit=lambda x: None)
+cap = C.Capture(7, C.check_request({"addresses": ["100.64.0.5"]}), "ana", 0.0)
+m2.items[7] = cap
+cap.path = os.path.join(m2.outdir, "capture-7.pcap")
+os.makedirs(m2.outdir, exist_ok=True)
+open(cap.path, "wb").write(b"x")
+m2._finish(cap)
+check(cap.state == "ended" and os.path.exists(cap.path),
+      "a capture is finished into a file of its own")
+m2._remove(cap)
+check(7 not in m2.items and not os.path.exists(cap.path),
+      "and removing it takes the file and the entry")
+
+print()
+if fail:
+    print(f"{fail} FAILURES")
+    sys.exit(1)
+print("ALL TESTS PASSED")
