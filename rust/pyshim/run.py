@@ -113,4 +113,9 @@ atexit.register(said_counts)
 
 suite = os.path.abspath(sys.argv[1])
 sys.argv = sys.argv[1:]
+# `python3 <suite>` puts the suite's own directory first on sys.path, where
+# this runner's is: a suite that imports a module beside it (the policy
+# suite's golden fixtures, #679) finds it here as it does there.
+sys.path = [os.path.dirname(suite) if os.path.realpath(p) == os.path.realpath(HERE)
+            else p for p in sys.path]
 runpy.run_path(suite, run_name="__main__")

@@ -18,6 +18,7 @@ pub enum PyErrKind {
     Type(String),
     Attribute(String),
     Overflow(String),
+    Index(String),
 }
 
 impl fmt::Display for PyErrKind {
@@ -28,6 +29,7 @@ impl fmt::Display for PyErrKind {
             PyErrKind::Type(s) => write!(f, "TypeError: {s}"),
             PyErrKind::Attribute(s) => write!(f, "AttributeError: {s}"),
             PyErrKind::Overflow(s) => write!(f, "OverflowError: {s}"),
+            PyErrKind::Index(s) => write!(f, "IndexError: {s}"),
         }
     }
 }
@@ -1236,5 +1238,308 @@ mod format_tests {
         assert_eq!(wrap("ab cd", 4, "> ", "  "), ["> ab", "  cd"]);
         assert_eq!(wrap("a-b c", 3, "", ""), ["a-b", "c"]);
         assert_eq!(wrap("  a\tb", 79, "", ""), ["  a     b"]);
+    }
+}
+
+// ------------------------------------------------------------ repr, str
+
+/// `repr(s)` for a str, as Python writes it: single quotes unless the text
+/// holds a single quote and no double one; backslash, the quote, `\t`, `\n`,
+/// `\r` escaped, and the other control characters (C0, DEL, C1, U+00AD) as
+/// `\xNN`. Other non-printable code points (format characters past U+00FF)
+/// are written as they are, where Python writes `\uNNNN`.
+pub fn repr_str(s: &str) -> String {
+    let q = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(q);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c == q => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || (0x7f..=0xa0).contains(&(c as u32)) || c == '\u{ad}' => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(q);
+    out
+}
+
+/// `repr(v)` for a value from a dict: a list `[a, b]` and a dict `{'k': v}`
+/// with their members' reprs, a str quoted.
+pub fn repr_value(v: &Value) -> String {
+    match v {
+        Value::String(s) => repr_str(s),
+        Value::Array(a) => format!(
+            "[{}]",
+            a.iter().map(repr_value).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Object(o) => format!(
+            "{{{}}}",
+            o.iter()
+                .map(|(k, v)| format!("{}: {}", repr_str(k), repr_value(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        other => str_value(other),
+    }
+}
+
+/// `str(v)` as Python writes every kind of value: str_value() for the
+/// scalars, repr_value() for a list or a dict (where str_value() writes JSON).
+pub fn str_py(v: &Value) -> String {
+    match v {
+        Value::Array(_) | Value::Object(_) => repr_value(v),
+        other => str_value(other),
+    }
+}
+
+#[cfg(test)]
+mod repr_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reprs_are_pythons() {
+        assert_eq!(repr_str("a"), "'a'");
+        assert_eq!(repr_str("a'b"), "\"a'b\"");
+        assert_eq!(repr_str("a'b\""), "'a\\'b\"'");
+        assert_eq!(repr_str("a\\b\n\x01\x7f"), "'a\\\\b\\n\\x01\\x7f'");
+        assert_eq!(repr_str("é"), "'é'");
+        assert_eq!(str_py(&json!(["a", 1, null, true])), "['a', 1, None, True]");
+        assert_eq!(str_py(&json!({"k": ["v"]})), "{'k': ['v']}");
+        assert_eq!(str_py(&json!("x")), "x");
+        assert_eq!(str_py(&json!(2.0)), "2.0");
+    }
+}
+
+// ------------------------------------------------------------- ip_network
+
+/// An `ipaddress.IPv4Network` or `IPv6Network`: its network address (with
+/// an IPv6 scope, which Python 3.11 keeps on a network it did not mask) and
+/// its prefix length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IpNet {
+    pub addr: std::net::IpAddr,
+    pub scope: Option<String>,
+    pub prefixlen: u32,
+}
+
+impl IpNet {
+    /// `.version`: 4 or 6.
+    pub fn version(&self) -> u32 {
+        if self.addr.is_ipv4() {
+            4
+        } else {
+            6
+        }
+    }
+
+    /// `.max_prefixlen`: 32 or 128.
+    pub fn max_prefixlen(&self) -> u32 {
+        if self.addr.is_ipv4() {
+            32
+        } else {
+            128
+        }
+    }
+
+    fn bits(&self) -> u128 {
+        match self.addr {
+            std::net::IpAddr::V4(a) => u32::from(a) as u128,
+            std::net::IpAddr::V6(a) => u128::from(a),
+        }
+    }
+
+    fn mask(max: u32, len: u32) -> u128 {
+        let ones: u128 = if max == 32 {
+            u32::MAX as u128
+        } else {
+            u128::MAX
+        };
+        if len == 0 {
+            0
+        } else {
+            ones & !((1u128 << (max - len)) - 1)
+        }
+    }
+
+    /// `self.subnet_of(other)` for two networks of one version: every
+    /// address of self is in other.
+    pub fn subnet_of(&self, other: &IpNet) -> bool {
+        let max = self.max_prefixlen();
+        other.prefixlen <= self.prefixlen
+            && self.bits() & Self::mask(max, other.prefixlen) == other.bits()
+    }
+}
+
+impl fmt::Display for IpNet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.scope {
+            Some(s) => write!(f, "{}%{}/{}", ip_str(&self.addr), s, self.prefixlen),
+            None => write!(f, "{}/{}", ip_str(&self.addr), self.prefixlen),
+        }
+    }
+}
+
+/// `int(text)` of ASCII digits, saturating: a prefix length past any
+/// network's reads as one.
+fn ascii_digits(s: &str) -> Option<u32> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(s.bytes().fold(0u32, |v, b| {
+        v.saturating_mul(10).saturating_add((b - b'0') as u32)
+    }))
+}
+
+/// The prefix length an IPv4 netmask or hostmask in dotted form says, as
+/// `IPv4Network._prefix_from_ip_string` reads it.
+fn v4_mask_len(text: &str) -> Option<u32> {
+    let m = u32::from(text.parse::<std::net::Ipv4Addr>().ok()?);
+    let contiguous = |m: u32| m.leading_ones() + m.trailing_zeros() == 32 || m == 0;
+    if contiguous(m) {
+        return Some(m.leading_ones());
+    }
+    let h = !m;
+    contiguous(h).then(|| h.leading_ones())
+}
+
+/// `ipaddress.ip_network(text, strict)`, as Python 3.11 reads a str: an
+/// IPv4 address with a prefix length, a netmask or a hostmask; else an IPv6
+/// address (with a scope) with a prefix length; else ValueError. A network
+/// with host bits set is ValueError when strict, its network when not.
+pub fn ip_network(text: &str, strict: bool) -> PyResult<IpNet> {
+    let generic = || {
+        PyErrKind::Value(format!(
+            "{} does not appear to be an IPv4 or IPv6 network",
+            repr_str(text)
+        ))
+    };
+    let parts: Vec<&str> = text.split('/').collect();
+    if parts.len() > 2 {
+        return Err(generic());
+    }
+    let (a, m) = (parts[0], parts.get(1).copied());
+    let v4 = a.parse::<std::net::Ipv4Addr>().ok().and_then(|ip| {
+        let len = match m {
+            None => Some(32),
+            Some(m) => match ascii_digits(m) {
+                Some(n) if n <= 32 => Some(n),
+                _ => v4_mask_len(m),
+            },
+        }?;
+        Some((std::net::IpAddr::V4(ip), None, len))
+    });
+    let got = v4.or_else(|| {
+        let (body, scope) = match a.split_once('%') {
+            None => (a, None),
+            Some((_, s)) if s.is_empty() || s.contains('%') => return None,
+            Some((b, s)) => (b, Some(s.to_string())),
+        };
+        let ip = ip_address(body).filter(|ip| ip.is_ipv6())?;
+        let len = match m {
+            None => 128,
+            Some(m) => ascii_digits(m).filter(|&n| n <= 128)?,
+        };
+        Some((ip, scope, len))
+    });
+    let (addr, scope, prefixlen) = got.ok_or_else(generic)?;
+    let mut net = IpNet {
+        addr,
+        scope,
+        prefixlen,
+    };
+    let bits = net.bits();
+    let masked = bits & IpNet::mask(net.max_prefixlen(), prefixlen);
+    if masked != bits {
+        if strict {
+            return Err(PyErrKind::Value(format!("{net} has host bits set")));
+        }
+        net.scope = None;
+        net.addr = match net.addr {
+            std::net::IpAddr::V4(_) => std::net::IpAddr::V4((masked as u32).into()),
+            std::net::IpAddr::V6(_) => std::net::IpAddr::V6(masked.into()),
+        };
+    }
+    Ok(net)
+}
+
+/// `ipaddress.ip_address(text)` as Python 3.11 reads a str - an IPv6
+/// address may carry a `%scope` - as (address, scope), or None where it
+/// raises ValueError. Two are equal, as Python compares them, when both
+/// parts are.
+pub fn ip_address_scoped(text: &str) -> Option<(std::net::IpAddr, Option<String>)> {
+    if let Some(ip) = ip_address(text) {
+        return Some((ip, None));
+    }
+    let (body, scope) = text.split_once('%')?;
+    if scope.is_empty() || scope.contains('%') || scope.contains('/') {
+        return None;
+    }
+    let ip = ip_address(body).filter(|ip| ip.is_ipv6())?;
+    Some((ip, Some(scope.to_string())))
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+
+    fn s(t: &str, strict: bool) -> String {
+        match ip_network(t, strict) {
+            Ok(n) => n.to_string(),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn networks_are_pythons() {
+        assert_eq!(s("10.0.0.0/8", true), "10.0.0.0/8");
+        assert_eq!(s("10.0.0.0/255.0.0.0", true), "10.0.0.0/8");
+        assert_eq!(s("10.0.0.0/0.255.255.255", true), "10.0.0.0/8");
+        assert_eq!(s("10.0.0.0/08", true), "10.0.0.0/8");
+        assert_eq!(s("10.0.0.1", true), "10.0.0.1/32");
+        assert_eq!(s("10.0.0.1/8", false), "10.0.0.0/8");
+        assert_eq!(
+            s("10.0.0.1/8", true),
+            "ValueError: 10.0.0.1/8 has host bits set"
+        );
+        assert_eq!(
+            s("10.0.0.0/", true),
+            "ValueError: '10.0.0.0/' does not appear to be an IPv4 or IPv6 network"
+        );
+        assert!(s("10.0.0.0/33", true).starts_with("ValueError"));
+        assert_eq!(s("2001:db8::/32", true), "2001:db8::/32");
+        assert_eq!(s("1::1.2.3.4/128", true), "1::102:304/128");
+        assert_eq!(s("fe80::%eth0/64", true), "fe80::%eth0/64");
+        assert_eq!(s("fe80::1%eth0/64", false), "fe80::/64");
+        assert_eq!(s("::/0", true), "::/0");
+        assert_eq!(s("0.0.0.0/0", true), "0.0.0.0/0");
+        let a = ip_network("10.1.0.0/16", true).unwrap();
+        let b = ip_network("10.0.0.0/8", true).unwrap();
+        assert!(a.subnet_of(&b) && !b.subnet_of(&a) && a.subnet_of(&a));
+        assert_eq!(a.version(), 4);
+        assert_eq!(b.max_prefixlen(), 32);
+        let c = ip_network("::/0", true).unwrap();
+        let d = ip_network("2001:db8::/32", true).unwrap();
+        assert!(d.subnet_of(&c) && c.max_prefixlen() == 128 && c.version() == 6);
+        assert_eq!(
+            ip_address_scoped("fe80::1%eth0"),
+            Some(("fe80::1".parse().unwrap(), Some("eth0".into())))
+        );
+        assert_eq!(ip_address_scoped("10.0.0.1%x"), None);
+        assert_eq!(ip_address_scoped("fe80::%eth0/64"), None);
+        assert_eq!(ip_address_scoped("nope"), None);
     }
 }

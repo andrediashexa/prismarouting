@@ -11,6 +11,7 @@ pub mod dropshow;
 pub mod loadview;
 pub mod logstate;
 pub mod opshow;
+pub mod policy;
 pub mod pyval;
 pub mod schedule;
 pub mod system;
