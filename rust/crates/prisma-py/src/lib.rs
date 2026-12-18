@@ -17,6 +17,7 @@ use pythonize::{depythonize, pythonize};
 
 mod cgnatshow;
 mod config_a;
+mod config_b;
 mod cpuview;
 mod dropshow;
 mod loadview;
@@ -99,6 +100,7 @@ const MODULES: &[(&str, Register)] = &[
 /// adds its functions to the same submodule.
 const PARTIAL: &[(&str, Register)] = &[
     ("config", config_a::register),
+    ("config", config_b::register),
     ("policy", policy::register),
     ("system", system::register),
 ];

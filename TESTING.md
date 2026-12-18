@@ -175,6 +175,13 @@ runs every suite that imports a ported module, directly or through its
 caller, and fails a run where the hook did not answer. `PRISMA_RUST_ONLY=a,b`
 narrows the swap to those modules, to find which one a failure is in.
 
+**A module can be ported in part** ([#679](https://github.com/andrediashexa/prismarouting/issues/679)).
+`prisma_native.PARTIAL` names modules whose Python is run as always and then
+has each ported function laid over it, so its classes stay Python and call
+the ported functions through the module's globals. At exit the runner says
+how many functions it laid over each module (`rust: overlaid config 122`).
+A Rust name the Python module lacks stops the run.
+
 `python3 rust/pyshim/bench.py [module ...]` records every call a module's
 suite makes, replays each on both sides, and prints the median ns per call.
 It measures; it is not a suite yet
