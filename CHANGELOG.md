@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`show system load` no longer lets the bench's figure stand for the box's** (#697). Its reference line read 808 thousand packets a second a worker at 1,500 bytes; measured inside the first production VM (0.160.2, packet generator in its own dataplane, 7 workers, hyperthreads, a busy host) a worker processes 130 to 190 thousand, 4 to 6 times less, and the caption said only that a VM "carries less". The line now gives both figures and says which to plan with; `docs/architecture.md` records the run.
+
 ## 0.160.2 - The bench measured what a worker forwards, and show system load says so
 
 ### Added
