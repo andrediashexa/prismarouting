@@ -20,6 +20,9 @@ is only the index a session starts from.
   Rust in place.
 * **Security findings** go to a private repository advisory, never to a
   public issue.
+* **Review.** The maintainer decided on 2026-12-17 that Claude reviews the
+  Rust (#675). Before a child merges here, a fresh agent reviews its diff
+  and its findings are recorded on the child.
 
 ## Children, in the order they are taken
 
@@ -48,7 +51,7 @@ is only the index a session starts from.
 | [#691](https://github.com/andrediashexa/prismarouting/issues/691) | `make -j test` on a clean tree fails: no rule for the vector headers |
 | [#692](https://github.com/andrediashexa/prismarouting/issues/692) | A call through the bridge costs up to 26x the Python's when it converts a dict; condition 2 of the decision rule is not met there |
 | [#693](https://github.com/andrediashexa/prismarouting/issues/693) | `pyval`'s `int()` refuses non-ASCII digits and values past 64 bits, which Python's takes; no suite sees it |
-| private | One finding is held for a private security advisory. The token in use cannot file advisories, so it waits for the maintainer |
+| private | One finding is filed as a private draft security advisory (2026-12-17). The fix and its release are the maintainer's |
 
 ## Starting a session
 
