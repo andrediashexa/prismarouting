@@ -101,8 +101,6 @@ version has a chance of seeing it.
 
 ### Fixed
 
-### Fixed
-
 ## 0.160.1 - A blackhole the kernel already holds is in the dataplane
 
 ### Added
