@@ -53,7 +53,7 @@ is only the index a session starts from.
 | [#692](https://github.com/andrediashexa/prismarouting/issues/692) | A call through the bridge costs up to 26x the Python's when it converts a dict; condition 2 of the decision rule is not met there |
 | [#693](https://github.com/andrediashexa/prismarouting/issues/693) | `pyval`'s `int()` refuses non-ASCII digits and values past 64 bits, which Python's takes; no suite sees it |
 | [#694](https://github.com/andrediashexa/prismarouting/issues/694) | The bridge carries Python values through JSON: NaN/inf, big ints, tuples, non-str keys, surrogates are lost |
-| [#695](https://github.com/andrediashexa/prismarouting/issues/695) | The review of #676-#678: tests that could not fail, and port defects (fixes on their branch, under review) |
+| [#695](https://github.com/andrediashexa/prismarouting/issues/695) | The review of #676-#678: tests that could not fail, and port defects | **done**, merged (7008ae1e); `make test` 207/207 |
 | [#696](https://github.com/andrediashexa/prismarouting/issues/696) | Three readings of Python's ipaddress in the port, to be one |
 | private | One finding is filed as a private draft security advisory (2026-12-17). The fix and its release are the maintainer's |
 
