@@ -91,6 +91,19 @@ version has a chance of seeing it.
   #690. Neither runs in `make test`: a fuzzer has no end. The TCP shim the
   unit harnesses share now reads an unaligned field as VPP does.
 
+* **The routing-policy grammar and most of the configuration's functions run
+  in Rust, laid over the Python** ([#679](https://github.com/andrediashexa/hexarouting/issues/679),
+  a child of [#675](https://github.com/andrediashexa/hexarouting/issues/675)).
+  A module can now be ported in part. Its Python runs as always, and each
+  function the port holds replaces the Python one of the same name. That
+  way `Config` and `Pool`, which the rest of the shell holds and changes in
+  place, stay Python and call the ported functions. 54 of `policy`'s 66
+  definitions and 122 of `config`'s 131 module-level functions are ported.
+  The policy golden files compare byte for byte. The 39 suites that reach
+  them pass through `rust/pyshim/run.py`. What is left in Python changes an
+  argument its caller keeps, or calls a class that is not ported, and each
+  is listed on #679. Nothing a box runs changes.
+
 * **Eight management-plane modules run in Rust under their own unmodified
   suites** ([#678](https://github.com/andrediashexa/hexarouting/issues/678),
   a child of [#675](https://github.com/andrediashexa/hexarouting/issues/675)).
