@@ -24,6 +24,8 @@ pub enum PyErrKind {
     AddressValue(String),
     /// `ipaddress.NetmaskValueError`, a ValueError.
     NetmaskValue(String),
+    /// RecursionError: a recursion deeper than the port allows (#679).
+    Recursion(String),
 }
 
 impl fmt::Display for PyErrKind {
@@ -37,6 +39,7 @@ impl fmt::Display for PyErrKind {
             PyErrKind::Index(s) => write!(f, "IndexError: {s}"),
             PyErrKind::AddressValue(s) => write!(f, "AddressValueError: {s}"),
             PyErrKind::NetmaskValue(s) => write!(f, "NetmaskValueError: {s}"),
+            PyErrKind::Recursion(s) => write!(f, "RecursionError: {s}"),
         }
     }
 }
@@ -358,6 +361,64 @@ fn py_re_compile(pattern: &str, multiline: bool) -> Result<regex::Regex, String>
     regex::Regex::new(&out).map_err(|e| format!("pattern {pattern:?} -> {out:?}: {e}"))
 }
 
+/// The frames a recursive port may hold at once, on one thread. Python
+/// raises RecursionError near 1000 frames of its own; a Rust frame of the
+/// policy walk is larger than the stack can hold 1000 of on a thread Python
+/// started, and past the stack the process dies with SIGSEGV where Python
+/// raised (#679). The port raises the same error, earlier: a policy chain
+/// 400 calls deep is not one a box carries.
+pub const RECURSION_LIMIT: u32 = 400;
+
+thread_local! {
+    static FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// One frame of a recursive port, counted while it lives.
+pub struct Frame(());
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        FRAMES.with(|f| f.set(f.get().saturating_sub(1)));
+    }
+}
+
+/// Enter a frame of a recursive function: RecursionError past the limit.
+pub fn enter() -> PyResult<Frame> {
+    FRAMES.with(|f| {
+        let n = f.get() + 1;
+        if n > RECURSION_LIMIT {
+            Err(PyErrKind::Recursion(
+                "maximum recursion depth exceeded".into(),
+            ))
+        } else {
+            f.set(n);
+            Ok(Frame(()))
+        }
+    })
+}
+
+#[cfg(test)]
+mod frame_tests {
+    fn deep(n: u32) -> super::PyResult<u32> {
+        let _f = super::enter()?;
+        if n == 0 {
+            Ok(0)
+        } else {
+            Ok(deep(n - 1)? + 1)
+        }
+    }
+
+    #[test]
+    fn a_recursion_past_the_limit_raises_and_the_count_unwinds() {
+        assert_eq!(deep(10).unwrap(), 10);
+        assert!(matches!(deep(10_000), Err(super::PyErrKind::Recursion(_))));
+        assert_eq!(
+            deep(super::RECURSION_LIMIT - 1).unwrap(),
+            super::RECURSION_LIMIT - 1
+        );
+    }
+}
+
 /// `str.splitlines(True)`: the same breaks as `splitlines`, each line keeping
 /// its own.
 pub fn splitlines_keepends(s: &str) -> Vec<&str> {
@@ -635,7 +696,8 @@ fn err_text(e: PyErrKind) -> String {
         | PyErrKind::Overflow(s)
         | PyErrKind::Index(s)
         | PyErrKind::AddressValue(s)
-        | PyErrKind::NetmaskValue(s) => s,
+        | PyErrKind::NetmaskValue(s)
+        | PyErrKind::Recursion(s) => s,
     }
 }
 

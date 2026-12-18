@@ -227,7 +227,7 @@ fn call_cycles(pol: &Bound<'_, PyAny>) -> R<Vec<String>> {
 #[pyfunction]
 #[pyo3(name = "_reject_calls")]
 fn reject_calls(pol: &Bound<'_, PyAny>) -> R<Vec<(String, String)>> {
-    Ok(core::reject_calls(&pol_of(pol)?))
+    core::reject_calls(&pol_of(pol)?).map_err(err)
 }
 
 #[pyfunction]

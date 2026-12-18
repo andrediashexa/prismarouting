@@ -99,8 +99,11 @@ version has a chance of seeing it.
   way `Config` and `Pool`, which the rest of the shell holds and changes in
   place, stay Python and call the ported functions. 54 of `policy`'s 66
   definitions and 122 of `config`'s 131 module-level functions are ported.
-  The policy golden files compare byte for byte. The 39 suites that reach
-  them pass through `rust/pyshim/run.py`. What is left in Python changes an
+  The policy golden files compare byte for byte. The 39 suites
+  `test/test_rust_bridge.sh` runs all pass through `rust/pyshim/run.py`;
+  most have `config` and `policy` laid over, and the suite checks that each
+  module ported in part was laid over in at least one. A suite that starts
+  a Python subprocess runs that subprocess without the port. What is left in Python changes an
   argument its caller keeps, or calls a class that is not ported, and each
   is listed on #679. Nothing a box runs changes.
 

@@ -32,7 +32,7 @@ test/test_prismash_bgp.py test/test_steering.py test/test_aaa.py
 test/test_pppoe.py test/test_prismash_apply.py test/test_a_readback_survives.py
 test/test_dataplane_if.py test/test_mgmt_linux_only.py
 test/test_prismash_system.py"
-checks=0; failures=0
+checks=0; failures=0; overlaid=""
 
 echo "=== the original suites against the Rust port ==="
 if ! command -v cargo >/dev/null 2>&1 || [ ! -f rust/.cargo/config.toml ]; then
@@ -44,7 +44,11 @@ if ! out=$(cd rust && cargo build --locked --offline --release -p prisma-py 2>&1
   echo "  FAIL: prisma-py does not build"; echo "1 FAILURES"; exit 1
 fi
 mkdir -p rust/target/pyshim
-cp rust/target/release/libprisma_native.so rust/target/pyshim/prisma_native.abi3.so
+# A new file renamed over the old, never a copy onto it: a process that has
+# the module loaded keeps its own inode, where a copy in place rewrites the
+# pages it is running and kills it with SIGSEGV (#679).
+cp rust/target/release/libprisma_native.so rust/target/pyshim/.prisma_native.$$
+mv -f rust/target/pyshim/.prisma_native.$$ rust/target/pyshim/prisma_native.abi3.so
 
 for s in $SUITES; do
   checks=$((checks + 1))
@@ -53,6 +57,10 @@ for s in $SUITES; do
   # The hook says which modules answered; a run where it did not is the
   # Python's, and passing it would prove nothing about the port.
   hooked=$(printf '%s\n' "$out" | grep -c '^rust: .* answered by prisma_native$')
+  # Which partial modules this suite actually had laid over (#679's review:
+  # the "answered" line is printed whether or not a partial module was
+  # imported, so it says nothing about them).
+  overlaid="$overlaid $(printf '%s\n' "$out" | sed -n 's/^rust: overlaid //p' | tr ',' '\n' | awk '{print $1}')"
   if [ "$verdict" = "ALL TESTS PASSED" ] && [ "$hooked" = 1 ]; then
     echo "  [ ok ] $s"
   else
@@ -62,6 +70,18 @@ for s in $SUITES; do
   fi
 done
 
-printf '\n%u suites, %d failures\n' "$checks" "$failures"
+# Every module ported in part was laid over in at least one suite, or no
+# suite here tests its port at all.
+for m in $(python3 -c "import sys; sys.path.insert(0, 'rust/target/pyshim'); import prisma_native; print(' '.join(prisma_native.PARTIAL))"); do
+  checks=$((checks + 1))
+  if printf '%s\n' $overlaid | grep -qx "$m"; then
+    echo "  [ ok ] $m was laid over in at least one suite"
+  else
+    echo "  FAIL: $m is ported in part and no suite here had it laid over"
+    failures=$((failures + 1))
+  fi
+done
+
+printf '\n%u checks, %d failures\n' "$checks" "$failures"
 if [ "$failures" -gt 0 ]; then echo "$failures FAILURES"; exit 1; fi
 echo "ALL TESTS PASSED"
