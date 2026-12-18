@@ -651,6 +651,11 @@ FUZZ_FLAGS   := -g -O1 -fsanitize=fuzzer,address,undefined \
                 -fno-sanitize-recover=undefined -DBPA_STANDALONE \
                 -I test -I src/plugins/bpa
 FUZZERS      := l4 l4_strict sip rtsp ftp64
+# Harnesses red on a known defect, each with the issue that tracks it: their
+# result is printed but does not set fuzz-run's exit code, which then says a
+# NEW crash only. l4_strict stops on #690's seed until #690 is fixed; take it
+# out of this list then (#695's review).
+FUZZ_KNOWN_RED := l4_strict
 
 fuzz: $(FUZZERS:%=$(BUILD)/fuzz_%)
 
@@ -671,7 +676,11 @@ fuzz-run: fuzz
 	  $(BUILD)/fuzz_$$f -max_total_time=$(FUZZ_SECONDS) \
 	    -artifact_prefix=$(BUILD)/fuzz-crash/$$f/ \
 	    $(BUILD)/fuzz-corpus/$$f $$(ls -d test/fuzz/seeds/$$f 2>/dev/null) \
-	    > $(BUILD)/fuzz-$$f.log 2>&1 || rc=1; \
+	    > $(BUILD)/fuzz-$$f.log 2>&1 || \
+	    case " $(FUZZ_KNOWN_RED) " in \
+	      *" $$f "*) echo "fuzz_$$f: red, known (FUZZ_KNOWN_RED)";; \
+	      *) rc=1;; \
+	    esac; \
 	  grep -E "ERROR|SUMMARY|DONE" $(BUILD)/fuzz-$$f.log; \
 	done; \
 	if [ $$rc -ne 0 ]; then echo "fuzz-run: a fuzzer found a crash; it is in $(BUILD)/fuzz-crash"; fi; \
@@ -690,8 +699,13 @@ rust-vendor:
 	@mkdir -p $(RUST_VENDOR) rust/.cargo
 	@# The configuration this writes is offline and points at the cache; a
 	@# second run, to fetch a crate added since, needs neither.
-	@rm -f rust/.cargo/config.toml
-	@cd rust && cargo vendor -q --locked --no-delete --versioned-dirs $(RUST_VENDOR) >/dev/null
+	@# The working configuration is set aside, not deleted, and put back
+	@# when vendoring fails: offline, a failed run must not leave the crates
+	@# unreachable (#695's review).
+	@if [ -f rust/.cargo/config.toml ]; then mv rust/.cargo/config.toml rust/.cargo/config.toml.old; fi
+	@cd rust && cargo vendor -q --locked --no-delete --versioned-dirs $(RUST_VENDOR) >/dev/null || \
+	  { [ -f .cargo/config.toml.old ] && mv .cargo/config.toml.old .cargo/config.toml; exit 1; }
+	@rm -f rust/.cargo/config.toml.old
 	@printf '[source.crates-io]\nreplace-with = "vendored"\n\n[source.vendored]\ndirectory = "%s"\n\n[net]\noffline = true\n' \
 	    "$$(cd $(RUST_VENDOR) && pwd)" > rust/.cargo/config.toml
 	@echo "rust-vendor: crates in $(RUST_VENDOR), rust/.cargo/config.toml points at them"

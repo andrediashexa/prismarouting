@@ -25,7 +25,7 @@ test/test_schedule.py test/test_logmon.py"
 checks=0; failures=0
 # PRISMA_RUST_ONLY narrows the swap; a stale one in the environment would
 # narrow it to nothing and run every suite against the Python.
-unset PRISMA_RUST_ONLY
+unset PRISMA_RUST_ONLY PRISMA_NATIVE_DIR
 
 echo "=== the original suites against the Rust port ==="
 if ! command -v cargo >/dev/null 2>&1 || [ ! -f rust/.cargo/config.toml ]; then
