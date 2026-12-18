@@ -17,7 +17,9 @@ mod cgnatshow;
 mod cpuview;
 mod dropshow;
 mod loadview;
+mod logstate;
 mod opshow;
+mod schedule;
 mod system;
 mod wgkeys;
 use serde_json::Value;
@@ -58,7 +60,9 @@ const MODULES: &[(&str, Register)] = &[
     ("cpuview", cpuview::register),
     ("dropshow", dropshow::register),
     ("loadview", loadview::register),
+    ("logstate", logstate::register),
     ("opshow", opshow::register),
+    ("schedule", schedule::register),
     ("system", system::register),
     ("wgkeys", wgkeys::register),
 ];
