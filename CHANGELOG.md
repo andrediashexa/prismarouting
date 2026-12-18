@@ -77,6 +77,25 @@ version has a chance of seeing it.
 
 ### Added
 
+* **Tests of the Rust port that could not fail now can**
+  ([#695](https://github.com/andrediashexa/hexarouting/issues/695), a child
+  of [#675](https://github.com/andrediashexa/hexarouting/issues/675)). An
+  independent review of #676 to #678 found:
+  * `test/test_rust_bridge.sh` passing against the Python when
+    `PRISMA_RUST_ONLY` named nothing ported;
+  * `make fuzz-run` exiting 0 on a crash;
+  * `lab/fuzz-node.sh`'s last check matching vppctl's own error;
+  * `fuzz_ftp64` giving the parser twice the reply buffer its callers give
+    it;
+  * `fuzz_l4` holding packets to a buffer smaller than VPP's, a strictness
+    `fuzz_l4_strict` now keeps on purpose.
+
+  Each now fails where it should. In the port, a release build stops on an
+  overflow instead of wrapping. The regex translation reads `\<`, `&&` and an
+  inline `(?m)` as Python does, and `format` pads `08` with zeros.
+  `Slot.arm(body=None)` no longer arms a commit the Python refuses. Nothing
+  a box runs changes.
+
 * **The plugin's parsers and its translation node are fuzzed**
   ([#676](https://github.com/andrediashexa/hexarouting/issues/676), a child
   of [#675](https://github.com/andrediashexa/hexarouting/issues/675)).

@@ -30,6 +30,10 @@ sys.path.insert(0, os.path.abspath(NATIVE))
 import prisma_native  # noqa: E402
 
 ONLY = [m for m in os.environ.get("PRISMA_RUST_ONLY", "").split(",") if m]
+_unknown = [m for m in ONLY
+            if m not in prisma_native.PORTED and m not in prisma_native.PARTIAL]
+if _unknown:
+    sys.exit(f"rust: PRISMA_RUST_ONLY names {_unknown}, which are not ported")
 SWAPPED = [m for m in prisma_native.PORTED if not ONLY or m in ONLY]
 OVERLAID = [m for m in prisma_native.PARTIAL if not ONLY or m in ONLY]
 
@@ -110,6 +114,8 @@ class OverlayLoader(importlib.abc.Loader):
 
 
 COUNTS = {}
+if not SWAPPED and not OVERLAID:
+    sys.exit("rust: nothing to swap; this run would be the Python's")
 
 
 class RustModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):

@@ -44,8 +44,15 @@ pub const SOURCE_BPA: &str = "bpa";
 pub const SOURCE_OUTSIDE: &str = "outside_range";
 
 fn n(c: &Captures, i: usize) -> i64 {
-    // `\d+` matched it; a run too long for i64 saturates rather than lies small
-    c[i].parse().unwrap_or(i64::MAX)
+    // `\d+` matched it, which in Python's re takes any Unicode decimal digit,
+    // and int() reads them all. A run past i64 stops the call rather than
+    // answering a number Python would not: #693 is the int of any size.
+    crate::pyval::int_decimal(&c[i]).unwrap_or_else(|| {
+        panic!(
+            "an integer past 64 bits is not ported yet (#693): {}",
+            &c[i]
+        )
+    })
 }
 
 re!(

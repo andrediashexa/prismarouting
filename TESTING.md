@@ -267,13 +267,20 @@ bytes nobody on this box controls and that already builds without VPP
 
 | harness | reads | the input is |
 |---|---|---|
-| `test/fuzz/fuzz_l4.c` | `bpa_l4_read`, `bpa_l4_reass`, the MSS clamp, the TCP and UDP payload bounds | an IPv4 packet, with one control byte in front |
+| `test/fuzz/fuzz_l4.c` | `bpa_l4_read`, `bpa_l4_reass`, the MSS clamp, the TCP and UDP payload bounds | an IPv4 packet, with one control byte in front, in a buffer the size VPP's has |
+| `fuzz_l4_strict` (the same file, `-DFUZZ_STRICT_END`) | the same | the same packet in an allocation of exactly its length |
 | `test/fuzz/fuzz_sip.c` | `bpa_sip_parse`, the growth it plans, our Via | a UDP payload |
 | `test/fuzz/fuzz_rtsp.c` | `bpa_rtsp_client_port`, both directions | a TCP payload |
-| `test/fuzz/fuzz_ftp64.c` | the FTP ALG's NAT64 client and server readers | a TCP payload, one state byte in front |
+| `test/fuzz/fuzz_ftp64.c` | the FTP ALG's NAT64 client and server readers, writing into a reply buffer the size `bpa_nat64.c` gives them | a TCP payload, one state byte in front, all eight bits used |
 
-`make fuzz-run FUZZ_SECONDS=1800` runs each for that long and keeps any crash
-under `.build/fuzz-crash/`. It is **not** part of `make test`, and that is a
+`make fuzz-run FUZZ_SECONDS=1800` runs each for that long, keeps any crash
+under `.build/fuzz-crash/`, and **exits non-zero when any harness found
+one** ([#695](https://github.com/andrediashexa/prismarouting/issues/695)),
+except a harness in `FUZZ_KNOWN_RED`, red on a defect an open issue tracks
+(`l4_strict`, on #690's seed): its result is printed and does not set the
+exit code, so a non-zero exit always means a new crash. Every
+crash found is kept reduced in `test/fuzz/seeds/<harness>`, which a run reads
+first. It is **not** part of `make test`, and that is a
 decision: a fuzzer has no end, and a suite that stops when a clock runs out
 proves nothing about the inputs it did not reach. A crash it finds becomes a
 unit test in the parser's own `test/test_bpa_*.c`, which is what `make test`
@@ -285,6 +292,18 @@ which in its header: `fuzz_l4` accepts only what `ip4-input` lets through
 A crash on a packet the box drops before the plugin sees it is not a crash a
 box can have, and a harness that reports one is noise.
 
+**The buffer is VPP's, too.** A packet sits in a buffer of 2048 data bytes.
+A read past the packet's end but inside that buffer reads stale bytes: a
+wrong answer, not a memory fault. `fuzz_l4` gives the packet the room VPP's
+buffer has, so what ASan reports there is a read a box can fault on.
+`fuzz_l4_strict` gives it exactly its length, so it also reports a read past
+the packet that is wrong without being a fault. #690 is one of those, and
+its seed keeps `fuzz_l4_strict`, and so `make fuzz-run`, red until #690 is
+fixed. That is the intended reading. A harness that ASan holds to a smaller
+buffer than the code is given would report crashes no box can have. A larger
+buffer than the code is given would hide overflows a box does have, which is
+why `fuzz_ftp64`'s reply buffer is the callers' 64 bytes.
+
 **What it cannot reach.** The translation nodes themselves (`VLIB_NODE_FN`)
 need VPP and are not in these harnesses. [#672](https://github.com/andrediashexa/hexarouting/issues/672)
 lived there: the parsers returned a null header correctly, and the node read
@@ -293,7 +312,7 @@ second half drives the real node through VPP's packet generator.
 
 What the first runs found is on #676:
 [#690](https://github.com/andrediashexa/prismarouting/issues/690), found by
-`fuzz_l4` in its first run.
+`fuzz_l4` in its first run (`fuzz_l4_strict` since #695).
 
 ## Cutting a release
 
