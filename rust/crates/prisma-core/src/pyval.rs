@@ -307,6 +307,9 @@ pub fn py_re_checked(pattern: &str, multiline: bool) -> Result<regex::Regex, Str
 }
 
 fn py_re_compile(pattern: &str, multiline: bool) -> Result<regex::Regex, String> {
+    // An inline `(?m)` at the start is re.M as much as the argument is: `$`
+    // keeps its multi-line meaning and is not rewritten below (#695).
+    let multiline = multiline || leading_flags(pattern).contains('m');
     let mut out = String::with_capacity(pattern.len() + 16);
     if multiline {
         out.push_str("(?m)");
@@ -326,6 +329,16 @@ fn py_re_compile(pattern: &str, multiline: bool) -> Result<regex::Regex, String>
                     ('s', true) => out.push_str(r"\s\x1c-\x1f"),
                     ('S', true) => out.push_str(r"[^\s\x1c-\x1f]"),
                     ('Z', false) => out.push_str(r"\z"),
+                    // Python reads a backslash before a character that is not
+                    // a letter or digit as that character. The regex crate
+                    // gives some of them a meaning: `\<` and `\>` are word
+                    // boundaries there (#695).
+                    // Written as a code point, which is a literal in a class,
+                    // outside one and under (?x) alike: `regex::escape` leaves
+                    // a space bare, and (?x) then drops it (#695's review).
+                    (n, _) if !n.is_ascii_alphanumeric() => {
+                        out.push_str(&format!("\\x{{{:X}}}", n as u32));
+                    }
                     _ => {
                         out.push('\\');
                         out.push(n);
@@ -344,6 +357,8 @@ fn py_re_compile(pattern: &str, multiline: bool) -> Result<regex::Regex, String>
                 if it.peek() == Some(&']') {
                     it.next();
                     out.push_str(r"\]");
+                    // a range may start at it: `[]-a]` is ']' to 'a'
+                    class_start = false;
                 }
                 continue;
             }
@@ -353,6 +368,22 @@ fn py_re_compile(pattern: &str, multiline: bool) -> Result<regex::Regex, String>
                 out.push(']');
             }
             '$' if !in_class && !multiline => out.push_str(r"(?:\n?\z)"),
+            // `&&`, `~~` and `--` are set operations inside a class in the
+            // regex crate and literal characters in Python's (#695).
+            '&' | '~' if in_class => {
+                out.push('\\');
+                out.push(c);
+            }
+            // `--` in a class: Python reads a range ending in '-' (`[!--]`
+            // is '!' to '-'), or, first in the class, a '-' that starts one.
+            // The crate reads `--` as set difference; the second '-' is
+            // written escaped, so the crate reads the range Python does, and
+            // refuses `[a--]` as Python does (#695's review).
+            '-' if in_class && class_start => out.push_str(r"\-"),
+            '-' if in_class && it.peek() == Some(&'-') => {
+                it.next();
+                out.push_str(r"-\-");
+            }
             _ => out.push(c),
         }
         let _ = class_start;
@@ -397,6 +428,86 @@ pub fn enter() -> PyResult<Frame> {
     })
 }
 
+/// The flags of a global inline group at the very start of a pattern, as
+/// Python reads them: `(?im)` gives "im"; anything else gives "".
+/// `pattern` with an anchor or group put around it after its leading inline
+/// flags: `\A(?:(?m)x)` would leave the flags inside, where they are not
+/// leading, so `re.match`'s anchor goes after them (#695's review).
+pub fn anchored(pattern: &str) -> String {
+    let f = leading_flags(pattern);
+    if f.is_empty() {
+        format!(r"\A(?:{pattern})")
+    } else {
+        let rest = &pattern[f.len() + 3..];
+        format!(r"(?{f})\A(?:{rest})")
+    }
+}
+
+fn leading_flags(pattern: &str) -> &str {
+    pattern
+        .strip_prefix("(?")
+        .and_then(|r| r.split_once(')'))
+        .map(|(f, _)| f)
+        .filter(|f| !f.is_empty() && f.chars().all(|c| "aiLmsux".contains(c)))
+        .unwrap_or("")
+}
+
+#[cfg(test)]
+mod format_review_tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_zero_with_an_alignment_is_the_fill() {
+        let f = |v: serde_json::Value, s: &str| super::format(&v, s).unwrap();
+        assert_eq!(f(json!(5), ">05"), "00005");
+        assert_eq!(f(json!(-5), ">05"), "000-5");
+        assert_eq!(f(json!(1.5), ">08.2f"), "00001.50");
+        assert_eq!(f(json!("ab"), "^05"), "0ab00");
+        assert_eq!(f(json!(""), "<05"), "00000");
+        assert_eq!(f(json!(5), "x>05"), "xxxx5");
+    }
+
+    #[test]
+    fn a_zero_before_the_width_pads_with_zeros() {
+        assert_eq!(super::format(&json!(5), "08").unwrap(), "00000005");
+        assert_eq!(super::format(&json!(-5), "05").unwrap(), "-0005");
+        assert_eq!(super::format(&json!(1.5), "08.2f").unwrap(), "00001.50");
+        assert_eq!(super::format(&json!("ab"), "05").unwrap(), "ab000");
+    }
+}
+
+#[cfg(test)]
+mod re_review_tests {
+    use super::py_re_checked;
+
+    #[test]
+    fn what_the_review_of_675_found() {
+        // \< is '<' in Python, a word boundary in the regex crate
+        assert!(py_re_checked(r"\<(\d)", false).unwrap().is_match("<5"));
+        // && inside a class is two '&' in Python, intersection in the crate
+        assert!(py_re_checked(r"[a&&b](\d)", false).unwrap().is_match("&5"));
+        assert!(py_re_checked(r"[a~~b]", false).unwrap().is_match("~"));
+        // a range ending in '-'; one that runs backwards is refused, as
+        // Python refuses it ("bad character range a--")
+        assert!(py_re_checked(r"[!--]", false).unwrap().is_match("#"));
+        assert!(py_re_checked(r"[+--]", false).unwrap().is_match(","));
+        assert!(!py_re_checked(r"[!--]", false).unwrap().is_match("."));
+        assert!(py_re_checked(r"[--/]", false).unwrap().is_match("."));
+        assert!(py_re_checked(r"[a--]", false).is_err());
+        assert!(py_re_checked(r"[]-a]", false).unwrap().is_match("^"));
+        // an escaped space under (?x) is a space
+        assert!(py_re_checked(r"(?x)a\ b", false).unwrap().is_match("a b"));
+        assert!(!py_re_checked(r"(?x)a\ b", false).unwrap().is_match("ab"));
+        // an inline (?m) keeps $ multi-line
+        assert!(py_re_checked(r"(?m)(\d)$\n", false)
+            .unwrap()
+            .is_match("5\n"));
+        assert_eq!(super::leading_flags("(?im)x"), "im");
+        assert_eq!(super::anchored("(?m)x$"), r"(?m)\A(?:x$)");
+        assert_eq!(super::anchored("x"), r"\A(?:x)");
+        assert_eq!(super::leading_flags("(?:x)"), "");
+    }
+}
 #[cfg(test)]
 mod frame_tests {
     fn deep(n: u32) -> super::PyResult<u32> {
@@ -1924,6 +2035,18 @@ pub fn format(v: &Value, spec: &str) -> PyResult<String> {
         align = Some(chars[0]);
         i = 1;
     }
+    // `08`: a zero before the width pads a number with zeros after its sign,
+    // as Python's format does (#695). With an alignment and no fill of its
+    // own (`>05`) the zero is the fill; with a fill (`x>05`) the fill wins.
+    let mut zero = false;
+    if chars.get(i) == Some(&'0') {
+        i += 1;
+        match align {
+            None => zero = true,
+            Some(_) if i == 2 => fill = '0',
+            Some(_) => {}
+        }
+    }
     let mut width = 0usize;
     while i < chars.len() && chars[i].is_ascii_digit() {
         width = width * 10 + chars[i].to_digit(10).unwrap() as usize;
@@ -1992,6 +2115,18 @@ pub fn format(v: &Value, spec: &str) -> PyResult<String> {
         return Ok(body);
     }
     let pad = width - n;
+    if zero {
+        let zeros = "0".repeat(pad);
+        return Ok(if numeric {
+            // after the sign, as Python's '=' alignment puts it
+            match body.strip_prefix('-') {
+                Some(rest) => format!("-{zeros}{rest}"),
+                None => zeros + &body,
+            }
+        } else {
+            body + &zeros
+        });
+    }
     let fills = |k: usize| std::iter::repeat_n(fill, k).collect::<String>();
     Ok(match align.unwrap_or(if numeric { '>' } else { '<' }) {
         '<' => body + &fills(pad),

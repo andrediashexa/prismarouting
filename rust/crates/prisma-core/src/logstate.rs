@@ -37,7 +37,7 @@ pub const N: &str = r"(\d+)";
 
 /// `re.match`: the pattern anchored at the start only.
 fn matcher(pattern: &str) -> Regex {
-    py_re(&format!(r"\A(?:{pattern})"), false)
+    py_re(&crate::pyval::anchored(pattern), false)
 }
 
 macro_rules! re {
@@ -106,7 +106,7 @@ fn nums(re: &Regex, line: &str) -> PyResult<Option<Vec<i64>>> {
 /// The integers `pattern` captures in `line`, or None when it does not match.
 /// Every group the callers write is `(\d+)`, so each is digits.
 pub fn num(pattern: &str, line: &str) -> PyResult<Option<Vec<i64>>> {
-    let re = py_re_checked(&format!(r"\A(?:{pattern})"), false).map_err(PyErrKind::Value)?;
+    let re = py_re_checked(&crate::pyval::anchored(pattern), false).map_err(PyErrKind::Value)?;
     nums(&re, line)
 }
 

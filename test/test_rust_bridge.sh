@@ -33,6 +33,9 @@ test/test_pppoe.py test/test_prismash_apply.py test/test_a_readback_survives.py
 test/test_dataplane_if.py test/test_mgmt_linux_only.py
 test/test_prismash_system.py"
 checks=0; failures=0; overlaid=""
+# PRISMA_RUST_ONLY narrows the swap; a stale one in the environment would
+# narrow it to nothing and run every suite against the Python.
+unset PRISMA_RUST_ONLY PRISMA_NATIVE_DIR
 
 echo "=== the original suites against the Rust port ==="
 if ! command -v cargo >/dev/null 2>&1 || [ ! -f rust/.cargo/config.toml ]; then
@@ -52,19 +55,19 @@ mv -f rust/target/pyshim/.prisma_native.$$ rust/target/pyshim/prisma_native.abi3
 
 for s in $SUITES; do
   checks=$((checks + 1))
-  out=$(timeout 900 python3 rust/pyshim/run.py "$s" 2>&1)
+  out=$(timeout 900 python3 rust/pyshim/run.py "$s" 2>&1); rc=$?
   verdict=$(printf '%s\n' "$out" | grep -E '^(ALL TESTS PASSED|[0-9]+ FAILURES)$' | tail -1)
   # The hook says which modules answered; a run where it did not is the
   # Python's, and passing it would prove nothing about the port.
-  hooked=$(printf '%s\n' "$out" | grep -c '^rust: .* answered by prisma_native$')
+  hooked=$(printf '%s\n' "$out" | grep -c '^rust: [a-z].* answered by prisma_native$')
   # Which partial modules this suite actually had laid over (#679's review:
   # the "answered" line is printed whether or not a partial module was
   # imported, so it says nothing about them).
   overlaid="$overlaid $(printf '%s\n' "$out" | sed -n 's/^rust: overlaid //p' | tr ',' '\n' | awk '{print $1}')"
-  if [ "$verdict" = "ALL TESTS PASSED" ] && [ "$hooked" = 1 ]; then
+  if [ "$verdict" = "ALL TESTS PASSED" ] && [ "$hooked" = 1 ] && [ "$rc" = 0 ]; then
     echo "  [ ok ] $s"
   else
-    echo "  FAIL: $s: ${verdict:-no verdict}"
+    echo "  FAIL: $s: ${verdict:-no verdict}, exit $rc, hook lines $hooked"
     printf '%s\n' "$out" | grep -E 'FAIL|Error|Traceback' | head -8 | sed 's/^/    | /'
     failures=$((failures + 1))
   fi

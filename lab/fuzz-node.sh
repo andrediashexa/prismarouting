@@ -60,11 +60,18 @@ vppctl set interface bpa out2in pg1
 
 echo "=========== ${REV:-this tree}: $BATCHES batches of 256, seed $SEED ==========="
 START=$(date +%s)
-DIED=; SENT=0
+DIED=; SENT=0; BROKEN=
 b=0
 while [ "$b" -lt "$BATCHES" ]; do
-  python3 /src/lab/mkfuzz.py "$((SEED * 100000 + b))" 256 /tmp/batch.pcap
-  vppctl packet-generator new "name fz limit 256 node ip4-input interface pg0 pcap /tmp/batch.pcap" >/dev/null
+  # A batch the generator did not write, or the dataplane did not take, is a
+  # broken lab, not a survived batch: the run stops and the verdict fails.
+  if ! python3 /src/lab/mkfuzz.py "$((SEED * 100000 + b))" 256 /tmp/batch.pcap; then
+    BROKEN="mkfuzz.py failed on batch $b"; break
+  fi
+  if ! out=$(vppctl packet-generator new "name fz limit 256 node ip4-input interface pg0 pcap /tmp/batch.pcap" 2>&1) \
+      || [ -n "$out" ]; then
+    BROKEN="the packet generator refused batch $b: $out"; break
+  fi
   vppctl packet-generator enable-stream fz >/dev/null
   sleep 0.3
   vppctl packet-generator delete fz >/dev/null 2>&1
@@ -75,13 +82,22 @@ while [ "$b" -lt "$BATCHES" ]; do
   b=$((b + 1))
 done
 ELAPSED=$(( $(date +%s) - START ))
-ALIVE=$(vppctl show version 2>&1)
+# A crash that lands after the last batch's check, or a dataplane that hangs,
+# is caught here: the same process, still alive after a settle, with no
+# signal in its log, answering the CLI with its version line.
+sleep 2
+LIVE=yes
+kill -0 "$VPP_PID" 2>/dev/null || LIVE=
+grep -q "received signal" /tmp/vpp.log && LIVE=
+ALIVE=$(timeout 10 vppctl show version 2>&1 | head -1)
 TRANSLATED=$(vppctl show errors 2>/dev/null | grep -E "bpa-in2out .*packets translated" | awk '{s+=$1} END{print s+0}')
 
 echo
 if [ -n "$DIED" ]; then
   echo "  the dataplane DIED in batch $DIED (seed $((SEED * 100000 + DIED))), after $SENT packets and $ELAPSED s"
   grep -A3 "received signal" /tmp/vpp.log | head -8
+elif [ -n "$BROKEN" ]; then
+  echo "  the LAB broke: $BROKEN"
 else
   echo "  the dataplane survived $SENT packets in $ELAPSED s; $TRANSLATED translated"
 fi
@@ -91,6 +107,10 @@ echo "=========== VERDICT ==========="
 . /src/lab/verdict.sh
 expect "the generator reached the CGNAT: packets were translated" \
   test -n "$DIED" -o "${TRANSLATED:-0}" -gt 0
+expect "every batch was generated and taken by the dataplane" test -z "$BROKEN"
 expect "the same VPP process answers after every batch" test -z "$DIED"
-expect_in "and it answers the CLI at the end" "vpp" "$ALIVE"
+expect "and it is the same process, alive, with no signal logged, at the end" \
+  test -n "$LIVE"
+expect "and it answers the CLI with its version at the end" \
+  sh -c 'case "$1" in "vpp v"*) exit 0;; esac; exit 1' _ "$ALIVE"
 verdict

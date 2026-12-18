@@ -11,6 +11,20 @@
  * says whether VPP flagged the packet a non-first fragment, and which side's
  * port is wanted.
  *
+ * THE BUFFER IS VPP'S. A packet sits in a buffer of 2048 data bytes, its IP
+ * header 14 bytes in, after the Ethernet header ip4-input was handed. A read
+ * past the packet's end but inside the buffer reads stale bytes - a wrong
+ * answer, not a memory fault - and ASan must not call it one, or a crash
+ * reported here would be one no box can have (#695). The harness gives the
+ * packet the 2034 bytes VPP's buffer has from its IP header on, the rest
+ * filled with stale bytes, so a read past the BUFFER is what ASan reports.
+ *
+ * Built with -DFUZZ_STRICT_END (fuzz_l4_strict) the allocation is exactly
+ * the packet instead, so a read one byte past the PACKET is reported. That
+ * is stricter than VPP, and finds reads that are wrong without being
+ * faults: #690 is one, and its seed keeps fuzz_l4_strict red until #690 is
+ * fixed.
+ *
  * WHAT IS NOT. The node functions themselves (VLIB_NODE_FN) are not compiled
  * here: they need VPP. #672 lived there, in a caller that read tcp->flags
  * through the null l4h bpa_l4_reass() returns, so this harness cannot reach
@@ -22,6 +36,12 @@
 #include "bpa_tcp_shim.h"
 #include "../../src/plugins/bpa/bpa_l4_wire.h"
 #include "../../src/plugins/bpa/bpa_mss.h"
+
+#include <string.h>
+
+/* VLIB_BUFFER_DEFAULT_DATA_SIZE, and the Ethernet header before the IP. */
+#define FUZZ_BUF 2048
+#define FUZZ_L2 14
 
 /* bpa.h's bpa_proto_of(), which needs VPP to include: the same mapping. */
 static int
@@ -56,16 +76,23 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
   void *l4h = 0;
   int proto;
 
-  /* VPP's default buffer holds 2048 bytes of data; a packet in one buffer
-   * is at most that, which is what the shim's buffer carries too. */
-  if (size < 1 + 20 || size > 1 + 2048)
+  /* VPP's default buffer holds 2048 bytes of data, the packet 14 bytes in. */
+  if (size < 1 + 20 || size > 1 + FUZZ_BUF - FUZZ_L2)
     return 0;
   ctl = data[0];
-  /* An allocation of exactly the packet, so ASan sees a read one byte past
-   * the end of the buffer as the overflow it would be. */
+#ifdef FUZZ_STRICT_END
   heap = malloc (size - 1);
   memcpy (heap, data + 1, size - 1);
   pkt = heap;
+#else
+  /* The bytes after the IP header that VPP's buffer holds, from an aligned
+   * start: VPP's own IP header is 2-byte aligned on x86, a misalignment the
+   * whole of VPP reads through and UBSan would report on every packet. */
+  heap = malloc (FUZZ_BUF - FUZZ_L2);
+  memset (heap, 0xa5, FUZZ_BUF - FUZZ_L2);
+  memcpy (heap, data + 1, size - 1);
+  pkt = heap;
+#endif
   ip = (ip4_header_t *) pkt;
   hlen = ip4_header_bytes (ip);
   ip_len = clib_net_to_host_u16 (ip->length);
