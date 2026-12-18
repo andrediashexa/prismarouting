@@ -217,3 +217,5 @@ python3 test/test_mgmt_reads_host.py
 # The Rust crates (#677): the pinned toolchain, then fmt, clippy, tests, deny.
 sh test/test_rust_toolchain.sh
 sh test/test_rust.sh
+# The original Python suites, unmodified, against the Rust port (#678).
+sh test/test_rust_bridge.sh
