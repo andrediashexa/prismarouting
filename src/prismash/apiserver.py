@@ -1418,6 +1418,52 @@ def ipsec_pki_change(sh, args):
     return {"item": pki_item(row)}
 
 
+def prefix_sets_read(sh):
+    """ListPrefixSetCounters (#701): the counters and the screen drawn from
+    the same reading."""
+    import prefixsets
+    r = sh.prefix_sets_counters()
+    return {"rows": r, "text": "\n".join(prefixsets.render(r)) + "\n"}
+
+
+def prefix_sets_change(sh, a):
+    """
+    SetPrefixSets through the account's Shell (#701): {"sets", "prefixes"} or
+    {"error", "code"}, the code one of "denied", "invalid", "unavailable".
+    Administrators only: what is counted is what the box measures about its
+    subscribers' traffic. `sets` is [(name, [prefix, ...])]; an empty list
+    turns counting off.
+    """
+    import prefixsets
+    from prismash import CAP_ALL
+    if CAP_ALL not in getattr(sh, "caps", set()):
+        return {"error": "prefix sets are changed by administrators only",
+                "code": "denied"}
+    sets = a.get("sets") or []
+    if not sets:
+        ok, why = sh.prefix_sets_clear()
+        return {"sets": 0, "prefixes": 0} if ok else {
+            "error": why, "code": "unavailable"}
+    try:
+        _lines, n_sets, n = prefixsets.check(sets)
+    except ValueError as e:
+        return {"error": str(e), "code": "invalid"}
+    ok, why = sh.prefix_sets_push(sets)
+    if not ok:
+        return {"error": why, "code": "unavailable"}
+    return {"sets": n_sets, "prefixes": n}
+
+
+def prefix_sets_fields(r):
+    """ListPrefixSetCountersResponse's fields from prefixsets.rows()."""
+    def one(x):
+        return {k: x[k] for k in ("name", "prefixes", "bytes_in", "bytes_out",
+                                  "packets_in", "packets_out")}
+    return {"sets": [one(x) for x in r["sets"]], "other": one(r["other"]),
+            "loaded_at": r["loaded_at"], "scope": r["scope"],
+            "loaded": r["loaded"]}
+
+
 def pki_code(grpc, got):
     """The status a refused PKI change carries: PERMISSION_DENIED for the
     role, INVALID_ARGUMENT for what was sent."""
@@ -1517,6 +1563,8 @@ READERS = {
     "tuning_advice": lambda sh, a: tuning_advice_read(sh, a or {}),
     # `show system load` over a window (#671).
     "system_load": lambda sh, a: system_load_read(sh, a),
+    "prefix_sets": lambda sh, a: prefix_sets_read(sh),
+    "prefix_sets_change": lambda sh, a: prefix_sets_change(sh, a),
     # `show schedule` (#666).
     "schedule": lambda sh, a: facts_screen(sh, sh.schedule_facts,
                                            sh.show_schedule),
@@ -4831,6 +4879,30 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                 if when:
                     getattr(out, kind).when.CopyFrom(ts(when))
             return out
+
+        # not a unit: an rpc, driven by lab/pfxset.sh; prefix_sets_read() and
+        # prefix_sets_fields() are what it does, and are tested.
+        def ListPrefixSetCounters(self, req, context):
+            got = self._ask(context, "prefix_sets")
+            f = prefix_sets_fields(got["rows"])
+            return pb.ListPrefixSetCountersResponse(
+                sets=[pb.PrefixSetCounters(**x) for x in f.pop("sets")],
+                other=pb.PrefixSetCounters(**f.pop("other")),
+                text=got["text"], **f)
+
+        # not a unit: an rpc, driven by lab/pfxset.sh; prefix_sets_change() is
+        # what it does, and is tested.
+        def SetPrefixSets(self, req, context):
+            got = self._ask(context, "prefix_sets_change",
+                            {"sets": [(s.name, list(s.prefixes))
+                                      for s in req.sets]})
+            if got.get("error"):
+                context.abort({"denied": grpc.StatusCode.PERMISSION_DENIED,
+                               "invalid": grpc.StatusCode.INVALID_ARGUMENT,
+                               }.get(got["code"], grpc.StatusCode.UNAVAILABLE),
+                              got["error"])
+            return pb.SetPrefixSetsResponse(sets=got["sets"],
+                                            prefixes=got["prefixes"])
 
         # not a unit: an rpc, driven by lab/api-grpc.sh; system_load_read()
         # and system_load_fields() are what it does, and are tested.

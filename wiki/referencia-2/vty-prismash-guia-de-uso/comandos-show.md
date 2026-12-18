@@ -617,6 +617,7 @@ Quien los verifica todos es el **autotest de arranque**, una vez por arranque, c
 | `show system memory` | la RAM por rol: lo configurado y lo vigente |
 | `show system hardware` | los ajustes de los drivers de las placas (módulos SFP+ no listados por `ixgbe`): lo configurado, que vale a partir del próximo arranque, y lo que tiene este arranque |
 | `show system management` | en qué VRF está la gestión del equipo: lo configurado y lo que el host tiene vigente — las reglas, los servicios que atienden en esa VRF y las interfaces en ella; el paso a paso está en [Gestión en una VRF propia](/s/wiki-es/doc/gestion-en-una-vrf-propia-ibjQgO0n3X) |
+| `show traffic by-set` | el tráfico contado por conjunto de prefijos que el cliente de la API definió (por ejemplo, un contenido): bytes de descarga y de subida de cada conjunto y su parte del total, y lo que no está en ningún conjunto (`other`), para que las partes sumen 100%. Gana el prefijo más largo. Cuenta en las interfaces donde corre el CGNAT, antes de que cambie una dirección |
 | `show system tuning advice [seconds <1-60>] [host-topology]` | el ajuste de este equipo juzgado por lo que tiene y mide en una ventana de algunos segundos (5 por defecto): cada hallazgo con la medida, el límite y el porqué, y qué cambiar, en el equipo y — en una máquina virtual — en el host. No cambia nada |
 | `show system logging` | adónde va el registro de eventos del equipo: cada destino syslog configurado en `system` > `logging` y si el vigilante está logrando entregar (`sending`, `not reached: <motivo>`), con cuántos eventos ya envió |
 | `show system uptime` | desde cuándo están arriba el equipo, el dataplane (VPP) y el enrutamiento (FRR), el motivo del último arranque cuando se registró (`system reboot by <cuenta>`; si no, `not recorded`) y cuándo se instaló la versión. Un dataplane más nuevo que el equipo aparece como `restarted after the boot`, y desde la 0.151.14 la línea `started by:` dice **por qué**, como lo registró el equipo: el arranque, un `system dataplane restart`, una actualización, o `nothing recorded: unexpected` cuando nada en el equipo lo pidió |
@@ -644,6 +645,23 @@ Quien los verifica todos es el **autotest de arranque**, una vez por arranque, c
 | `show logging` | la configuración de log de cada daemon de enrutamiento, como la informa el FRR — no lo que pasó; eso es `show log` |
 
 Lo que no responde el propio equipo se pasa al `vtysh` del FRR, así que la sintaxis completa del FRR vale después de la primera palabra.
+
+### `show traffic by-set`
+
+Muestra **cuánto del tráfico es de cada contenido**. El cliente de la API define los conjuntos (`SetPrefixSets`): cada uno tiene un nombre y sus prefijos IPv4 e IPv6, y por cada paquete que cruza las interfaces donde corre el CGNAT la caja cuenta en qué conjunto está la dirección **del otro extremo** - el origen para lo que llega (descarga), el destino para lo que sale (subida) - y suma los bytes. Cuando dos conjuntos se solapan gana el prefijo más largo; el tráfico que no está en ningún conjunto aparece como `other`, de modo que las partes suman 100%.
+
+```
+prisma> show traffic by-set
+traffic by set (CGNAT interfaces, counted before translation)
+  set                      prefixes        down   share          up   share
+  YouTube                      3200      3.0 TB   71.4%      1.0 GB    8.7%
+  Netflix                      2100      1.0 TB   23.8%    500.0 MB    4.3%
+  other                                200.0 GB    4.8%     10.0 GB   87.0%
+  down = the packet's source is in the set, up = its destination is;
+  bytes from the IP header on, since the sets were loaded
+```
+
+Los contadores solo crecen desde que se cargaron los conjuntos; las tasas y las ventanas (1 h, 24 h, 7 días) son de quien lee. Lo que la caja **no** guarda: nada por abonado, ningún registro de flujo. Los conjuntos viven en la memoria del dataplane: un reinicio del dataplane los pierde y quien los envió debe enviarlos de nuevo. Sin conjuntos cargados la caja dice `no prefix sets loaded` y ningún paquete pasa por este trabajo.
 
 ## Lo que pasó en el equipo: `show log`
 

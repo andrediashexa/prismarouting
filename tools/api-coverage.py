@@ -97,6 +97,8 @@ OPERATIONAL_RULES = [
      "TARGET_SCHEDULE_COMMIT, _REBOOT and _ALL (#666)"),
     (["clear"], "typed", "OperationalService.Clear",
      "a ClearRequest target per clear; delivered in 0.149.25"),
+    (["show", "traffic", "by-set"], "typed", "OperationalService.ListPrefixSetCounters",
+     "#701; the sets are pushed with SetPrefixSets, which has no VTY twin"),
     (["ipsec", "pki", "import"], "typed", "OperationalService.ImportIpsecPki",
      "the PEM in the request (#628)"),
     (["ipsec", "pki", "delete"], "typed", "OperationalService.DeleteIpsecPki",

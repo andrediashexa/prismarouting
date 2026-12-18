@@ -672,6 +672,7 @@ Quem confere todos é o **autoteste de boot**, uma vez por boot, contra a lista 
 | `show system hardware` | os ajustes dos drivers das placas (módulos SFP+ não listados pelo `ixgbe`): o configurado, que vale a partir do próximo boot, e o que este boot tem |
 | `show system management` | em qual VRF está a gerência da caixa: o configurado e o que o host tem em vigor — as regras, os serviços que atendem naquela VRF e as interfaces nela; o passo a passo está em [Gerência numa VRF própria](/s/wiki/doc/gerencia-numa-vrf-propria-J762fuX62R) |
 | `show system load [seconds <1-60>]` | quão carregado está o encaminhamento, por worker do dataplane, numa janela de alguns segundos (5 por padrão): pacotes por segundo, vetores por chamada, voltas por segundo e a fração de ocupação; nomeia o worker mais ocupado, que é o limite da caixa, e dá o **piso** do que ele ainda carrega (pps sobre ocupação — o custo por pacote cai com a carga, então ele carrega mais que isso; abaixo de 5% de ocupação não estima). Mostra as perdas das placas na janela (`rx-miss`, `rx-no-buf`, `tx-error`) e o uso do pool de buffers. Não zera nenhum contador |
+| `show traffic by-set` | o tráfego contado por conjunto de prefixos que o cliente da API definiu (por exemplo, um conteúdo): bytes de download e de upload de cada conjunto e a parte de cada um no total, e o que não está em nenhum conjunto (`other`), para que as partes somem 100%. O prefixo mais longo vence. Conta nas interfaces em que o CGNAT roda, antes de ele trocar um endereço |
 | `show system tuning advice [seconds <1-60>] [host-topology]` | o ajuste desta caixa julgado pelo que ela tem e mede numa janela de alguns segundos (5 por padrão): cada achado com a medida, o limite e o porquê, e o que mudar, na caixa e — numa máquina virtual — no host. Não muda nada |
 | `show system logging` | para onde vai o registro de eventos da caixa: cada destino syslog configurado em `system` > `logging` e se o vigia está conseguindo entregar (`sending`, `not reached: <motivo>`), com quantos eventos já mandou |
 | `show system uptime` | desde quando a caixa, o dataplane (VPP) e o roteamento (FRR) estão no ar, o motivo do último boot quando foi registrado (`system reboot by <conta>`; senão `not recorded`) e quando a versão foi instalada. Um dataplane mais novo que a caixa aparece como `restarted after the boot`, e desde a 0.151.14 a linha `started by:` diz **por quê**, como a caixa registrou: o boot, um `system dataplane restart`, uma atualização, ou `nothing recorded: unexpected` quando nada na caixa pediu |
@@ -722,6 +723,23 @@ buffers  20667 of 430184 in use (4.8%)
 ```
 
 Com pouco tráfego a caixa **não estima**: com um pacote por chamada cada pacote custa de 10 a 50 vezes o que custa sob carga, e o quociente não significaria nada. Acima de 5% o número que aparece é um piso. O teto de verdade se mede no laboratório e não se lê do tráfego ao vivo. Abaixo do bloco, a **referência da bancada** diz quanto um worker encaminha a toda velocidade, só pelo grafo do CGNAT, por tamanho de quadro: é a medida de uma CPU de laboratório. Medida dentro da primeira VM de produção, a mesma prova deu de 130 a 190 mil pacotes por segundo por worker a 1500 bytes, de quatro a seis vezes menos: o número para planejar é o da VM, não o da bancada.
+
+### `show traffic by-set`
+
+Mostra **quanto do tráfego é de cada conteúdo**. Quem define os conjuntos é o cliente da API (`SetPrefixSets`): cada conjunto tem um nome e seus prefixos IPv4 e IPv6, e a caixa conta, para cada pacote que passa pelas interfaces onde o CGNAT roda, em qual conjunto está o endereço **do outro lado** — a origem para o que chega (download), o destino para o que sai (upload) — e soma os bytes. Quando dois conjuntos se sobrepõem, vale o prefixo mais longo; o tráfego que não está em nenhum conjunto aparece como `other`, de modo que as partes somam 100%.
+
+```
+prisma> show traffic by-set
+traffic by set (CGNAT interfaces, counted before translation)
+  set                      prefixes        down   share          up   share
+  YouTube                      3200      3.0 TB   71.4%      1.0 GB    8.7%
+  Netflix                      2100      1.0 TB   23.8%    500.0 MB    4.3%
+  other                                200.0 GB    4.8%     10.0 GB   87.0%
+  down = the packet's source is in the set, up = its destination is;
+  bytes from the IP header on, since the sets were loaded
+```
+
+Os contadores só crescem desde que os conjuntos foram carregados; as taxas e as janelas (1 h, 24 h, 7 dias) são de quem lê. O que a caixa **não** guarda: nada por assinante, nenhum registro de fluxo. Os conjuntos ficam na memória do dataplane: um reinício do dataplane os perde, e quem os enviou precisa enviar de novo. Sem conjuntos carregados a caixa diz `no prefix sets loaded` e nenhum pacote passa por esse trabalho.
 
 ## O que aconteceu na caixa: `show log`
 
