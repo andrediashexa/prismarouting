@@ -20423,6 +20423,8 @@ class Shell:
             return
         self.run_probe(tool, probe_argv(tool, host, count, source))
 
+    # not a unit: the console's capture, a blocking loop on a live dataplane;
+    # lab/capture.sh drives it and capture.py holds what it decides.
     def do_capture(self, rest, sleep=time.sleep):
         """
         `capture <inside address> [packets <n>] [seconds <n>] [port <n>]
@@ -20471,7 +20473,7 @@ class Shell:
                                    f"'{val}' is not udp, tcp or icmp", usage)
                     return
                 req["proto"] = num
-            elif val.isdigit():
+            elif is_number(val):
                 req[key] = int(val)
             else:
                 self.err_prose(f"capture: {key} is a number",
@@ -20486,6 +20488,7 @@ class Shell:
         import syslog
         syslog.openlog("prismash", 0, syslog.LOG_AUTH)
 
+        # not a unit: a closure over syslog; its line is capture.py's.
         def audit(line):
             # An access to a customer's traffic is in the box's log, with who.
             syslog.syslog(syslog.LOG_NOTICE, line)
@@ -28725,6 +28728,7 @@ class Shell:
         rows = steering_mod.rule_rows(conf, state, why, counts or None)
         return conf, rows, why, hits
 
+    # not a unit: reads the dataplane's dump; lab/pfxset.sh drives it and prefixsets.rows() is tested.
     def prefix_sets_counters(self):
         """
         The per-set counters (#701), as prefixsets.rows() reads them from the
@@ -28736,6 +28740,7 @@ class Shell:
                                                               False) else []
         return prefixsets_mod.rows(details)
 
+    # not a unit: writes the file the dataplane loads; lab/pfxset.sh drives it and prefixsets.check() is tested.
     def prefix_sets_push(self, sets):
         """
         Replace every prefix set (#701): `sets` is [(name, [prefix, ...])].
@@ -28749,10 +28754,12 @@ class Shell:
             return False, str(e)
         return self._prefix_sets_load("\n".join(lines) + "\n")
 
+    # not a unit: one call of _prefix_sets_load; lab/pfxset.sh drives it.
     def prefix_sets_clear(self):
         """Turn counting off and free the table (#701): (True, "") or (False, why)."""
         return self._prefix_sets_load(None)
 
+    # not a unit: hands a file to the dataplane; lab/pfxset.sh drives it.
     def _prefix_sets_load(self, text):
         path = ""
         if text is not None:
@@ -28774,6 +28781,7 @@ class Shell:
         return False, ("the dataplane refused the sets (its log names the "
                        "line)")
 
+    # not a unit: prints prefixsets.render(), which is tested; lab/pfxset.sh reads the screen.
     def show_traffic_by_set(self):
         """`show traffic by-set` (#701): the sets' download and upload bytes
         and share, and the traffic in no set."""

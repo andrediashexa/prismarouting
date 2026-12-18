@@ -151,6 +151,14 @@ got = A.prefix_sets_read(Sh(set()))
 check(got["rows"] is r and "YouTube" in got["text"],
       "the reading carries the rows and the screen from one measurement")
 
+import prefixsets as P2  # noqa: E402
+print("=== the two figures a row is drawn from ===")
+check(P2._share(1, 4).strip() == "25.0%" and P2._share(1, 0).strip() == "-",
+      "a share is a percentage with one decimal, and a dash when the whole is nothing")
+check(P2._human(999) == "999 B" and P2._human(1500) == "1.5 KB"
+      and P2._human(2_000_000_000) == "2.0 GB",
+      "a size is in decimal units, as a link's bytes are counted")
+
 print()
 print(f"{fail} FAILURES" if fail else "ALL TESTS PASSED")
 sys.exit(1 if fail else 0)

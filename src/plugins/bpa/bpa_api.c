@@ -1042,6 +1042,8 @@ vl_api_bpa_capture_start_t_handler (vl_api_bpa_capture_start_t *mp)
 		({ rmp->id = clib_host_to_net_u32 (id); }));
 }
 
+/* not a unit: needs VPP (the API message, the rings and the graph); lab/capture.sh
+   drives it and bpa_capture.h holds what it decides. */
 static void
 vl_api_bpa_capture_stop_t_handler (vl_api_bpa_capture_stop_t *mp)
 {
@@ -1051,6 +1053,8 @@ vl_api_bpa_capture_stop_t_handler (vl_api_bpa_capture_stop_t *mp)
   REPLY_MACRO (VL_API_BPA_CAPTURE_STOP_REPLY);
 }
 
+/* not a unit: needs VPP (the API message, the rings and the graph); lab/capture.sh
+   drives it and bpa_capture.h holds what it decides. */
 static void
 vl_api_bpa_capture_status_t_handler (vl_api_bpa_capture_status_t *mp)
 {
@@ -1070,6 +1074,8 @@ vl_api_bpa_capture_status_t_handler (vl_api_bpa_capture_status_t *mp)
 		}));
 }
 
+/* not a unit: needs VPP (the API message, the rings and the graph); lab/capture.sh
+   drives it and bpa_capture.h holds what it decides. */
 static void
 vl_api_bpa_capture_read_t_handler (vl_api_bpa_capture_read_t *mp)
 {

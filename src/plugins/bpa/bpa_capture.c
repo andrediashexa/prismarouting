@@ -359,6 +359,8 @@ bpa_capture_status (u8 *active, u32 *id, u32 *kept, u64 *dropped,
  * Called from the API thread, a reader beside the workers' writers: the rings
  * are one-writer-one-reader, so no barrier is needed to pop.
  */
+/* not a unit: needs VPP (the API message, the rings and the graph); lab/capture.sh
+   drives it and bpa_capture.h holds what it decides. */
 u32
 bpa_capture_read (u8 *out, u32 max_bytes, u8 *done)
 {
@@ -408,6 +410,8 @@ bpa_capture_read (u8 *out, u32 max_bytes, u8 *done)
 
 /* The deadline when nobody ends the capture: the dataplane's own bound, so a
  * dead control plane cannot leave the nodes on the arcs. */
+/* not a unit: needs VPP (the API message, the rings and the graph); lab/capture.sh
+   drives it and bpa_capture.h holds what it decides. */
 static uword
 bpa_capture_expiry_process (vlib_main_t *vm, vlib_node_runtime_t *rt,
 			    vlib_frame_t *f)

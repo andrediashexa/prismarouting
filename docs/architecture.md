@@ -2820,6 +2820,57 @@ That second one was found only because the test checked the *port* of the
 translated fragment, not merely that a packet came out translated. It did come
 out: with the right address and the wrong session.
 
+## Packet capture of one subscriber (#706)
+
+An operator troubleshooting a customer needs that customer's packets for seconds
+to minutes, and the dataplane's own `pcap trace` cannot give them. Measured on
+the first production box on 2026-12-18: on a VLAN sub-interface it captured
+nothing, and on the parent interface it filled 150,000 packets in 0.2 s at 390
+kpps, every packet twice (before and after the translation). The filter has to
+be in the dataplane, and per subscriber.
+
+```mermaid
+flowchart LR
+    A["API / VTY<br/>capture.Manager"] -->|"bpa_capture_start"| P
+    subgraph P["bpa plugin, while a capture runs"]
+        U["bpa-capture-up<br/>ip4-unicast, before the CGNAT<br/>source = subscriber"] --> R[("ring per worker<br/>first 96 bytes")]
+        D["bpa-capture-down<br/>ip4-output, after the CGNAT<br/>destination = subscriber"] --> R
+    end
+    A -->|"bpa_capture_read, every 250 ms"| R
+    A --> F[("pcap + table per port<br/>kept 15 minutes")]
+```
+
+* **Where.** On each inside interface of the CGNAT: the upload on the
+  `ip4-unicast` arc before `bpa-in2out`, the download on the `ip4-output` arc
+  after the CGNAT has rewritten the destination. That is what a tcpdump on the
+  subscriber's own machine sees. On the output arc the buffer starts at the
+  link header the rewrite wrote - Ethernet, or Ethernet with a VLAN tag on the
+  production box's sub-interfaces - so the IP header is found by the ethertype
+  (`bpa_cap_ip_offset`), never by the first byte.
+* **What is kept.** The first `snaplen` bytes of each packet, 96 by default and
+  256 at most: headers and the first bytes of the payload. The rest is the
+  subscriber's content and is not kept.
+* **The bounds are the dataplane's own.** A packet cap shared by every worker
+  through one counter, a deadline, and a ring per worker that drops and counts
+  when full, so the datapath never waits. A process node turns the capture off
+  at the deadline even if the control plane has died.
+* **The bounds the control plane adds.** One capture at a time on the box (the
+  console and the API each hold a manager, and the dataplane is asked whether
+  one runs), refused when the busiest worker is above 70% busy and stopped if it
+  reaches it, an ended capture kept 15 minutes, every start, stop and delete in
+  the log with who asked. Administrators only.
+* **The drain.** The rings are one writer and one reader: the control plane
+  reads them every 250 ms with a thread-safe message (`bpa_capture_read`), so
+  no barrier stops the workers for a read.
+* **Nothing when idle.** The nodes are on an interface's arcs only while a
+  capture runs.
+* **Where it stops, deliberately.** IPv4 only: the CGNAT's subscribers are IPv4
+  inside addresses and IPv6 is forwarded, not translated. A PPPoE midchain
+  interface starts at the IP header and is read as such; it has not been
+  measured on a box. A request by public address and port, and by customer name,
+  is not in this issue: the first needs the translation table, the second the
+  identity table, since the inside address is dynamic.
+
 ## Project state
 
 - [x] BPA reference model (`ref/bpa_model.py`, `ref/validate.py`)

@@ -1456,6 +1456,7 @@ def prefix_sets_change(sh, a):
 
 def prefix_sets_fields(r):
     """ListPrefixSetCountersResponse's fields from prefixsets.rows()."""
+    # not a unit: nested in prefix_sets_fields(), which test_prefixsets.py calls.
     def one(x):
         return {k: x[k] for k in ("name", "prefixes", "bytes_in", "bytes_out",
                                   "packets_in", "packets_out")}
@@ -4968,8 +4969,8 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
             return pb.SetPrefixSetsResponse(sets=got["sets"],
                                             prefixes=got["prefixes"])
 
-        # not a unit: the capture rpcs are driven by lab/api-grpc.sh and
-        # lab/capture.sh; what they decide is capture.py's, and is tested.
+        # not a unit: the capture rpcs need a gRPC context and a session; what
+        # they decide is capture.py's and the capture_* helpers above, tested.
         def _capture_guard(self, context):
             """Administrators only: a capture is an access to a customer."""
             who = account(context)
@@ -4979,6 +4980,7 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                               "customer's traffic")
             return who
 
+        # not a unit: a capture rpc, see _capture_guard.
         def _capture_run(self, context, fn):
             try:
                 return fn()
@@ -4986,6 +4988,7 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                 context.abort(getattr(grpc.StatusCode,
                                       capture_status_name(e.code)), str(e))
 
+        # not a unit: a capture rpc, see _capture_guard.
         def StartCapture(self, req, context):
             who = self._capture_guard(context)
             f = self._capture_run(context, lambda: captures.start(
@@ -4994,34 +4997,40 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                  "seconds": req.seconds, "snaplen": req.snaplen}, who))
             return pb.CaptureInfo(**capture_info_fields(f))
 
+        # not a unit: a capture rpc, see _capture_guard.
         def GetCapture(self, req, context):
             self._capture_guard(context)
             return pb.CaptureInfo(**capture_info_fields(
                 self._capture_run(context, lambda: captures.get(req.id))))
 
+        # not a unit: a capture rpc, see _capture_guard.
         def ListCaptures(self, req, context):
             self._capture_guard(context)
             return pb.ListCapturesResponse(captures=[
                 pb.CaptureInfo(**capture_info_fields(f))
                 for f in captures.list()])
 
+        # not a unit: a capture rpc, see _capture_guard.
         def StopCapture(self, req, context):
             who = self._capture_guard(context)
             return pb.CaptureInfo(**capture_info_fields(
                 self._capture_run(context,
                                   lambda: captures.stop(who, req.id))))
 
+        # not a unit: a capture rpc, see _capture_guard.
         def DeleteCapture(self, req, context):
             who = self._capture_guard(context)
             self._capture_run(context, lambda: captures.delete(req.id, who))
             return pb.DeleteCaptureResponse()
 
+        # not a unit: a capture rpc, see _capture_guard.
         def StreamCapture(self, req, context):
             self._capture_guard(context)
             data = self._capture_run(context, lambda: captures.pcap_bytes(req.id))
             for off, piece, last in capture_chunks(data, req.chunk_bytes):
                 yield pb.CaptureChunk(data=piece, offset=off, last=last)
 
+        # not a unit: a capture rpc, see _capture_guard.
         def AnalyzeCapture(self, req, context):
             self._capture_guard(context)
             a = self._capture_run(context, lambda: captures.analyze(req.id))
