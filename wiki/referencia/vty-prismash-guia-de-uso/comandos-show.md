@@ -715,12 +715,13 @@ forwarding load, measured over 10.0 s (no counter cleared)
     at this load a packet costs far more than it does under load, so
     pps over busy would mean nothing; the ceiling is measured on the bench
   bench reference: one worker flat out, graph only (lab/ceiling.sh), does
-    808 at 1500 B, 1100 at 512 B, 1513 at 64 B, in kpps;
-    a card, a VM and its hyperthreads carry less than this
+    808 at 1500 B, 1100 at 512 B, 1513 at 64 B, in kpps. The same run in the
+    first production VM (hyperthreads, a busy host) gave 130 to 190 at
+    1500 B: plan with that figure, not the bench's
 buffers  20667 of 430184 in use (4.8%)
 ```
 
-Com pouco tráfego a caixa **não estima**: com um pacote por chamada cada pacote custa de 10 a 50 vezes o que custa sob carga, e o quociente não significaria nada. Acima de 5% o número que aparece é um piso. O teto de verdade se mede no laboratório e não se lê do tráfego ao vivo. Abaixo do bloco, a **referência da bancada** diz quanto um worker encaminha a toda velocidade, só pelo grafo do CGNAT, por tamanho de quadro: é a medida de uma CPU de laboratório, e uma placa, uma VM e seus hyperthreads levam menos que isso.
+Com pouco tráfego a caixa **não estima**: com um pacote por chamada cada pacote custa de 10 a 50 vezes o que custa sob carga, e o quociente não significaria nada. Acima de 5% o número que aparece é um piso. O teto de verdade se mede no laboratório e não se lê do tráfego ao vivo. Abaixo do bloco, a **referência da bancada** diz quanto um worker encaminha a toda velocidade, só pelo grafo do CGNAT, por tamanho de quadro: é a medida de uma CPU de laboratório. Medida dentro da primeira VM de produção, a mesma prova deu de 130 a 190 mil pacotes por segundo por worker a 1500 bytes, de quatro a seis vezes menos: o número para planejar é o da VM, não o da bancada.
 
 ## O que aconteceu na caixa: `show log`
 
