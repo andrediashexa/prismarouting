@@ -1049,12 +1049,14 @@ class Papi(Vat2):
 #: right; test/test_vppapi.py holds this list to prismash's source.
 VTY_MESSAGES = frozenset({
     "bond_add_member", "bond_create2", "bond_delete", "bond_detach_member",
-    "bpa_bypass_set", "bpa_forward_add_del", "bpa_global_set",
+    "bpa_bypass_set", "bpa_capture_read", "bpa_capture_start",
+    "bpa_capture_status", "bpa_capture_stop", "bpa_forward_add_del", "bpa_global_set",
     "bpa_identity_radius_set", "bpa_identity_source_set",
     "bpa_interface_add_del_feature", "bpa_limits_set", "bpa_logging_set",
     "bpa_logging_syslog_set", "bpa_nat64_forward_add_del",
     "bpa_nat64_pool_add", "bpa_pool_add_del", "bpa_pool_lists_set",
-    "bpa_pool_settings_set", "bpa_rebalance_set", "cli_inband", "create_loopback_instance", "create_subif",
+    "bpa_pfxset_dump", "bpa_pfxset_load", "bpa_pool_settings_set",
+    "bpa_rebalance_set", "cli_inband", "create_loopback_instance", "create_subif",
     "create_vlan_subif", "delete_loopback", "delete_subif",
     "gre_tunnel_add_del", "gre_tunnel_dump", "ip_table_add_del",
     "ipip_add_tunnel", "ipip_del_tunnel", "ipip_tunnel_dump",

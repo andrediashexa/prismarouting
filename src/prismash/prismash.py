@@ -114,6 +114,7 @@ import pppoe as pppoe_mod
 import pppoetrail
 import quality as quality_mod
 import steering as steering_mod
+import prefixsets as prefixsets_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
                     RESOLV_CONF, DNS_OWNED,
                     hostname_error, HOSTNAME_DEFAULT,
@@ -2711,6 +2712,8 @@ ARG_REV = "<0-19>"
 # The operator's own word, so the tree enumerates nothing under it and TAB
 # offers nothing: a hostname is not this box's to complete.
 ARG_HOST = "<host>"
+ARG_HOST_OPT_CAPTURE = ("<A.B.C.D> [packets <n>] [seconds <n>] [port <n>] "
+                        "[proto udp|tcp|icmp] [file <path>]")
 
 #: The options `cgnat logging syslog` takes after its collector. Declared
 #: rather than written at each site: the refusals carry one of these words,
@@ -2970,6 +2973,10 @@ SHOW = {
     # #630: each measured path's figures and state.
     "quality": ("measured paths: loss, latency, jitter, and whether each is "
                 "demoted and why", None),
+    # #701: bytes and packets per named set of prefixes (a content's share).
+    "traffic": ("traffic counted by set of prefixes",
+                {"by-set": ("each set's download and upload bytes and its "
+                            "share, and what is in no set", None)}),
     # #642: each steering rule, its tunnel, and whether it steers or has
     # fallen back to the routing table and why.
     "traffic-steering": ("steering rules: what each matches, its tunnel, "
@@ -5286,6 +5293,11 @@ TREE = {
         "ping": ("send echo requests and say what came back", ARG_HOST),
         "traceroute": ("the path to a host, one row per hop", ARG_HOST),
         "mtr": ("ping every hop of the path, as a report", ARG_HOST),
+        # The capture of one subscriber (#706), for the question a customer
+        # asks: what does my game's traffic do. Administrators only, bounded,
+        # headers only, one at a time; the pcap is written to a file.
+        "capture": ("capture one subscriber's packets, a table per port at "
+                    "the end", ARG_HOST_OPT_CAPTURE),
         # A live view (#519): one screen redrawn until q, where `show
         # interface utilization` samples, prints and returns.
         "monitor": ("watch something live, until q", {
@@ -20411,6 +20423,111 @@ class Shell:
             return
         self.run_probe(tool, probe_argv(tool, host, count, source))
 
+    # not a unit: the console's capture, a blocking loop on a live dataplane;
+    # lab/capture.sh drives it and capture.py holds what it decides.
+    def do_capture(self, rest, sleep=time.sleep):
+        """
+        `capture <inside address> [packets <n>] [seconds <n>] [port <n>]
+        [proto udp|tcp|icmp] [file <path>]` (#706): one subscriber's packets,
+        both directions, until its bounds or Ctrl-C, then the table per port
+        and, with `file`, the pcap.
+
+        WHO MAY: administrators. A capture reads a customer's traffic; it keeps
+        headers and the first bytes (96 by default), never the payload, and it
+        is in the box's log with who asked. One at a time, refused when the
+        busiest worker is above 70% busy, stopped if it reaches it, ended by
+        the dataplane itself at its deadline.
+        """
+        import capture
+        if CAP_ALL not in self.caps:
+            self.err_prose("capture: administrators only",
+                           "a capture reads a customer's traffic",
+                           "ask an administrator, or use the API's "
+                           "StartCapture from prisma-web")
+            return
+        usage = "usage: capture " + ARG_HOST_OPT_CAPTURE
+        if not rest:
+            self.err_prose("capture: no subscriber", usage,
+                           "the subscriber's inside address, a host and never "
+                           "a network")
+            return
+        req = {"addresses": [rest[0]]}
+        path = None
+        words = rest[1:]
+        names = {"packets": "packets", "seconds": "seconds", "port": "port",
+                 "proto": "proto", "file": "file", "snaplen": "snaplen"}
+        while words:
+            if len(words) < 2 or words[0] not in names:
+                self.err_prose("capture: not an option",
+                               f"'{words[0]}' is not one, or it has no value",
+                               usage)
+                return
+            key, val = names[words[0]], words[1]
+            words = words[2:]
+            if key == "file":
+                path = val
+            elif key == "proto":
+                num = {"udp": 17, "tcp": 6, "icmp": 1}.get(val.lower())
+                if num is None:
+                    self.err_prose("capture: not a protocol",
+                                   f"'{val}' is not udp, tcp or icmp", usage)
+                    return
+                req["proto"] = num
+            elif is_number(val):
+                req[key] = int(val)
+            else:
+                self.err_prose(f"capture: {key} is a number",
+                               f"'{val}' is not one", usage)
+                return
+
+        def busy():
+            f = self.system_load_facts(2)
+            return {w["worker"]: (w["busy"], 2000)
+                    for w in (f or {}).get("workers", [])}
+
+        import syslog
+        syslog.openlog("prismash", 0, syslog.LOG_AUTH)
+
+        # not a unit: a closure over syslog; its line is capture.py's.
+        def audit(line):
+            # An access to a customer's traffic is in the box's log, with who.
+            syslog.syslog(syslog.LOG_NOTICE, line)
+
+        manager = capture.Manager(
+            self.api.call, busy, "/run/prisma-routing/captures", audit=audit)
+        who = vppapi.identity()[0]
+        try:
+            facts = manager.start(req, who)
+        except capture.Refused as e:
+            self.err_prose("capture: refused", str(e), usage)
+            return
+        for line in capture.describe(facts):
+            print(line)
+        print("  capturing; Ctrl-C ends it early")
+        try:
+            while manager.cur is not None:
+                sleep(0.25)
+                manager.tick()
+        except KeyboardInterrupt:
+            try:
+                manager.stop(who, facts["id"])
+                manager.tick()
+            except capture.Refused:
+                pass
+        for line in capture.render(manager.analyze(facts["id"])):
+            print(line)
+        if path:
+            try:
+                with open(path, "wb") as fh:
+                    fh.write(manager.pcap_bytes(facts["id"]))
+                os.chmod(path, 0o600)
+                print(f"  pcap written to {path} (LINKTYPE_RAW: tcpdump -r, "
+                      "Wireshark)")
+            except OSError as e:
+                self.err_prose("capture: the file was not written",
+                               f"{path}: {e.strerror}", usage)
+        manager.delete(facts["id"], who)
+
     def run_probe(self, tool, argv):
         """
         Run one probe, with its output going where the operator is looking.
@@ -21133,6 +21250,8 @@ class Shell:
             # same question two ways depending on which one the operator
             # reached (#395).
             self.do_probe(w[0], w[1:])
+        elif w[0] == "capture":
+            self.do_capture(w[1:])
         elif w[0] == "monitor":
             # Before show_or_pass, which would hand the word to FRR (#519).
             self.do_monitor(w[1:])
@@ -25762,6 +25881,9 @@ class Shell:
         if line.split()[:2] == ["show", steering_mod.HIERARCHY]:
             self.show_steering()
             return
+        if line.split()[:3] == ["show", "traffic", "by-set"]:
+            self.show_traffic_by_set()
+            return
         if line.split()[:2] == ["show", "ipsec"]:
             self.show_ipsec(line.split()[2:])
             return
@@ -28605,6 +28727,66 @@ class Shell:
                         hits[label] = got[k]
         rows = steering_mod.rule_rows(conf, state, why, counts or None)
         return conf, rows, why, hits
+
+    # not a unit: reads the dataplane's dump; lab/pfxset.sh drives it and prefixsets.rows() is tested.
+    def prefix_sets_counters(self):
+        """
+        The per-set counters (#701), as prefixsets.rows() reads them from the
+        dataplane's bpa_pfxset_dump: {"loaded", "loaded_at", "sets", "other",
+        "scope"}. Counting off reads as `loaded` false, not as an error.
+        """
+        r = self.api.dump("bpa_pfxset_dump", {})
+        details = (r.fields or {}).get("rows", []) if getattr(r, "ok",
+                                                              False) else []
+        return prefixsets_mod.rows(details)
+
+    # not a unit: writes the file the dataplane loads; lab/pfxset.sh drives it and prefixsets.check() is tested.
+    def prefix_sets_push(self, sets):
+        """
+        Replace every prefix set (#701): `sets` is [(name, [prefix, ...])].
+        Returns (True, "") or (False, why). The push is checked whole
+        (prefixsets.check) and handed to the dataplane as a file it reads and
+        refuses whole, so the sets already loaded are never half replaced.
+        """
+        try:
+            lines, _n_sets, _n = prefixsets_mod.check(sets)
+        except ValueError as e:
+            return False, str(e)
+        return self._prefix_sets_load("\n".join(lines) + "\n")
+
+    # not a unit: one call of _prefix_sets_load; lab/pfxset.sh drives it.
+    def prefix_sets_clear(self):
+        """Turn counting off and free the table (#701): (True, "") or (False, why)."""
+        return self._prefix_sets_load(None)
+
+    # not a unit: hands a file to the dataplane; lab/pfxset.sh drives it.
+    def _prefix_sets_load(self, text):
+        path = ""
+        if text is not None:
+            fd, path = tempfile.mkstemp(prefix="prefix-sets-", suffix=".txt",
+                                        dir="/run/prisma-routing")
+            with os.fdopen(fd, "w") as fh:
+                fh.write(text)
+            os.chmod(path, 0o644)
+        try:
+            r = self.api_call("bpa_pfxset_load", {"path": path})
+        finally:
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+        if getattr(r, "ok", False):
+            return True, ""
+        return False, ("the dataplane refused the sets (its log names the "
+                       "line)")
+
+    # not a unit: prints prefixsets.render(), which is tested; lab/pfxset.sh reads the screen.
+    def show_traffic_by_set(self):
+        """`show traffic by-set` (#701): the sets' download and upload bytes
+        and share, and the traffic in no set."""
+        for line in prefixsets_mod.render(self.prefix_sets_counters()):
+            print(line)
 
     def show_steering(self):
         """`show traffic-steering` (#642): the interfaces and each rule -

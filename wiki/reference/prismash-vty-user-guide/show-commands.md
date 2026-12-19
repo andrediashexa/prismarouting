@@ -617,6 +617,7 @@ What checks all of them is the **boot self-test**, once per boot, against the li
 | `show system memory` | RAM per role: the configured and what is in effect |
 | `show system hardware` | the card drivers' settings (SFP+ modules `ixgbe` does not list): the configured, which applies from the next boot, and what this boot has |
 | `show system management` | which VRF the box's management is in: the configured and what the host has in effect — the rules, the services that answer in that VRF and the interfaces in it; the step by step is in [Management in a VRF of its own](/s/wiki-en/doc/management-in-a-vrf-of-its-own-tTlK811qdt) |
+| `show traffic by-set` | traffic counted by the sets of prefixes the API client defined (for example, one content): each set's download and upload bytes and its share of the total, and what is in no set (`other`), so the shares add up to 100%. The longest prefix wins. It counts on the interfaces the CGNAT runs on, before it rewrites an address |
 | `show system tuning advice [seconds <1-60>] [host-topology]` | this box's tuning judged from what it has and measures over a window of a few seconds (5 by default): each finding with the measurement, the threshold and why, and what to change, on the box and — on a virtual machine — on the host. Changes nothing |
 | `show system logging` | where the box's event log goes: each syslog destination configured in `system` > `logging` and whether the watcher is managing to deliver (`sending`, `not reached: <reason>`), with how many events it has sent |
 | `show system uptime` | since when the box, the dataplane (VPP) and routing (FRR) have been up, the reason for the last boot when it was recorded (`system reboot by <account>`; otherwise `not recorded`) and when the version was installed. A dataplane newer than the box appears as `restarted after the boot`, and since 0.151.14 the `started by:` line says **why**, as the box recorded it: the boot, a `system dataplane restart`, an upgrade, or `nothing recorded: unexpected` when nothing on the box asked for it |
@@ -644,6 +645,52 @@ What checks all of them is the **boot self-test**, once per boot, against the li
 | `show logging` | the log configuration of each routing daemon, as FRR reports it — not what happened; that is `show log` |
 
 What is not answered by the box itself is passed to FRR's `vtysh`, so the full FRR syntax applies after the first word.
+
+### `show traffic by-set`
+
+Shows **how much of the traffic each content is**. The API client defines the sets (`SetPrefixSets`): each has a name and its IPv4 and IPv6 prefixes, and for every packet that crosses the interfaces the CGNAT runs on the box counts which set the address **at the other end** is in - the source for what arrives (download), the destination for what leaves (upload) - and adds the bytes. Where two sets overlap the longest prefix wins; traffic in no set shows as `other`, so the shares add up to 100%.
+
+```
+prisma> show traffic by-set
+traffic by set (CGNAT interfaces, counted before translation)
+  set                      prefixes        down   share          up   share
+  YouTube                      3200      3.0 TB   71.4%      1.0 GB    8.7%
+  Netflix                      2100      1.0 TB   23.8%    500.0 MB    4.3%
+  other                                200.0 GB    4.8%     10.0 GB   87.0%
+  down = the packet's source is in the set, up = its destination is;
+  bytes from the IP header on, since the sets were loaded
+```
+
+The counters only grow from the moment the sets were loaded; the rates and the windows (1 h, 24 h, 7 days) are the reader's. What the box does **not** keep: nothing per subscriber, no flow record. The sets live in the dataplane's memory: a dataplane restart loses them and whoever sent them must send them again. With no set loaded the box says `no prefix sets loaded` and no packet goes through this work.
+
+### `capture`
+
+Captures **one subscriber's packets** for seconds to minutes, to see what a customer's traffic really does (for example, whether a game's port is one the CGNAT can keep). `capture <A.B.C.D> [packets <n>] [seconds <n>] [port <n>] [proto udp|tcp|icmp] [snaplen <n>] [file <path>]`: the address is the subscriber's **inside** address, a host and never a network. It is also in the API (`StartCapture`, `GetCapture`, `StreamCapture`, `AnalyzeCapture`) for prisma-web.
+
+```
+prisma> capture 100.64.0.5 seconds 30
+capture 1: running
+  subscriber  100.64.0.5
+  packets     0 kept of at most 20000, 0 dropped by a full ring
+  keeps       the first 96 bytes of each packet, no more
+  asked by    ana
+  capturing; Ctrl-C ends it early
+capture 1: ended (its bounds were reached)
+  subscriber  100.64.0.5
+  packets     9 kept of at most 20000, 0 dropped by a full ring
+  keeps       the first 96 bytes of each packet, no more
+  asked by    ana
+
+  port         out     in  remotes  remote ports     reading
+  udp/3074       6      3        1  30000            both-ways
+
+  both-ways: it sends from the port and receives on it; inbound-first:
+  the remote reached it before it sent; receive-only / send-only: one way.
+```
+
+Each packet is kept on **both** sides of the CGNAT: the upload before it rewrites the address, the download after, so what you read is what the customer's own machine sees. It ends at the number of packets (200,000 at most), at the seconds (120 at most) or with Ctrl-C, and prints one row per port: packets out and in, how many remotes, their ports, and a **reading** - `both-ways`, `inbound-first` (the remote reached the port before the customer sent from it), `receive-only` or `send-only`. With `file <path>` it writes the pcap (`tcpdump -r`, Wireshark; mode 600).
+
+What it does **not** do, deliberately: it keeps **headers and the first 96 bytes** of each packet (up to 256 with `snaplen`), never the rest of the content; it is for **administrators** only and every start, stop and delete is in the box's log with who asked; **one capture at a time**; it is refused, or stopped, if the busiest worker is above 70% busy; and the dataplane ends it at its deadline even if the control plane has died. It captures IPv4 only (IPv6 is forwarded, not translated), and asking by public address and port or by customer name is not in it.
 
 ## What happened on the box: `show log`
 
