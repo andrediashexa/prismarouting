@@ -741,6 +741,35 @@ traffic by set (CGNAT interfaces, counted before translation)
 
 Os contadores só crescem desde que os conjuntos foram carregados; as taxas e as janelas (1 h, 24 h, 7 dias) são de quem lê. O que a caixa **não** guarda: nada por assinante, nenhum registro de fluxo. Os conjuntos ficam na memória do dataplane: um reinício do dataplane os perde, e quem os enviou precisa enviar de novo. Sem conjuntos carregados a caixa diz `no prefix sets loaded` e nenhum pacote passa por esse trabalho.
 
+### `capture`
+
+Captura **os pacotes de um assinante** por segundos ou minutos, para ver o que o tráfego do cliente realmente faz (por exemplo, se a porta de um jogo é uma que o CGNAT consegue manter). `capture <A.B.C.D> [packets <n>] [seconds <n>] [port <n>] [proto udp|tcp|icmp] [snaplen <n>] [file <caminho>]`: o endereço é o **interno** do assinante, um host e nunca uma rede. Também está na API (`StartCapture`, `GetCapture`, `StreamCapture`, `AnalyzeCapture`), para o prisma-web.
+
+```
+prisma> capture 100.64.0.5 seconds 30
+capture 1: running
+  subscriber  100.64.0.5
+  packets     0 kept of at most 20000, 0 dropped by a full ring
+  keeps       the first 96 bytes of each packet, no more
+  asked by    ana
+  capturing; Ctrl-C ends it early
+capture 1: ended (its bounds were reached)
+  subscriber  100.64.0.5
+  packets     9 kept of at most 20000, 0 dropped by a full ring
+  keeps       the first 96 bytes of each packet, no more
+  asked by    ana
+
+  port         out     in  remotes  remote ports     reading
+  udp/3074       6      3        1  30000            both-ways
+
+  both-ways: it sends from the port and receives on it; inbound-first:
+  the remote reached it before it sent; receive-only / send-only: one way.
+```
+
+Cada pacote é guardado dos **dois** lados do CGNAT: o upload antes de ele trocar o endereço, o download depois, de modo que o que você lê é o que a própria máquina do cliente vê. Termina no número de pacotes (200.000 no máximo), nos segundos (120 no máximo) ou com Ctrl-C, e imprime uma linha por porta: pacotes de saída e de entrada, quantos remotos, as portas deles e uma **leitura** - `both-ways`, `inbound-first` (o remoto chegou à porta antes de o cliente enviar por ela), `receive-only` ou `send-only`. Com `file <caminho>` grava o pcap (`tcpdump -r`, Wireshark; modo 600).
+
+O que ela **não** faz, de propósito: guarda **os cabeçalhos e os primeiros 96 bytes** de cada pacote (até 256 com `snaplen`), nunca o resto do conteúdo; é só para **administradores**, e cada início, parada e remoção fica no log da caixa com quem pediu; **uma captura por vez**; é recusada, ou parada, se o worker mais ocupado passar de 70%; e o plano de dados a encerra no prazo mesmo que o plano de controle tenha morrido. Captura só IPv4 (o IPv6 é encaminhado, não traduzido), e pedir por endereço público e porta ou pelo nome do cliente não está nela.
+
 ## O que aconteceu na caixa: `show log`
 
 Um registro só, da caixa inteira, escrito por quem age — a VTY, a API, o host — e nunca copiado do journal. Por isso as linhas de rotina que enchem o journal (`door: uid 1000: hostname -> 0` a cada 2 s, o timer do `commit confirmed` que não tem nada a fazer) não aparecem aqui. Fica em `/var/log/prisma-routing/events.log`, no volume de registros: sobrevive a reboot e a atualização, e tem tamanho limitado (dois arquivos de 256 KiB, o mais antigo sai).
