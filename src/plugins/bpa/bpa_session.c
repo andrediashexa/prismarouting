@@ -1,6 +1,7 @@
 /* bpa_session.c - per-worker session table. */
 
 #include "bpa.h"
+#include "bpa_quarantine.h"
 #include "bpa_exhaust.h"
 #include "bpa_esp.h"
 #include "bpa_pptp.h"
@@ -926,7 +927,9 @@ bpa_session_gre_established (bpa_per_thread_t *pt, bpa_session_t *s,
  * process node.
  *
  * The head advances rather than the vector being shifted; it is reset when the
- * queue empties, which is the common case between bursts.
+ * queue empties, which is NOT the common case on a box that carries traffic all
+ * day - the consumed front is also given back once it is as long as what
+ * waits (bpa_quarantine.h, #707).
  */
 /* not a unit: it walks the quarantine list under the worker's
  * clock, returning ports whose wait is over. lab/icmp-tcp.sh is where a
@@ -966,6 +969,16 @@ bpa_quarantine_drain (bpa_per_thread_t *pt, f64 now, u32 budget)
   if (pt->quarantine_head >= vec_len (pt->quarantine))
     {
       vec_reset_length (pt->quarantine);
+      pt->quarantine_head = 0;
+    }
+  else if (bpa_quarantine_compact_due (pt->quarantine_head,
+				       vec_len (pt->quarantine)))
+    {
+      /* A queue that never empties - every box that carries traffic all day -
+       * kept every entry it ever held: 24 bytes a released port, and the
+       * dataplane of the first production box aborted out of memory after
+       * 34.5 hours with the vector doubling in bpa_session_free() (#707). */
+      vec_delete (pt->quarantine, pt->quarantine_head, 0);
       pt->quarantine_head = 0;
     }
   return done;
