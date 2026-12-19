@@ -79,6 +79,7 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`show log` no longer calls the second start of one `system dataplane restart` "unexpected"** ([#708](https://github.com/andrediashexa/hexarouting/issues/708)). When the containers' stop is cancelled and the dataplane comes back before the restart's own start, the restart now writes a second "asked" for that start, so the log names the restart as its cause rather than warning that nothing asked for it. Measured on the first production box on 2026-12-19: starts at 13:17:58 (restart) and 13:18:43 (unexpected). A start with no restart behind it is still unexpected.
 ## 0.160.4 - the dataplane no longer fills its heap with a queue it had already drained
 
 ### Added

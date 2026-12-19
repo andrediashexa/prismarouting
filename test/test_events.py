@@ -413,6 +413,17 @@ _e = events.read_events(_rooted)
 check(p.returncode == 0 and _e and _e[-1]["text"] ==
       "upgraded from 0.151.13 to 0.151.14" and _e[-1]["kind"] == "upgraded"
       and _e[-1]["from"] == "the box", f"events.py record: {p.stdout}{_e}")
+p = subprocess.run([sys.executable, os.path.join(SRC, "events.py"), "--root",
+                    work, "record", "--affects", "dataplane routing",
+                    "--cause", "operator", "host=asked", "notice",
+                    "a restart again"], capture_output=True, text=True)
+_e = events.read_events(_rooted)
+_a = [e for e in _e if e.get("kind") == "asked"]
+check(p.returncode == 0 and _a and _a[-1]["affects"] == "dataplane routing"
+      and _a[-1]["cause"] == "operator" and _a[-1]["from"] == ""
+      and events.cause_of(_a, "dataplane", _a[-1]["t"] + 1, None) ==
+      ("operator", "a restart again"),
+      f"events.py record --affects --cause: an ask a later start takes (#708): {p.stdout}{_a}")
 p = subprocess.run([sys.executable, os.path.join(SRC, "events.py"),
                     "record", "frr", "notice", "x"], capture_output=True, text=True)
 check(p.returncode == 2 and "source is one of" in p.stdout,
