@@ -1329,6 +1329,40 @@ VLIB_CLI_COMMAND (bpa_show_session_command, static) = {
   .function = bpa_show_session_command_fn,
 };
 
+/* not a unit: a VLIB_CLI_COMMAND body, driven by lab/quarantine.sh */
+static clib_error_t *
+bpa_show_quarantine_command_fn (vlib_main_t *vm, unformat_input_t *input,
+				vlib_cli_command_t *cmd)
+{
+  bpa_main_t *bm = &bpa_main;
+  bpa_per_thread_t *pt;
+  u32 i;
+
+  /*
+   * The hold-down queue of each worker: what is waiting, and how long the
+   * vector that holds it is. The second is what filled the first production
+   * box's main heap (#707): a queue that never emptied kept every entry it
+   * ever held. "held" is entries, 24 bytes each.
+   */
+  vlib_cli_output (vm, "%-8s %10s %10s %14s", "thread", "waiting", "held",
+		   "released-early");
+  vec_foreach_index (i, bm->per_thread)
+    {
+      pt = vec_elt_at_index (bm->per_thread, i);
+      vlib_cli_output (vm, "%-8u %10u %10u %14llu", i,
+		       vec_len (pt->quarantine) - pt->quarantine_head,
+		       vec_len (pt->quarantine),
+		       (unsigned long long) pt->n_quarantine_early);
+    }
+  return 0;
+}
+
+VLIB_CLI_COMMAND (bpa_show_quarantine_command, static) = {
+  .path = "show bpa quarantine",
+  .short_help = "show bpa quarantine",
+  .function = bpa_show_quarantine_command_fn,
+};
+
 /*
  * Troubleshooting commands.
  *

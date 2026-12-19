@@ -81,6 +81,33 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.160.6 - the API follows a restarted dataplane
+
+### Added
+
+### Fixed
+
+- **A traffic stream held open across a dataplane restart no longer reads the dead dataplane for ever** ([#709](https://github.com/andrediashexa/hexarouting/issues/709)). `TelemetryService.Subscribe` kept one statistics reader for the life of the stream - what #673 fixed in the history only - so a collector such as prisma-web that held it open read the old counters after the dataplane restarted (the first production box, 2026-12-19 06:12, and 12-17 before it) until it subscribed again. A reader per tick now, and a tick the dataplane cannot answer is skipped rather than ending the stream. New `lab/api-restart.sh` kills the dataplane under a running API and reads every `Get`/`List` and an open stream before and after: pg0 read 0 for 37 s with 4,000 packets/s arriving before the fix, and 41 changes in 20 s after.
+
+## 0.160.5 - a restart's second start is no longer logged as unexpected
+
+### Added
+
+### Fixed
+
+- **`show log` no longer calls the second start of one `system dataplane restart` "unexpected"** ([#708](https://github.com/andrediashexa/hexarouting/issues/708)). When the containers' stop is cancelled and the dataplane comes back before the restart's own start, the restart now writes a second "asked" for that start, so the log names the restart as its cause rather than warning that nothing asked for it. Measured on the first production box on 2026-12-19: starts at 13:17:58 (restart) and 13:18:43 (unexpected). A start with no restart behind it is still unexpected.
+
+## 0.160.4 - the dataplane no longer fills its heap with a queue it had already drained
+
+### Added
+
+- **`show bpa quarantine`** ([#707](https://github.com/andrediashexa/hexarouting/issues/707)): per worker, the ports waiting out their hold-down, how many entries the vector holding them has, and how many were released early. The second number is what filled the first production box's heap.
+
+### Fixed
+
+- **Recorded late: `show system load`'s bench reference no longer overstates a production VM's worker by 4 to 6 times** ([#697](https://github.com/andrediashexa/hexarouting/issues/697), carried by 0.160.3). The reference line now says beside the bench's figure what the first production VM measured inside its own dataplane, 130 to 190 kpps a worker at 1500 B, and which of the two to plan with. 0.160.3's entry did not name the issue, so the check that every closed issue is in the CHANGELOG refused this release until it was.
+- **The dataplane no longer aborts out of memory after a day and a half of traffic** ([#707](https://github.com/andrediashexa/hexarouting/issues/707)). The first production box's dataplane aborted at 06:12 on 2026-12-19, 34 hours 36 minutes after the box booted, with `Out-of-memory, calling os_panic()` in `bpa_session_free()`; Docker started it again by itself and subscribers lost forwarding meanwhile. The queue of ports waiting out their hold-down is a vector with a head index, and it was reset only when it EMPTIED. A box that carries traffic all day never lets it empty, so the vector kept 24 bytes for every port a session ever released: 1.8 to 2.4 million sessions expired a worker in the 5.5 hours after the restart, about 47 MB of main heap an hour measured on the box, and the vector's next doubling needed the old copy and the new one at once in a 3 GB heap. The consumed front is now given back once it is as long as what waits, so the vector is never longer than twice the live entries plus 4,096. Measured with `lab/quarantine.sh` on 0.160.3's plugin: 10,000 sessions a second, the vector grew from 41,103 to 398,311 entries in 40 s; with this, 30,000 entries at the same moment and a peak of 54,617. `lab/soak.sh` could not see it, and says why: its tail of silence emptied the queue every cycle. `test/test_bpa_quarantine.c` is red with the old rule.
+
 ## 0.160.3 - show system load says what a production VM's worker carries
 
 ### Added

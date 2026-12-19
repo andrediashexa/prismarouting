@@ -5387,21 +5387,41 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
         def Subscribe(self, req, context):
             acct = account(context)
             interval = max(500, req.interval_ms or 1000) / 1000.0
-            stats = stats_factory()
+            # NO READER HELD ACROSS TICKS (#709). This opened one for the
+            # stream's life, as the sampler did before #673: a dataplane
+            # that restarted under an open stream left it reading the dead
+            # segment, 0 for ever, until the client subscribed again.
             state = read_state()
             # #555: from the newest log event the watcher has, onwards.
             log_seq = logwatch.last_seq() if logwatch is not None else 0
             while context.is_active():
                 now = time.time()
                 if req.interface_counters:
-                    batch = pb.InterfaceBatch(samples=[
-                        pb.InterfaceSample(name=s["name"],
-                                           counters=pb.InterfaceCounters(**s["counters"]))
-                        for s in interface_samples(stats, list(req.interfaces))])
-                    yield pb.TelemetryUpdate(at=ts(now), interfaces=batch)
+                    # A dataplane that is down or starting raises here: the
+                    # tick is skipped and the stream goes on, so a collector
+                    # that holds it open reads again when the dataplane is
+                    # back (#709). The first run of the fix ended the
+                    # stream with UNKNOWN at the kill instead.
+                    try:
+                        got = with_stats(stats_factory, lambda st: interface_samples(
+                            st, list(req.interfaces)))
+                    except Exception:  # noqa: BLE001 - a dataplane that is restarting
+                        got = None
+                    if got is not None:
+                        batch = pb.InterfaceBatch(samples=[
+                            pb.InterfaceSample(name=s["name"],
+                                               counters=pb.InterfaceCounters(**s["counters"]))
+                            for s in got])
+                        yield pb.TelemetryUpdate(at=ts(now), interfaces=batch)
                 if req.cgnat_totals:
-                    yield pb.TelemetryUpdate(at=ts(now),
-                                             cgnat=pb.CgnatTotals(**cgnat_totals(stats)[0]))
+                    try:
+                        tot = with_stats(stats_factory,
+                                         lambda st: cgnat_totals(st)[0])
+                    except Exception:  # noqa: BLE001 - a dataplane that is restarting
+                        tot = None
+                    if tot is not None:
+                        yield pb.TelemetryUpdate(at=ts(now),
+                                                 cgnat=pb.CgnatTotals(**tot))
                 if req.events:
                     after = read_state()
                     for e in state_events(state, after):
