@@ -716,13 +716,21 @@ def main(argv):
     root = ""
     if argv[:1] == ["--root"] and len(argv) > 1:
         root, argv = argv[1].rstrip("/"), argv[2:]
+    extra = {}
+    # `record --affects "dataplane routing" --cause operator host=asked ...`:
+    # the fields an "asked" carries, for a script that asks for a start on
+    # behalf of a request (prisma-hot-card, #708).
+    while argv[:1] == ["record"] and len(argv) > 3 and \
+            argv[1] in ("--affects", "--cause"):
+        extra[argv[1][2:]] = argv[2]
+        argv = argv[:1] + argv[3:]
     if len(argv) >= 4 and argv[0] == "record":
         source, severity, text = argv[1], argv[2], " ".join(argv[3:])
         kind = ""
         if "=" in source:
             source, kind = source.split("=", 1)
-        ev = make_event(source, severity, text, who="", origin="the box",
-                        kind=kind)
+        ev = make_event(source, severity, text, who="",
+                        origin="" if extra else "the box", kind=kind, **extra)
         why = event_error(ev)
         if why:
             print(f"events: {why}")
