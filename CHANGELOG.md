@@ -77,6 +77,13 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.161.0 - packet capture of one subscriber, and traffic by named prefix set
+
+### Added
+
+- **Traffic per named prefix set, for the content-share donut** ([#701](https://github.com/andrediashexa/hexarouting/issues/701)). The API client defines named sets of IPv4 and IPv6 prefixes (`SetPrefixSets`) and reads their counters (`ListPrefixSetCounters`); `show traffic by-set` in `prismash` prints, per set, the bytes down (the packet's source is in the set) and up (its destination is), with the share of each. Two nodes, `bpa-pfxset-in` and `bpa-pfxset-out`, count on the CGNAT interfaces' ip4 and ip6 arcs, before translation, only while a table is loaded: with no set loaded no packet goes through this work. The longest prefix wins, and what no set holds is `other`. Nothing is kept per subscriber and no flow record. The sets live in the dataplane's memory, so a dataplane restart loses them and whoever sent them sends them again. `lab/pfxset.sh` runs it on a dataplane and is red with the nodes off.
 - **Packet capture of one subscriber, for troubleshooting from prisma-web** ([#706](https://github.com/andrediashexa/hexarouting/issues/706)). `capture <A.B.C.D> [packets <n>] [seconds <n>] [port <n>] [proto udp|tcp|icmp] [file <path>]` in `prismash`, and `StartCapture`, `GetCapture`, `ListCaptures`, `StopCapture`, `DeleteCapture`, `StreamCapture` and `AnalyzeCapture` in `prisma.v1`. Measured first: the dataplane's own `pcap trace` captured nothing on the first production box's VLAN sub-interface, and on its parent interface filled 150,000 packets in 0.2 s at 390 kpps, so the filter is in the dataplane: two nodes (`bpa-capture-up` before the CGNAT, `bpa-capture-down` after it) on the inside interface, on the interface's arcs only while a capture runs, keeping the first 96 bytes (64 to 256) of the subscriber's own packets in a per-worker ring that drops, and counts, when full. A capture is an administrator's, one at a time on the box, at most 200,000 packets and 120 s, refused when the busiest worker is above 70% busy and stopped if it reaches it, ended by the dataplane itself at its deadline, deleted 15 minutes after it ends, and every start, stop and delete is in the log with who asked. The answer is the pcap (`LINKTYPE_RAW`) and a table per port - packets out and in, remotes, remote ports, and whether the first packet was inbound, which says whether a port the customer's router opened is one the CGNAT could keep. IPv4 only, on the CGNAT's inside interfaces; IPv6 is forwarded, not translated, and is another issue. `bpa.api` 0.24.0. `lab/capture.sh` runs it on a dataplane and is red when the capture is of an address that sends nothing.
 
 ### Fixed
