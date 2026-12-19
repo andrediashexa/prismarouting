@@ -1344,12 +1344,12 @@ bpa_show_quarantine_command_fn (vlib_main_t *vm, unformat_input_t *input,
    * box's main heap (#707): a queue that never emptied kept every entry it
    * ever held. "held" is entries, 24 bytes each.
    */
-  vlib_cli_output (vm, "%-8s %10s %10s %12s", "thread", "waiting", "held",
+  vlib_cli_output (vm, "%-8s %10s %10s %14s", "thread", "waiting", "held",
 		   "released-early");
   vec_foreach_index (i, bm->per_thread)
     {
       pt = vec_elt_at_index (bm->per_thread, i);
-      vlib_cli_output (vm, "%-8u %10u %10u %12llu", i,
+      vlib_cli_output (vm, "%-8u %10u %10u %14llu", i,
 		       vec_len (pt->quarantine) - pt->quarantine_head,
 		       vec_len (pt->quarantine),
 		       (unsigned long long) pt->n_quarantine_early);
