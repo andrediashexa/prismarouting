@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.160.4 - the dataplane no longer fills its heap with a queue it had already drained
+
+### Added
+
 - **`show bpa quarantine`** ([#707](https://github.com/andrediashexa/hexarouting/issues/707)): per worker, the ports waiting out their hold-down, how many entries the vector holding them has, and how many were released early. The second number is what filled the first production box's heap.
 
 ### Fixed
