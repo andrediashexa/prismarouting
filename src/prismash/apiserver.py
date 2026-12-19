@@ -1418,6 +1418,111 @@ def ipsec_pki_change(sh, args):
     return {"item": pki_item(row)}
 
 
+def prefix_sets_read(sh):
+    """ListPrefixSetCounters (#701): the counters and the screen drawn from
+    the same reading."""
+    import prefixsets
+    r = sh.prefix_sets_counters()
+    return {"rows": r, "text": "\n".join(prefixsets.render(r)) + "\n"}
+
+
+def prefix_sets_change(sh, a):
+    """
+    SetPrefixSets through the account's Shell (#701): {"sets", "prefixes"} or
+    {"error", "code"}, the code one of "denied", "invalid", "unavailable".
+    Administrators only: what is counted is what the box measures about its
+    subscribers' traffic. `sets` is [(name, [prefix, ...])]; an empty list
+    turns counting off.
+    """
+    import prefixsets
+    from prismash import CAP_ALL
+    if CAP_ALL not in getattr(sh, "caps", set()):
+        return {"error": "prefix sets are changed by administrators only",
+                "code": "denied"}
+    sets = a.get("sets") or []
+    if not sets:
+        ok, why = sh.prefix_sets_clear()
+        return {"sets": 0, "prefixes": 0} if ok else {
+            "error": why, "code": "unavailable"}
+    try:
+        _lines, n_sets, n = prefixsets.check(sets)
+    except ValueError as e:
+        return {"error": str(e), "code": "invalid"}
+    ok, why = sh.prefix_sets_push(sets)
+    if not ok:
+        return {"error": why, "code": "unavailable"}
+    return {"sets": n_sets, "prefixes": n}
+
+
+def prefix_sets_fields(r):
+    """ListPrefixSetCountersResponse's fields from prefixsets.rows()."""
+    # not a unit: nested in prefix_sets_fields(), which test_prefixsets.py calls.
+    def one(x):
+        return {k: x[k] for k in ("name", "prefixes", "bytes_in", "bytes_out",
+                                  "packets_in", "packets_out")}
+    return {"sets": [one(x) for x in r["sets"]], "other": one(r["other"]),
+            "loaded_at": r["loaded_at"], "scope": r["scope"],
+            "loaded": r["loaded"]}
+
+
+#: Where a capture's pcap is kept until it is deleted or 15 minutes old (#706).
+CAPTURE_DIR = os.environ.get("PRISMA_CAPTURES", "/run/prisma-routing/captures")
+
+
+def capture_status_name(code):
+    """The gRPC status name a refused capture carries (#706), by the Refused
+    kind capture.py gives it."""
+    return {"invalid": "INVALID_ARGUMENT", "busy": "FAILED_PRECONDITION",
+            "load": "FAILED_PRECONDITION", "missing": "NOT_FOUND",
+            "refused": "UNAVAILABLE", "denied": "PERMISSION_DENIED"
+            }.get(code, "UNKNOWN")
+
+
+def capture_info_fields(f):
+    """CaptureInfo's fields from capture.Capture.facts() (#706)."""
+    return {"id": f["id"], "state": f["state"], "why": f["why"],
+            "who": f["who"], "addresses": list(f["addresses"]),
+            "proto": f["proto"], "port": f["port"], "packets": f["packets"],
+            "dropped": f["dropped"], "snaplen": f["snaplen"],
+            "max_packets": f["max_packets"], "seconds": f["seconds"],
+            "started": int(f["started"]), "ended": int(f["ended"])}
+
+
+def capture_port_fields(r):
+    """CapturePort's fields from one row of capture.summarize() (#706)."""
+    import capture
+    return {"proto": r["proto"], "port": r["port"],
+            "packets_out": r["packets_out"], "packets_in": r["packets_in"],
+            "bytes_out": r["bytes_out"], "bytes_in": r["bytes_in"],
+            "remotes": r["remotes"], "remote_ports": list(r["remote_ports"]),
+            "first": r["first"],
+            "inbound_before_outbound_s": r["inbound_before_outbound_s"],
+            "reading": capture.reading(r)}
+
+
+def capture_chunks(data, size=65536):
+    """(offset, bytes, last) for a pcap sent in pieces; an empty file is one
+    empty last piece, so a client always sees the end (#706)."""
+    size = size or 65536
+    if not data:
+        yield 0, b"", True
+        return
+    for o in range(0, len(data), size):
+        yield o, data[o:o + size], o + size >= len(data)
+
+
+def capture_loop(manager, stop, every=0.25):
+    """The drain (#706): while the process lives, the manager reads what the
+    dataplane's rings hold and ends what has ended. The dataplane ends a capture
+    at its deadline by itself, so a stalled loop leaves nothing running."""
+    while not stop.is_set():
+        try:
+            manager.tick()
+        except Exception as e:  # noqa: BLE001 - the loop must outlive one bad read
+            print(f"apiserver: capture tick: {e}", flush=True)
+        stop.wait(every)
+
+
 def pki_code(grpc, got):
     """The status a refused PKI change carries: PERMISSION_DENIED for the
     role, INVALID_ARGUMENT for what was sent."""
@@ -1517,6 +1622,8 @@ READERS = {
     "tuning_advice": lambda sh, a: tuning_advice_read(sh, a or {}),
     # `show system load` over a window (#671).
     "system_load": lambda sh, a: system_load_read(sh, a),
+    "prefix_sets": lambda sh, a: prefix_sets_read(sh),
+    "prefix_sets_change": lambda sh, a: prefix_sets_change(sh, a),
     # `show schedule` (#666).
     "schedule": lambda sh, a: facts_screen(sh, sh.schedule_facts,
                                            sh.show_schedule),
@@ -4017,6 +4124,12 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
     meter = meter if meter is not None else BusyMeter()
     cpus = cpus if cpus is not None else CpuUsage()
     permit_root = permit_root if permit_root is not None else PermitRoot()
+    import capture as capture_mod
+    import vppapi as vppapi_mod
+    captures = capture_mod.Manager(
+        vppapi_mod.client().call,
+        lambda: meter.busy(), CAPTURE_DIR,
+        audit=lambda line: print(f"apiserver: {line}", flush=True))
 
     # not a unit: a closure of build(), driven by lab/api-grpc.sh;
     # admission_refusal() is the decision, and test_apiserver.py's.
@@ -4832,6 +4945,101 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                     getattr(out, kind).when.CopyFrom(ts(when))
             return out
 
+        # not a unit: an rpc, driven by lab/pfxset.sh; prefix_sets_read() and
+        # prefix_sets_fields() are what it does, and are tested.
+        def ListPrefixSetCounters(self, req, context):
+            got = self._ask(context, "prefix_sets")
+            f = prefix_sets_fields(got["rows"])
+            return pb.ListPrefixSetCountersResponse(
+                sets=[pb.PrefixSetCounters(**x) for x in f.pop("sets")],
+                other=pb.PrefixSetCounters(**f.pop("other")),
+                text=got["text"], **f)
+
+        # not a unit: an rpc, driven by lab/pfxset.sh; prefix_sets_change() is
+        # what it does, and is tested.
+        def SetPrefixSets(self, req, context):
+            got = self._ask(context, "prefix_sets_change",
+                            {"sets": [(s.name, list(s.prefixes))
+                                      for s in req.sets]})
+            if got.get("error"):
+                context.abort({"denied": grpc.StatusCode.PERMISSION_DENIED,
+                               "invalid": grpc.StatusCode.INVALID_ARGUMENT,
+                               }.get(got["code"], grpc.StatusCode.UNAVAILABLE),
+                              got["error"])
+            return pb.SetPrefixSetsResponse(sets=got["sets"],
+                                            prefixes=got["prefixes"])
+
+        # not a unit: the capture rpcs need a gRPC context and a session; what
+        # they decide is capture.py's and the capture_* helpers above, tested.
+        def _capture_guard(self, context):
+            """Administrators only: a capture is an access to a customer."""
+            who = account(context)
+            if not sessions.ops_worker(who).ask("whoami").get("can_configure"):
+                context.abort(grpc.StatusCode.PERMISSION_DENIED,
+                              "a capture is an administrator's: it reads a "
+                              "customer's traffic")
+            return who
+
+        # not a unit: a capture rpc, see _capture_guard.
+        def _capture_run(self, context, fn):
+            try:
+                return fn()
+            except capture_mod.Refused as e:
+                context.abort(getattr(grpc.StatusCode,
+                                      capture_status_name(e.code)), str(e))
+
+        # not a unit: a capture rpc, see _capture_guard.
+        def StartCapture(self, req, context):
+            who = self._capture_guard(context)
+            f = self._capture_run(context, lambda: captures.start(
+                {"addresses": list(req.addresses), "proto": req.proto,
+                 "port": req.port, "packets": req.packets,
+                 "seconds": req.seconds, "snaplen": req.snaplen}, who))
+            return pb.CaptureInfo(**capture_info_fields(f))
+
+        # not a unit: a capture rpc, see _capture_guard.
+        def GetCapture(self, req, context):
+            self._capture_guard(context)
+            return pb.CaptureInfo(**capture_info_fields(
+                self._capture_run(context, lambda: captures.get(req.id))))
+
+        # not a unit: a capture rpc, see _capture_guard.
+        def ListCaptures(self, req, context):
+            self._capture_guard(context)
+            return pb.ListCapturesResponse(captures=[
+                pb.CaptureInfo(**capture_info_fields(f))
+                for f in captures.list()])
+
+        # not a unit: a capture rpc, see _capture_guard.
+        def StopCapture(self, req, context):
+            who = self._capture_guard(context)
+            return pb.CaptureInfo(**capture_info_fields(
+                self._capture_run(context,
+                                  lambda: captures.stop(who, req.id))))
+
+        # not a unit: a capture rpc, see _capture_guard.
+        def DeleteCapture(self, req, context):
+            who = self._capture_guard(context)
+            self._capture_run(context, lambda: captures.delete(req.id, who))
+            return pb.DeleteCaptureResponse()
+
+        # not a unit: a capture rpc, see _capture_guard.
+        def StreamCapture(self, req, context):
+            self._capture_guard(context)
+            data = self._capture_run(context, lambda: captures.pcap_bytes(req.id))
+            for off, piece, last in capture_chunks(data, req.chunk_bytes):
+                yield pb.CaptureChunk(data=piece, offset=off, last=last)
+
+        # not a unit: a capture rpc, see _capture_guard.
+        def AnalyzeCapture(self, req, context):
+            self._capture_guard(context)
+            a = self._capture_run(context, lambda: captures.analyze(req.id))
+            return pb.CaptureAnalysis(
+                capture=pb.CaptureInfo(**capture_info_fields(a["facts"])),
+                ports=[pb.CapturePort(**capture_port_fields(r))
+                       for r in a["rows"]],
+                text="\n".join(capture_mod.render(a)) + "\n")
+
         # not a unit: an rpc, driven by lab/api-grpc.sh; system_load_read()
         # and system_load_fields() are what it does, and are tested.
         def GetSystemLoad(self, req, context):
@@ -5487,6 +5695,7 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
             return progress_pb(pb, last, started=log["started"], output=log["text"])
 
     servicers = [Config(), Operational(), Telemetry(), Routes(), Session(), System()]
+    servicers[1].captures = captures
     if health is not None:
         servicers.append(health_servicer(stats_factory, health[0], health[1], grpc,
                                          logwatch))
@@ -5680,6 +5889,8 @@ def main(argv):
     # found with two listeners on 128.0.0.2:50051 after restarts. Without it
     # a second server is refused at the bind and exits, and the one answering
     # is the one that started first.
+    threading.Thread(target=capture_loop, args=(ops.captures, stop),
+                     daemon=True).start()
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=16),
                          options=(("grpc.so_reuseport", 0),))
     rpc.add_ConfigServiceServicer_to_server(cfg, server)

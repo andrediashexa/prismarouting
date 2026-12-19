@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1068 |
+| typed | 1070 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -128,6 +128,7 @@ screen as text, for a console.
 | `ping <host>` | typed | OperationalService.Ping (a stream) | every account | a reply per message, then the summary |
 | `traceroute <host>` | typed | OperationalService.Traceroute (a stream) | every account | a hop per message |
 | `mtr <host>` | typed | OperationalService.Mtr (a stream) | every account | the report's hops, at the end of the run |
+| `capture <A.B.C.D> [packets <n>] [seconds <n>] [port <n>] [proto udp\|tcp\|icmp] [file <path>]` | typed | OperationalService.StartCapture, then AnalyzeCapture and StreamCapture | every account | #706; administrators only; the console blocks until it ends, the API returns an id and is polled |
 | `monitor interface interval <seconds>` | typed | TelemetryService.Subscribe | every account | interface counters as a stream; GetHistory for the past day |
 | `monitor interface <interface>` | typed | TelemetryService.Subscribe | every account | interface counters as a stream; GetHistory for the past day |
 | `monitor log [last <n>] [since <time>] [severity <level>] [source <name>] [kind <kind>] [seconds <n>]` | typed | OperationalService.WatchEvents (a stream) | every account | a BoxEvent each as it is recorded, ListEvents' filters; `last` or `since` what is sent first (#588 phase 3) |
@@ -201,6 +202,7 @@ screen as text, for a console.
 | `show tunnel <tunnel>` | typed | OperationalService.ListTunnels | every account | #626 |
 | `show dhcp client <interface>` | typed | OperationalService.ListInterfaces | every account | Interface.dhcp, the lease (#631) |
 | `show quality` | typed | OperationalService.ListTunnels | every account | #630 |
+| `show traffic by-set` | typed | OperationalService.ListPrefixSetCounters | every account | #701; the sets are pushed with SetPrefixSets, which has no VTY twin |
 | `show traffic-steering` | typed | OperationalService.ListSteeringRules | every account | #642 |
 | `show ipsec pki` | typed | OperationalService.ListIpsecPki | every account | never a key (#628) |
 | `show schedule` | typed | OperationalService.GetSchedule | every account | the commit and the reboot the box will carry out, and when (#666) |

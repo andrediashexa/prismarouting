@@ -988,6 +988,149 @@ vl_api_bpa_pool_dump_t_handler (vl_api_bpa_pool_dump_t *mp)
 }
 
 /* not a unit: a binary API message handler, VPP's machinery on both sides.
+ * The prefix sets traffic is counted against (#701): the file is read by
+ * bpa_pfxset_load(), which refuses it whole and names the line; driven on a
+ * box by lab/pfxset.sh. */
+static void
+vl_api_bpa_pfxset_load_t_handler (vl_api_bpa_pfxset_load_t *mp)
+{
+  vl_api_bpa_pfxset_load_reply_t *rmp;
+  clib_error_t *e;
+  char path[256];
+  int rv = 0;
+
+  snprintf (path, sizeof (path), "%s", (const char *) mp->path);
+  e = bpa_pfxset_load (path);
+  if (e)
+    {
+      vlib_log_err (bpa_main.log_class, "prefix sets: %U", format_clib_error,
+		    e);
+      clib_error_free (e);
+      rv = VNET_API_ERROR_INVALID_VALUE;
+    }
+  REPLY_MACRO (VL_API_BPA_PFXSET_LOAD_REPLY);
+}
+
+/* not a unit: binary API message handlers, VPP's machinery on both sides. The
+ * capture of one subscriber (#706): what they refuse is bpa_capture_start()'s,
+ * driven on a box by lab/capture.sh. */
+static void
+vl_api_bpa_capture_start_t_handler (vl_api_bpa_capture_start_t *mp)
+{
+  vl_api_bpa_capture_start_reply_t *rmp;
+  bpa_cap_filter_t f;
+  clib_error_t *e;
+  u32 id = 0, i;
+  int rv = 0;
+
+  clib_memset (&f, 0, sizeof (f));
+  f.n_addr = clib_net_to_host_u32 (mp->n_addr);
+  for (i = 0; i < f.n_addr && i < BPA_CAP_MAX_ADDR; i++)
+    f.addr[i] = clib_net_to_host_u32 (mp->addr[i]);
+  f.proto = mp->proto;
+  f.port = clib_net_to_host_u16 (mp->port);
+  e = bpa_capture_start (&f, clib_net_to_host_u32 (mp->snaplen),
+			 clib_net_to_host_u32 (mp->max_packets),
+			 clib_net_to_host_u32 (mp->seconds), &id);
+  if (e)
+    {
+      vlib_log_err (bpa_main.log_class, "capture: %U", format_clib_error, e);
+      clib_error_free (e);
+      rv = VNET_API_ERROR_INVALID_VALUE;
+    }
+  REPLY_MACRO2 (VL_API_BPA_CAPTURE_START_REPLY,
+		({ rmp->id = clib_host_to_net_u32 (id); }));
+}
+
+/* not a unit: needs VPP (the API message, the rings and the graph); lab/capture.sh
+   drives it and bpa_capture.h holds what it decides. */
+static void
+vl_api_bpa_capture_stop_t_handler (vl_api_bpa_capture_stop_t *mp)
+{
+  vl_api_bpa_capture_stop_reply_t *rmp;
+  int rv = bpa_capture_stop () ? VNET_API_ERROR_NO_SUCH_ENTRY : 0;
+
+  REPLY_MACRO (VL_API_BPA_CAPTURE_STOP_REPLY);
+}
+
+/* not a unit: needs VPP (the API message, the rings and the graph); lab/capture.sh
+   drives it and bpa_capture.h holds what it decides. */
+static void
+vl_api_bpa_capture_status_t_handler (vl_api_bpa_capture_status_t *mp)
+{
+  vl_api_bpa_capture_status_reply_t *rmp;
+  u8 active;
+  u32 id, kept, left;
+  u64 dropped;
+  int rv = 0;
+
+  bpa_capture_status (&active, &id, &kept, &dropped, &left);
+  REPLY_MACRO2 (VL_API_BPA_CAPTURE_STATUS_REPLY, ({
+		  rmp->active = active;
+		  rmp->id = clib_host_to_net_u32 (id);
+		  rmp->kept = clib_host_to_net_u32 (kept);
+		  rmp->dropped = clib_host_to_net_u64 (dropped);
+		  rmp->left_ms = clib_host_to_net_u32 (left);
+		}));
+}
+
+/* not a unit: needs VPP (the API message, the rings and the graph); lab/capture.sh
+   drives it and bpa_capture.h holds what it decides. */
+static void
+vl_api_bpa_capture_read_t_handler (vl_api_bpa_capture_read_t *mp)
+{
+  vl_api_bpa_capture_read_reply_t *rmp;
+  u32 want = clib_net_to_host_u32 (mp->max_bytes), n;
+  u8 done = 0, *buf;
+  int rv = 0;
+
+  if (want > 60000)
+    want = 60000;
+  buf = clib_mem_alloc (want ? want : 1);
+  n = bpa_capture_read (buf, want, &done);
+  REPLY_MACRO3 (VL_API_BPA_CAPTURE_READ_REPLY, n, ({
+		  rmp->done = done;
+		  rmp->n_bytes = clib_host_to_net_u32 (n);
+		  clib_memcpy (rmp->data, buf, n);
+		}));
+  clib_mem_free (buf);
+}
+
+/* not a unit: a binary API message handler, VPP's machinery on both sides.
+ * One details message for each set and one for the traffic in none. */
+static void
+vl_api_bpa_pfxset_dump_t_handler (vl_api_bpa_pfxset_dump_t *mp)
+{
+  vl_api_registration_t *reg;
+  u32 n = bpa_pfxset_n_sets (), i;
+
+  reg = vl_api_client_index_to_registration (mp->client_index);
+  if (!reg)
+    return;
+  for (i = 0; n && i <= n; i++)
+    {
+      vl_api_bpa_pfxset_details_t *d;
+      vlib_counter_t in, out;
+
+      bpa_pfxset_read (i, &in, &out);
+      d = vl_msg_api_alloc (sizeof (*d));
+      clib_memset (d, 0, sizeof (*d));
+      d->_vl_msg_id = ntohs (VL_API_BPA_PFXSET_DETAILS + bpa_main.msg_id_base);
+      d->context = mp->context;
+      clib_strncpy ((char *) d->name, bpa_pfxset_name (i), sizeof (d->name) - 1);
+      d->is_other = i == n;
+      d->is_loaded = 1;
+      d->n_prefixes = clib_host_to_net_u32 (bpa_pfxset_prefixes (i));
+      d->bytes_in = clib_host_to_net_u64 (in.bytes);
+      d->bytes_out = clib_host_to_net_u64 (out.bytes);
+      d->packets_in = clib_host_to_net_u64 (in.packets);
+      d->packets_out = clib_host_to_net_u64 (out.packets);
+      d->loaded_at = clib_host_to_net_u64 ((u64) bpa_pfxset_loaded_at ());
+      vl_api_send_msg (reg, (u8 *) d);
+    }
+}
+
+/* not a unit: a binary API message handler, VPP's machinery on both sides.
  * A WAN set to dial by PPPoE (#643): the session's interface made or
  * removed, bpa_pppoe_client_add_del(); the VTY's commit sends it, driven on
  * a box by lab/pppoe-client.sh. */
@@ -1107,6 +1250,22 @@ bpa_api_hookup (vlib_main_t *vm)
    */
   vl_api_set_msg_thread_safe (vlibapi_get_main (),
 			      bpa_main.msg_id_base + VL_API_BPA_POOL_ADD_DEL,
+			      1);
+  /* The prefix-set load parses a file of tens of thousands of lines and
+   * builds a table: all of it outside any barrier, which bpa_pfxset_load()
+   * takes itself around the swap alone (#701). Under the dispatcher's
+   * barrier the workers would stop for the whole parse. */
+  vl_api_set_msg_thread_safe (vlibapi_get_main (),
+			      bpa_main.msg_id_base + VL_API_BPA_PFXSET_LOAD,
+			      1);
+  /* The drain runs a few hundred times a second while a capture does: under
+   * the dispatcher's barrier each one would stop every worker. The rings are
+   * one writer and one reader, so the read needs none (#706). */
+  vl_api_set_msg_thread_safe (vlibapi_get_main (),
+			      bpa_main.msg_id_base + VL_API_BPA_CAPTURE_READ,
+			      1);
+  vl_api_set_msg_thread_safe (vlibapi_get_main (),
+			      bpa_main.msg_id_base + VL_API_BPA_CAPTURE_STATUS,
 			      1);
   return 0;
 }

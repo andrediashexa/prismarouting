@@ -14,6 +14,7 @@
 #include "bpa_local.h"
 #include "bpa_pool.h"
 #include "bpa_workers.h"
+#include "bpa_capture.h"
 #include "bpa_ports.h"
 #include "bpa_session.h"
 #include "bpa_auto_mss.h"
@@ -466,6 +467,23 @@ void bpa_auto_mss_interface_update (u32 sw_if_index);
  * the toggle is only the first of the things an attach has to do, and the
  * rest of them are silent when they are missing (#183).
  */
+/* Traffic counted per named prefix set (#701), bpa_pfxset.c. */
+void bpa_pfxset_interface_update (u32 sw_if_index, int is_inside, int enable);
+/* The capture of one subscriber (#706), bpa_capture.c. */
+void bpa_capture_interface_update (u32 sw_if_index, int is_inside, int enable);
+clib_error_t *bpa_capture_start (const bpa_cap_filter_t *f, u32 snaplen,
+				 u32 max_packets, u32 seconds, u32 *id);
+int bpa_capture_stop (void);
+void bpa_capture_status (u8 *active, u32 *id, u32 *kept, u64 *dropped,
+			 u32 *left_ms);
+u32 bpa_capture_read (u8 *out, u32 max_bytes, u8 *done);
+clib_error_t *bpa_pfxset_load (const char *path);
+void bpa_pfxset_read (u32 idx, vlib_counter_t *in, vlib_counter_t *out);
+u32 bpa_pfxset_n_sets (void);
+const char *bpa_pfxset_name (u32 idx);
+u32 bpa_pfxset_prefixes (u32 idx);
+f64 bpa_pfxset_loaded_at (void);
+
 int bpa_interface_feature_enable_disable (u32 sw_if_index, int is_inside,
 					  int enable);
 /*

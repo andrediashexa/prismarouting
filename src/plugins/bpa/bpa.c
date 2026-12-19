@@ -1131,6 +1131,9 @@ bpa_interface_feature_enable_disable (u32 sw_if_index, int is_inside,
    * THIS interface and not all of them: see bpa_auto_mss.h for why that
    * distinction is the difference between an attach and 83 seconds of them. */
   bpa_auto_mss_interface_update (sw_if_index);
+  /* The counting node by prefix set (#701), while a set is loaded. */
+  bpa_pfxset_interface_update (sw_if_index, is_inside, enable);
+  bpa_capture_interface_update (sw_if_index, is_inside, enable);
   /* Its IPv6 half, while a NAT64 pool exists (#485) - for THIS interface,
    * for the same reason as the line above: the walk over the box that used
    * to sit here was #287's quadratic again (#597). */
