@@ -79,7 +79,14 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.160.6 - the API follows a restarted dataplane
+
+### Added
+
+### Fixed
+
 - **A traffic stream held open across a dataplane restart no longer reads the dead dataplane for ever** ([#709](https://github.com/andrediashexa/hexarouting/issues/709)). `TelemetryService.Subscribe` kept one statistics reader for the life of the stream - what #673 fixed in the history only - so a collector such as prisma-web that held it open read the old counters after the dataplane restarted (the first production box, 2026-12-19 06:12, and 12-17 before it) until it subscribed again. A reader per tick now, and a tick the dataplane cannot answer is skipped rather than ending the stream. New `lab/api-restart.sh` kills the dataplane under a running API and reads every `Get`/`List` and an open stream before and after: pg0 read 0 for 37 s with 4,000 packets/s arriving before the fix, and 41 changes in 20 s after.
+
 ## 0.160.5 - a restart's second start is no longer logged as unexpected
 
 ### Added
