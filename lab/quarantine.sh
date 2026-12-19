@@ -66,7 +66,7 @@ vppctl packet-generator enable >/dev/null
 t=0; HELD_MAX=0; WAIT_MAX=0
 while [ "$t" -lt "$SECS" ]; do
   sleep 2; t=$((t+2))
-  [ "$t" -eq 10 ] && echo "  sessions at 10 s: $(vppctl show bpa session | tail -1)"
+  [ "$t" -eq 10 ] && echo "  sessions at 10 s: $(vppctl show bpa session | tail -1 | tr -d '\r')"
   H=$(held); W=$(waiting)
   [ "$H" -gt "$HELD_MAX" ] && HELD_MAX=$H
   [ "$W" -gt "$WAIT_MAX" ] && WAIT_MAX=$W
@@ -81,6 +81,8 @@ echo "=========== checks ==========="
 fails=0
 ck() { if [ "$2" = "$3" ]; then echo "  [ ok ] $1"; else echo "  [FAIL] $1 (got '$2', want '$3')"; fails=$((fails+1)); fi; }
 ck "the queue held ports the whole run (it did not just empty)" "$([ "$WAIT_MAX" -gt 1000 ] && echo yes || echo no)" yes
+ck "the screen names its columns: waiting, held and released-early" \
+   "$(vppctl show bpa quarantine | tr -d '\r' | grep -c 'waiting .*held .*released-early')" 1
 ck "the vector stays within twice what waits plus 4096" \
    "$([ "$HELD_MAX" -le $(( 2 * WAIT_MAX + 4096 )) ] && echo yes || echo no)" yes
 echo
