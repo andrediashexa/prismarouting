@@ -250,7 +250,15 @@ called "start prisma-routing-containers.service" && called "start prisma-routing
   && ! said "nothing was changed" \
   && ok "the containers and the configuration are started again" \
   || bad "a stop that failed on a dataplane going down (rc=$RC): $(cat "$S/calls")"
-rm -f "$S/nostop"
+recorded '"affects":"dataplane routing","cause":"operator".*"kind":"asked"' \
+  && ok "and its own start is asked for in the record, so it is not read as unexpected (#708)" \
+  || bad "no asked event before the second start: $(cat "$S/events.log" 2>&1)"
+rm -f "$S/nostop" "$S/events.log"
+fresh; HC add eth9 >/dev/null; : > "$S/calls"
+OUT=$(HC restart-dataplane); RC=$?
+! recorded '"kind":"asked"' \
+  && ok "a restart whose stop reported success asks for nothing: the host's VTY did" \
+  || bad "an asked event from a clean restart: $(cat "$S/events.log" 2>&1)"
 fresh; : > "$S/calls"; touch "$S/apisocket"
 OUT=$(HC restart-dataplane); RC=$?
 called "reset-failed prisma-routing-api-proxy.socket" \
