@@ -29,6 +29,7 @@ test: vectors $(BUILD)/test_bpa $(BUILD)/test_bpa_ports $(BUILD)/test_bpa_rtsp \
       $(BUILD)/test_bpa_rate \
       $(BUILD)/test_bpa_keys $(BUILD)/test_bpa_nat64 \
       $(BUILD)/test_bpa_subblock \
+      $(BUILD)/test_bpa_quarantine \
       $(BUILD)/test_bpa_workers \
       $(BUILD)/test_bpa_local \
       $(BUILD)/test_bpa_frame $(BUILD)/test_bpa_exhaust \
@@ -83,6 +84,12 @@ $(BUILD)/test_bpa_nat64: test/test_bpa_nat64.c \
                    test/bpa_shim.h test/bpa_vec_shim.h test/bpa_nat64_vectors.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_nat64.c
+
+# The hold-down queue's compaction (#707): bpa_quarantine.h.
+$(BUILD)/test_bpa_quarantine: test/test_bpa_quarantine.c \
+                   src/plugins/bpa/bpa_quarantine.h test/bpa_shim.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_quarantine.c
 
 # A subscriber's blocks (#472): bpa_subblock.h.
 $(BUILD)/test_bpa_subblock: test/test_bpa_subblock.c \
