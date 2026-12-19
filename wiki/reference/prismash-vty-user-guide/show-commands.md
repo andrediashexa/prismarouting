@@ -663,6 +663,35 @@ traffic by set (CGNAT interfaces, counted before translation)
 
 The counters only grow from the moment the sets were loaded; the rates and the windows (1 h, 24 h, 7 days) are the reader's. What the box does **not** keep: nothing per subscriber, no flow record. The sets live in the dataplane's memory: a dataplane restart loses them and whoever sent them must send them again. With no set loaded the box says `no prefix sets loaded` and no packet goes through this work.
 
+### `capture`
+
+Captures **one subscriber's packets** for seconds to minutes, to see what a customer's traffic really does (for example, whether a game's port is one the CGNAT can keep). `capture <A.B.C.D> [packets <n>] [seconds <n>] [port <n>] [proto udp|tcp|icmp] [snaplen <n>] [file <path>]`: the address is the subscriber's **inside** address, a host and never a network. It is also in the API (`StartCapture`, `GetCapture`, `StreamCapture`, `AnalyzeCapture`) for prisma-web.
+
+```
+prisma> capture 100.64.0.5 seconds 30
+capture 1: running
+  subscriber  100.64.0.5
+  packets     0 kept of at most 20000, 0 dropped by a full ring
+  keeps       the first 96 bytes of each packet, no more
+  asked by    ana
+  capturing; Ctrl-C ends it early
+capture 1: ended (its bounds were reached)
+  subscriber  100.64.0.5
+  packets     9 kept of at most 20000, 0 dropped by a full ring
+  keeps       the first 96 bytes of each packet, no more
+  asked by    ana
+
+  port         out     in  remotes  remote ports     reading
+  udp/3074       6      3        1  30000            both-ways
+
+  both-ways: it sends from the port and receives on it; inbound-first:
+  the remote reached it before it sent; receive-only / send-only: one way.
+```
+
+Each packet is kept on **both** sides of the CGNAT: the upload before it rewrites the address, the download after, so what you read is what the customer's own machine sees. It ends at the number of packets (200,000 at most), at the seconds (120 at most) or with Ctrl-C, and prints one row per port: packets out and in, how many remotes, their ports, and a **reading** - `both-ways`, `inbound-first` (the remote reached the port before the customer sent from it), `receive-only` or `send-only`. With `file <path>` it writes the pcap (`tcpdump -r`, Wireshark; mode 600).
+
+What it does **not** do, deliberately: it keeps **headers and the first 96 bytes** of each packet (up to 256 with `snaplen`), never the rest of the content; it is for **administrators** only and every start, stop and delete is in the box's log with who asked; **one capture at a time**; it is refused, or stopped, if the busiest worker is above 70% busy; and the dataplane ends it at its deadline even if the control plane has died. It captures IPv4 only (IPv6 is forwarded, not translated), and asking by public address and port or by customer name is not in it.
+
 ## What happened on the box: `show log`
 
 A single record, for the whole box, written by whoever acts — the VTY, the API, the host — and never copied from the journal. That is why the routine lines that fill the journal (`door: uid 1000: hostname -> 0` every 2 s, the `commit confirmed` timer that has nothing to do) do not appear here. It lives in `/var/log/prisma-routing/events.log`, on the records volume: it survives reboot and upgrade, and has a limited size (two 256 KiB files, the oldest goes).
