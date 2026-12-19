@@ -317,6 +317,12 @@ restart_dataplane() {
     fi
     say "the stop did not report success and the dataplane is down;"
     say "    it is started again"
+    # THE SECOND START IS THIS RESTART'S TOO (#708). systemd cancelled the
+    # containers' stop and brought the dataplane back once before this
+    # script's own start, which the record gave the one "asked" the restart
+    # wrote; without its own the start below read "unexpected". Written
+    # before that start, and after the first one.
+    started_again=1
   fi
   # EVERY CLAIMED CARD BACK TO ITS KERNEL DRIVER, as at boot, before the tuner
   # runs. The tuner sees only the cards Linux holds: measured on a KVM guest,
@@ -364,6 +370,11 @@ restart_dataplane() {
   rm -f "$RESTART_CARDS"
   # Started whatever the tuner said: a box whose tuner failed still has the
   # startup.conf it had, and a dataplane on it beats none.
+  if [ -n "${started_again:-}" ]; then
+    python3 "$EVENTS_PY" record --affects "dataplane routing" --cause operator \
+      host=asked notice "system dataplane restart, started again after its stop was cancelled" \
+      >/dev/null 2>&1 || true
+  fi
   $SYSTEMCTL start "$dp" || { rc=1; why="${why:+$why; }the dataplane did not start"; }
   # PartOf stopped it with the containers and nothing starts it again: it is
   # what replays the saved configuration onto the dataplane.

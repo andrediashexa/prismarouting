@@ -22,6 +22,7 @@
 .build/test_bpa_keys
 .build/test_bpa_nat64
 .build/test_bpa_subblock
+.build/test_bpa_quarantine
 .build/test_bpa_workers
 .build/test_bpa_local
 .build/test_bpa_frame
