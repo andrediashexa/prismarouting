@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.161.2 - make -j test works on a clean tree
+
+### Added
+
+### Fixed
+
 - **`make -j test` works on a clean tree** ([#691](https://github.com/andrediashexa/hexarouting/issues/691)). `vectors` was a phony target with no outputs, so the harness rules named `test/bpa_vectors.h`, `bpa_nat64_vectors.h` and `bpa_dyn_vectors.h` as prerequisites that no rule produced, and `make -j16 test` stopped at once with "No rule to make target 'test/bpa_vectors.h'". It was hidden because `make test` is run without `-j`, where `vectors` goes first, and because every tree it ran in already had the headers. The three headers are now targets, each with the generator that writes it, and `vectors` depends on them. `test/test_make_vectors_under_j.sh` asks make for the whole graph on a copy of the tracked files with no header, and is red on the previous Makefile with that message.
 
 ## 0.161.1 - a TCP segment shorter than its header is refused, not read past its end
