@@ -204,6 +204,48 @@ last_option_byte_against_a_guard_page (void)
   munmap (region, 2 * (size_t) pagesz);
 }
 
+/*
+ * #690: a segment that is only the ports, 8 bytes, ending at the seam. The
+ * clamp read the data offset (byte 12) through tcp_header_bytes() BEFORE it
+ * compared anything with `end`, so a short segment read past the packet:
+ * AddressSanitizer saw it, nothing else did, because the byte after sits in
+ * the same 2,048-byte buffer. Against an unmapped page it is a SIGSEGV.
+ */
+static void
+a_segment_of_the_ports_alone_against_a_guard_page (void)
+{
+  long pagesz = sysconf (_SC_PAGESIZE);
+  u8 *region, *seg;
+  unsigned n;
+
+  region = mmap (0, 2 * (size_t) pagesz, PROT_READ | PROT_WRITE,
+		 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (region == MAP_FAILED
+      || mprotect (region + pagesz, (size_t) pagesz, PROT_NONE))
+    {
+      printf ("  FAIL: could not place a guard page\n");
+      failures++;
+      return;
+    }
+
+  printf ("  a TCP segment of 8 to 19 bytes, against a guard page\n");
+  {
+    static const unsigned lens[] = { 8, 12, 13, 19 };
+    unsigned i;
+
+    for (i = 0; i < sizeof (lens) / sizeof (lens[0]); i++)
+      {
+	n = lens[i];
+	seg = region + pagesz - n;
+	memset (seg, 0x50, n);
+	CHECK (bpa_tcp_mss_clamp ((tcp_header_t *) seg, region + pagesz, 1400)
+		 == 0,
+	       "a %u-byte TCP segment was clamped, or read past its end", n);
+      }
+  }
+  munmap (region, 2 * (size_t) pagesz);
+}
+
 int
 main (void)
 {
@@ -331,6 +373,7 @@ main (void)
        BPA_MSS_MIN, 2);
 
   last_option_byte_against_a_guard_page ();
+  a_segment_of_the_ports_alone_against_a_guard_page ();
 
   return bpa_test_verdict (checks, failures);
 }

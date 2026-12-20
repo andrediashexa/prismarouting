@@ -74,7 +74,14 @@ static_always_inline int
 bpa_tcp_mss_clamp (tcp_header_t *tcp, const u8 *end, u16 mss)
 {
   u8 *opt = (u8 *) (tcp + 1);
-  u8 *opt_end = (u8 *) tcp + tcp_header_bytes (tcp);
+  u8 *opt_end;
+
+  /* The data offset is byte 12: read it only when the 20 fixed bytes are in
+   * the packet. It was read first and compared with `end` after, so a segment
+   * of the ports alone read past the packet (#690). */
+  if (PREDICT_FALSE (opt > end))
+    return 0;
+  opt_end = (u8 *) tcp + tcp_header_bytes (tcp);
 
   if (PREDICT_FALSE (opt_end > end || opt_end < opt))
     return 0;
