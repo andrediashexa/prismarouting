@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **The repository no longer names the first production customer** ([#710](https://github.com/andrediashexa/hexarouting/issues/710)). Its trade name, AS number, management network and public ranges were in tests, labs, documents and one wiki page, and `appliance/build-iso.sh` copies `docs/` into the medium, so they shipped in every ISO. They are replaced by values of the same shape that name nobody: an AS number from RFC 6996's private 4-byte range, another private /16 for the management network, the benchmarking block (RFC 2544) for the public ranges, and "the first production box" for the name. `test/test_no_customer_values.py` keeps it so and holds SHA-256 of what it looks for, not the values. The released sections of this file are not edited, which the release gate forbids, so the earlier entries still carry some of them.
+
 ## 0.161.2 - make -j test works on a clean tree
 
 ### Added

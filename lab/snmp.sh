@@ -536,7 +536,7 @@ expect "the VTY prints the same free blocks and ports ($VTYFREE)" \
   test "$VTYFREE" = "$BFREE/$PFREE"
 # This pool is deterministic: it derives its blocks, has no slice to run out
 # of, and so no row in the worker column; a dynamic pool's rows are what
-# test/test_snmp_agent.py reads against the Navix box's figures.
+# test/test_snmp_agent.py reads against the first production box's figures.
 expect "a deterministic pool has no slice, so no worker has blocks free" \
   sh -c "printf '%s\\n' \"$WBFREE\" | grep -qE '^[0-9]+$' && exit 1 || exit 0"
 expect "the running dataplane's build is named ($BUILD)" \

@@ -61,11 +61,11 @@ def narrow(text):
 ADDRS = (
     "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever "
     "preferred_lft forever\n"
-    "2: ens18    inet 10.34.200.166/24 brd 10.34.200.255 scope global "
+    "2: ens18    inet 10.234.200.166/24 brd 10.234.200.255 scope global "
     "ens18\\       valid_lft forever preferred_lft forever\n"
-    "2: ens18    inet 10.34.201.1/24 brd 10.34.201.255 scope global "
+    "2: ens18    inet 10.234.201.1/24 brd 10.234.201.255 scope global "
     "secondary ens18\\       valid_lft forever preferred_lft forever\n"
-    "2: ens18    inet 10.34.202.9/24 brd 10.34.202.255 scope global dynamic "
+    "2: ens18    inet 10.234.202.9/24 brd 10.234.202.255 scope global dynamic "
     "ens18\\       valid_lft 3500sec preferred_lft 3500sec\n"
     "2: ens18    inet6 2001:db8:166::166/64 scope global \\       valid_lft "
     "forever preferred_lft forever\n"
@@ -80,7 +80,7 @@ print("=== linux_addresses: what the host holds for good, one interface ===")
 got = system.linux_addresses(ADDRS, "ens18")
 # Mutation shown red: without `"dynamic" not in w`, the DHCP lease and the
 # SLAAC address are written back by hand and outlive their daemons.
-check(got == ["10.34.200.166/24", "10.34.201.1/24", "2001:db8:166::166/64"],
+check(got == ["10.234.200.166/24", "10.234.201.1/24", "2001:db8:166::166/64"],
       f"global, permanent, in Linux's order: {got}")
 check(system.linux_addresses(ADDRS, "ens19") == ["10.0.0.1/24"]
       and system.linux_addresses(ADDRS, "ens2") == []
@@ -89,9 +89,9 @@ check(system.linux_addresses(ADDRS, "ens19") == ["10.0.0.1/24"]
       "another interface's are not its, and nothing is nothing")
 
 print("\n=== linux_defaults: the host's own defaults, not a daemon's ===")
-ROUTES = ("default via 10.34.200.1 \n"
-          "default via 10.34.200.254 proto dhcp src 10.34.202.9 metric 100 \n"
-          "default via 10.34.200.2 proto static metric 20 \n"
+ROUTES = ("default via 10.234.200.1 \n"
+          "default via 10.234.200.254 proto dhcp src 10.234.202.9 metric 100 \n"
+          "default via 10.234.200.2 proto static metric 20 \n"
           "default via fe80::1 proto ra metric 1024 expires 1790sec "
           "pref medium\n"
           "default via 2001:db8:166::1 metric 1024 pref medium\n"
@@ -101,7 +101,7 @@ ROUTES = ("default via 10.34.200.1 \n"
 got = system.linux_defaults(ROUTES)
 # Mutation shown red: accepting `proto static` carries FRR's own static
 # (rt_protos.d names 196 "static") into a table zebra does not own.
-check(got == ["10.34.200.1", "10.34.200.254", "2001:db8:166::1"],
+check(got == ["10.234.200.1", "10.234.200.254", "2001:db8:166::1"],
       f"ifupdown's (proto boot, unprinted) and dhclient's only: {got}")
 check(system.linux_defaults("") == [] and system.linux_defaults(None) == [],
       "nothing is nothing")
@@ -109,18 +109,18 @@ check(system.linux_defaults("") == [] and system.linux_defaults(None) == [],
 print("\n=== the doors a Linux-only move asks for, and nothing wider ===")
 built = [doors.linux_defaults_argv("ens18", 0, False),
          doors.linux_defaults_argv("ens18", 100, True),
-         doors.linux_addr_argv("del", "10.34.200.166/24", "ens18"),
-         doors.linux_addr_argv("add", "10.34.200.166/24", "ens18"),
+         doors.linux_addr_argv("del", "10.234.200.166/24", "ens18"),
+         doors.linux_addr_argv("add", "10.234.200.166/24", "ens18"),
          doors.linux_addr_argv("add", "2001:db8:166::166/64", "ens18"),
-         doors.linux_default_argv("del", "10.34.200.1", "ens18", 0),
+         doors.linux_default_argv("del", "10.234.200.1", "ens18", 0),
          doors.linux_default_argv("del", "2001:db8:166::1", "ens18", 100),
-         doors.linux_default_argv("replace", "10.34.200.1", "ens18", 0),
-         doors.linux_default_argv("replace", "10.34.200.1", "ens18", 100)]
+         doors.linux_default_argv("replace", "10.234.200.1", "ens18", 0),
+         doors.linux_default_argv("replace", "10.234.200.1", "ens18", 100)]
 check(built[0] == ("ip", "-o", "route", "show", "default", "dev", "ens18",
                    "table", "main")
       and built[1] == ("ip", "-6", "-o", "route", "show", "default", "dev",
                        "ens18", "table", "100")
-      and built[3] == ("ip", "addr", "add", "10.34.200.166/24", "brd", "+",
+      and built[3] == ("ip", "addr", "add", "10.234.200.166/24", "brd", "+",
                        "dev", "ens18")
       and built[4] == ("ip", "addr", "add", "2001:db8:166::166/64", "dev",
                        "ens18")
@@ -167,11 +167,11 @@ c.vrfs = {"ens18": 100}
 c.declared = {"ens18"}
 check(c.beyond_vrf("ens18") == [], "vrf and the block itself: nothing more")
 c.descriptions["ens18"] = "management"
-c.addresses["ens18"] = ["10.34.200.166/24"]
+c.addresses["ens18"] = ["10.234.200.166/24"]
 c.mtus["ens18"] = 1500
 c.routing = ["interface ens18", " ip ospf area 0", "exit"]
 got = c.beyond_vrf("ens18")
-check(got == ["description management", "ipv4 address 10.34.200.166/24",
+check(got == ["description management", "ipv4 address 10.234.200.166/24",
               "mtu 1500", "interface ens18 (routing)"],
       f"everything the dataplane or FRR would be handed: {got}")
 
@@ -250,8 +250,8 @@ class Host:
 
     def __init__(self, master=None, log=None, refuse=()):
         self.master = master
-        self.addrs = ["10.34.200.166/24", "2001:db8:166::166/64"]
-        self.routes = {0: ["10.34.200.1", "2001:db8:166::1"], 100: []}
+        self.addrs = ["10.234.200.166/24", "2001:db8:166::166/64"]
+        self.routes = {0: ["10.234.200.1", "2001:db8:166::1"], 100: []}
         self.log = log if log is not None else []
         self.refuse = refuse
 
@@ -351,7 +351,7 @@ check(sh.linux_only({"ens18", "ens20", "host-veth-up", "vppup0", "mgmt",
 check(shell(dp=Dp(answer=False)).linux_only({"ens18"}) == set()
       and sh.linux_only(set()) == set(),
       "linux_only: none when the dataplane cannot be asked, or none asked")
-check(shell().linux_way_back("ens18", 0) == ["10.34.200.1",
+check(shell().linux_way_back("ens18", 0) == ["10.234.200.1",
                                              "2001:db8:166::1"]
       and shell().linux_way_back("ens18", 100) == [],
       "linux_way_back: each family's gateway, in the table asked")
@@ -361,17 +361,17 @@ log = []
 sh = shell(Host(log=log))
 sh.frr = Zebra(log, {"show ip route vrf default 0.0.0.0/0 json": {
     "0.0.0.0/0": [{"protocol": "kernel", "nexthops": [
-        {"ip": "10.34.200.1", "interfaceName": "ens18"}]},
+        {"ip": "10.234.200.1", "interfaceName": "ens18"}]},
                   {"protocol": "static", "nexthops": [
                       {"ip": "10.0.0.2", "interfaceName": "vppup0"}]}]}})
-check(sh.zebra_defaults_held("ens18", ["10.34.200.1"]) == ["0.0.0.0/0"]
+check(sh.zebra_defaults_held("ens18", ["10.234.200.1"]) == ["0.0.0.0/0"]
       and ("zebra", "show ipv6 route vrf default ::/0 json") not in log,
       f"the kernel's default through it, IPv4 only asked: {log[-1:]}")
 check(sh.zebra_defaults_held("ens18", []) == [],
       "nothing asked, nothing held")
 sh.frr = Zebra(log)
 sh.zebra_ask = lambda cmd: None
-check(sh.zebra_defaults_held("ens18", ["10.34.200.1"]) == [],
+check(sh.zebra_defaults_held("ens18", ["10.234.200.1"]) == [],
       "and nothing to wait for when zebra cannot be asked")
 
 print("\n=== move_linux_only: bare, zebra settled, the way back with it ===")
@@ -388,21 +388,21 @@ steps = [w for k, w in log if w.startswith(("ip route del", "ip addr",
 # (gws = []), the kernel drops them on the move and table 100 has no way
 # back - the box unreachable from off its subnet.
 check(ok and steps[:4] == [
-    "ip route del default via 10.34.200.1 dev ens18",
+    "ip route del default via 10.234.200.1 dev ens18",
     "ip route del default via 2001:db8:166::1 dev ens18",
     "ip addr del 2001:db8:166::166/64 dev ens18",
-    "ip addr del 10.34.200.166/24 dev ens18"]
+    "ip addr del 10.234.200.166/24 dev ens18"]
     and steps[4].startswith("show interface ens18")
     and "ip link set dev ens18 master mgmt" in steps
     and steps[-4:] == [
-        "ip addr add 10.34.200.166/24 brd + dev ens18",
+        "ip addr add 10.234.200.166/24 brd + dev ens18",
         "ip addr add 2001:db8:166::166/64 dev ens18",
-        "ip route replace default via 10.34.200.1 dev ens18 table 100",
+        "ip route replace default via 10.234.200.1 dev ens18 table 100",
         "ip route replace default via 2001:db8:166::1 dev ens18 table 100"],
     f"defaults and addresses off, zebra, moved, back, way back in 100: "
     f"{steps}")
-check(host.routes == {0: [], 100: ["10.34.200.1", "2001:db8:166::1"]}
-      and sorted(host.addrs) == ["10.34.200.166/24",
+check(host.routes == {0: [], 100: ["10.234.200.1", "2001:db8:166::1"]}
+      and sorted(host.addrs) == ["10.234.200.166/24",
                                  "2001:db8:166::166/64"]
       and o.getvalue() == "",
       f"the host after: {host.routes} {host.addrs} {o.getvalue()!r}")
@@ -416,7 +416,7 @@ log.clear()
 with spoken():
     ok = sh.move_linux_only("ens18", None, 0)
 check(ok and host.master is None
-      and host.routes == {0: ["10.34.200.1", "2001:db8:166::1"], 100: []}
+      and host.routes == {0: ["10.234.200.1", "2001:db8:166::1"], 100: []}
       and ("host", "ip link set dev ens18 nomaster") in log,
       f"taken out: the defaults back in main: {host.routes}")
 log.clear()
@@ -442,7 +442,7 @@ host = Host(refuse=[("ip", "link", "set")])
 with spoken() as o:
     ok = shell(host).move_linux_only("ens18", "mgmt", 100)
 check(not ok and "ens18 was not put in mgmt" in o.getvalue()
-      and sorted(host.addrs) == ["10.34.200.166/24", "2001:db8:166::166/64"],
+      and sorted(host.addrs) == ["10.234.200.166/24", "2001:db8:166::166/64"],
       f"a refused move puts the addresses back: {host.addrs}")
 host = Host(refuse=[("ip", "addr", "del")])
 with spoken() as o:
@@ -452,7 +452,7 @@ check(not ok and "interface ens18: an address was not taken off"
       f"a refused address stops it before the move: {o.getvalue()!r}")
 host = Host(refuse=[("ip", "addr", "add")])
 with spoken() as o:
-    ok = shell(host).linux_addrs_back("ens18", ["10.34.200.166/24"])
+    ok = shell(host).linux_addrs_back("ens18", ["10.234.200.166/24"])
 check(not ok and "interface ens18: an address was not put back"
       in o.getvalue() and narrow(o.getvalue()),
       f"linux_addrs_back: a refusal said: {o.getvalue().strip()!r}")
@@ -527,10 +527,10 @@ check(not ok and "interface ens99: this box has no such interface" in said
 ok, said = checked(mgmt(table=300))
 check(not ok and "interface ens18: vrf 300 has no VRF device" in said
       and narrow(said), f"a table no VRF device is on: {said.strip()!r}")
-ok, said = checked(mgmt({"addresses": {"ens18": ["10.34.200.166/24"]},
+ok, said = checked(mgmt({"addresses": {"ens18": ["10.234.200.166/24"]},
                          "mtus": {"ens18": 1500}}))
 check(not ok and "interface ens18: Linux's, so 'vrf' alone applies" in said
-      and "ipv4 address 10.34.200.166/24; mtu 1500" in said
+      and "ipv4 address 10.234.200.166/24; mtu 1500" in said
       and "the dataplane does not hold this card" not in said
       and narrow(said),
       f"an address and an MTU on it, said once: {said.strip()!r}")
@@ -540,12 +540,12 @@ ok, said = checked(t)
 check(ok, f"a dataplane interface beside it is the dataplane's: {said!r}")
 
 print("\n=== linux_connected: management's way out is next to it ===")
-check(shell().linux_connected(mgmt()) == {100: ["10.34.200.166/24"]},
+check(shell().linux_connected(mgmt()) == {100: ["10.234.200.166/24"]},
       f"its IPv4 address, under table 100: "
       f"{shell().linux_connected(mgmt())}")
 check(shell().linux_connected(Config()) == {}, "no `vrf`, nothing asked")
 t = mgmt()
-t.routing = ["vrf mgmt", " ip route 0.0.0.0/0 10.34.200.1", "exit-vrf"]
+t.routing = ["vrf mgmt", " ip route 0.0.0.0/0 10.234.200.1", "exit-vrf"]
 ok, said = checked(t)
 check(ok and "no connected network" not in said,
       f"vrf mgmt's default through ens18's gateway is accepted: {said!r}")
@@ -574,7 +574,7 @@ with spoken() as o:
 # Mutation shown red: without the linux_only branch, set_vrf("ens18") is
 # asked and the commit stops at "the dataplane does not have it".
 check(ok and host.master == "mgmt"
-      and host.routes[100] == ["10.34.200.1", "2001:db8:166::1"]
+      and host.routes[100] == ["10.234.200.1", "2001:db8:166::1"]
       and moved == [("host-veth-up", "10.0.0.1/24"), "host-veth-up",
                     ("host-veth-up", 100), ("host-veth-up", "10.0.0.1/24")],
       f"ens18 enslaved with its way back; the dataplane's card as before: "
@@ -599,7 +599,7 @@ print("\n=== a boot: a Linux-only interface is not a missing card ===")
 sh = shell()
 check(sh.missing_cards(mgmt()) == [],
       f"ens18 with `vrf` alone is Linux's: {sh.missing_cards(mgmt())}")
-t = mgmt({"addresses": {"ens18": ["10.34.200.166/24"]}})
+t = mgmt({"addresses": {"ens18": ["10.234.200.166/24"]}})
 # Mutation shown red: missing_cards() without the beyond_vrf test applies a
 # card's addresses at boot to a dataplane that does not have it.
 check(sh.missing_cards(t) == ["ens18"],

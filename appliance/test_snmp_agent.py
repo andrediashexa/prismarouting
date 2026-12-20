@@ -666,11 +666,11 @@ check([agent.slice_blocks(4032, 7, w) for w in range(7)] == [576] * 7
       and sum(agent.slice_blocks(4033, 7, w) for w in range(7)) == 4033,
       "a pool's blocks are dealt out by index modulo the workers: the first "
       "total % workers workers hold one more, and no block is lost")
-# The Navix box, 2026-12-15: one dynamic pool of 4032 blocks, seven workers
+# The first production box, 2026-12-15: one dynamic pool of 4032 blocks, seven workers
 # (threads 1..7), 22 blocks held, the main thread holding none.
-_navix = {"pools": {0: {"mode": 2, "blocks-total": 4032}}}
+_prod1 = {"pools": {0: {"mode": 2, "blocks-total": 4032}}}
 _held = {"blocks": {0: {0: 0, 1: 5, 2: 4, 3: 3, 4: 4, 5: 4, 6: 2, 7: 0}}}
-_wf = agent.worker_free(_navix, _held)
+_wf = agent.worker_free(_prod1, _held)
 check(_wf == {1: 571, 2: 572, 3: 573, 4: 572, 5: 572, 6: 574, 7: 576},
       f"each worker's slice less its own blocks: {_wf}")
 check(agent.worker_free({"pools": {0: {"mode": 1, "blocks-total": 100}}},
@@ -679,7 +679,7 @@ check(agent.worker_free({"pools": {0: {"mode": 1, "blocks-total": 100}}},
 check(agent.worker_free({"pools": {0: {"mode": 2, "blocks-total": 4}}},
                         {"blocks": {0: {0: 9}}}) == {0: 0},
       "a box with no workers translates on thread 0 alone, and never below zero")
-check(agent.worker_free(_navix, {}) == {} ,
+check(agent.worker_free(_prod1, {}) == {} ,
       "no thread read is nothing served")
 _mf = {o: (t, v) for o, t, v in agent.more_rows(P, {"worker-free": _wf})}
 check(_mf.get(f"{P}.10.5.1.5.2") == ("gauge", 571)

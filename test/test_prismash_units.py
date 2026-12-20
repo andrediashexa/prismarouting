@@ -5958,11 +5958,11 @@ print("\n=== interface_block, and show running-config interface (#657) ===")
 # match, so `ens16` also prints ens16.3002's block.
 CFG657 = ("interface ens16\n description XABLAU\n mtu 1500\n exit\n"
           "interface ens16.3002\n vlan 3002\n description PUBLICA\n"
-          " ipv4 address 10.34.10.253/30\n cgnat outside\n exit\n"
+          " ipv4 address 10.234.10.253/30\n cgnat outside\n exit\n"
           "interface ens19\n exit\n")
 check(prismash.interface_block(CFG657.splitlines(), "ens16.3002")
       == ["interface ens16.3002", " vlan 3002", " description PUBLICA",
-          " ipv4 address 10.34.10.253/30", " cgnat outside", " exit"],
+          " ipv4 address 10.234.10.253/30", " cgnat outside", " exit"],
       "the block is its line and what is indented under it")
 check(prismash.interface_block(CFG657.splitlines(), "ens16")
       == ["interface ens16", " description XABLAU", " mtu 1500", " exit"],
@@ -12241,18 +12241,18 @@ ok("commit at and system reboot at are the box's, not the session's")
 print("\n=== a second BGP instance in the default VRF is refused (#665) ===")
 _bsh = shell()
 _bsh.candidate = _bsh.running_config()
-_bsh.candidate.routing = ["router bgp 266984", "neighbor 10.34.10.250 remote-as "
-                          "266984", "exit"]
+_bsh.candidate.routing = ["router bgp 4200000001", "neighbor 10.234.10.250 remote-as "
+                          "4200000001", "exit"]
 _before = list(_bsh.candidate.routing)
 rv, text = driven(lambda: _bsh.do_config("router bgp 234"))
-check("this box already runs BGP as AS 266984" in text
-      and "router bgp 266984" in " ".join(text.split()),
+check("this box already runs BGP as AS 4200000001" in text
+      and "router bgp 4200000001" in " ".join(text.split()),
       f"router bgp 234 says BGP is already running, and as which AS: {text!r}")
 check(_bsh.candidate.routing == _before and "router bgp 234" not in
       " ".join(_bsh.frr_ctx),
       "and the second instance is neither staged nor entered")
-rv, text = driven(lambda: _bsh.do_config("router bgp 266984"))
-check("already runs" not in text and _bsh.frr_ctx[-1:] == ["router bgp 266984"],
+rv, text = driven(lambda: _bsh.do_config("router bgp 4200000001"))
+check("already runs" not in text and _bsh.frr_ctx[-1:] == ["router bgp 4200000001"],
       f"the same AS enters the block that exists: {text!r}")
 _bsh.frr_ctx = []
 rv, text = driven(lambda: _bsh.do_config("router bgp 234 vrf red"))
