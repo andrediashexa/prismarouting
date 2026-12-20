@@ -40,9 +40,27 @@ test: vectors $(BUILD)/test_bpa $(BUILD)/test_bpa_ports $(BUILD)/test_bpa_rtsp \
       $(BUILD)/test_prisma_trail
 	@sh tools/run-tests.sh
 
-vectors:
-	@cd ref && python3 gen_vectors.py && python3 gen_nat64_vectors.py \
-	    && python3 gen_dyn_vectors.py
+# The three headers are TARGETS, each with the generator that writes it (#691).
+# `vectors` used to be a phony target with no outputs, so the harness rules
+# named test/bpa_vectors.h as a prerequisite that nothing produced, and
+# `make -j test` on a clean tree stopped at once: make resolved the harness's
+# prerequisites in parallel with `vectors` and found no rule for the header.
+# `make test` without -j hid it, because `vectors` ran first. They depend on
+# every ref/*.py because each generator imports the model and a stale header is
+# a test that proves the old arithmetic.
+VECTOR_HEADERS = test/bpa_vectors.h test/bpa_nat64_vectors.h \
+		 test/bpa_dyn_vectors.h
+
+test/bpa_vectors.h: ref/gen_vectors.py $(wildcard ref/bpa_model*.py)
+	@cd ref && python3 gen_vectors.py
+
+test/bpa_nat64_vectors.h: ref/gen_nat64_vectors.py $(wildcard ref/bpa_model*.py)
+	@cd ref && python3 gen_nat64_vectors.py
+
+test/bpa_dyn_vectors.h: ref/gen_dyn_vectors.py $(wildcard ref/bpa_model*.py)
+	@cd ref && python3 gen_dyn_vectors.py
+
+vectors: $(VECTOR_HEADERS)
 
 # bpa_pool.c is #included by the harness rather than compiled beside it, and
 # bpa_dyn.c below the same way: four of the functions in each are static, and

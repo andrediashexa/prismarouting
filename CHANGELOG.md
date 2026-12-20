@@ -81,6 +81,14 @@ version has a chance of seeing it.
 
 - **The repository no longer names the first production customer** ([#710](https://github.com/andrediashexa/hexarouting/issues/710)). Its trade name, AS number, management network and public ranges were in tests, labs, documents and one wiki page, and `appliance/build-iso.sh` copies `docs/` into the medium, so they shipped in every ISO. They are replaced by values of the same shape that name nobody: an AS number from RFC 6996's private 4-byte range, another private /16 for the management network, the benchmarking block (RFC 2544) for the public ranges, and "the first production box" for the name. `test/test_no_customer_values.py` keeps it so and holds SHA-256 of what it looks for, not the values. The released sections of this file are not edited, which the release gate forbids, so the earlier entries still carry some of them.
 
+## 0.161.2 - make -j test works on a clean tree
+
+### Added
+
+### Fixed
+
+- **`make -j test` works on a clean tree** ([#691](https://github.com/andrediashexa/hexarouting/issues/691)). `vectors` was a phony target with no outputs, so the harness rules named `test/bpa_vectors.h`, `bpa_nat64_vectors.h` and `bpa_dyn_vectors.h` as prerequisites that no rule produced, and `make -j16 test` stopped at once with "No rule to make target 'test/bpa_vectors.h'". It was hidden because `make test` is run without `-j`, where `vectors` goes first, and because every tree it ran in already had the headers. The three headers are now targets, each with the generator that writes it, and `vectors` depends on them. `test/test_make_vectors_under_j.sh` asks make for the whole graph on a copy of the tracked files with no header, and is red on the previous Makefile with that message.
+
 ## 0.161.1 - a TCP segment shorter than its header is refused, not read past its end
 
 ### Added
