@@ -171,6 +171,23 @@ main (void)
   CHECK (bpa_l4_read (ip, pkt + 27, BPA_PROTO_UDP, 0, &port, &l4h) == -1,
 	 "an L4 header one byte short of the buffer was read past its end");
 
+  /* #690: a TCP header is 20 bytes, and bpa_tcp_track, the SYN test, the MSS
+   * clamp and the checksum rewrite all read fields past the 8 that hold the
+   * ports. A segment that leaves 8 to 19 bytes for TCP is refused, where UDP's
+   * 8-byte header is whole. The buffer ends exactly where the packet does. */
+  l4 = mk (IP_PROTOCOL_TCP, 5, 20);
+  CHECK (bpa_l4_read (ip, pkt + 40, BPA_PROTO_TCP, 0, &port, &l4h) == 0,
+	 "a whole 20-byte TCP header ending at the buffer's end was refused");
+  CHECK (bpa_l4_read (ip, pkt + 39, BPA_PROTO_TCP, 0, &port, &l4h) == -1,
+	 "a TCP header one byte short of 20 was read (flags are byte 13, the "
+	 "checksum bytes 16 and 17)");
+  CHECK (bpa_l4_read (ip, pkt + 28, BPA_PROTO_TCP, 0, &port, &l4h) == -1,
+	 "a TCP segment of 8 bytes, only the ports, was read: its flags are "
+	 "past the end");
+  CHECK (bpa_l4_read (ip, pkt + 33, BPA_PROTO_TCP, 1, &port, &l4h) == -1,
+	 "a TCP segment of 13 bytes, up to the flags and not through them, "
+	 "was read");
+
   /* ICMP: echo request and reply carry the identifier; nothing else does. */
   l4 = mk (IP_PROTOCOL_ICMP, 5, 8);
   l4[0] = ICMP4_echo_request;

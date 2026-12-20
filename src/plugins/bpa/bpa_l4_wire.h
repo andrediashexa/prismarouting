@@ -81,6 +81,20 @@ bpa_l4_read (ip4_header_t *ip, const u8 *end, u8 proto, int want_dst,
   if (PREDICT_FALSE ((const u8 *) p + 8 > end))
     return -1;
 
+  /*
+   * A TCP header is read only whole (#690). The 8 bytes above hold the ports,
+   * which is all this function reads, but the nodes that get `*l4h` read the
+   * flags (byte 13), the data offset (byte 12) and rewrite the checksum
+   * (bytes 16 and 17). A segment whose IP length leaves 8 to 19 bytes for TCP
+   * was read past its own end: still inside the 2,048-byte buffer, so it did
+   * not fault, it took stale bytes from an earlier packet for the TCP flags
+   * and could set a session's state from them. AddressSanitizer saw it
+   * (test/fuzz, #676); nothing in the box did.
+   */
+  if (PREDICT_FALSE (proto == BPA_PROTO_TCP
+		     && (const u8 *) p + sizeof (tcp_header_t) > end))
+    return -1;
+
   *l4h = p;
 
   if (proto == BPA_PROTO_GRE)
