@@ -128,7 +128,7 @@ prisma> show running-config interface ens16.3002
 interface ens16.3002
  vlan 3002
  description PUBLICA
- ipv4 address 10.34.10.253/30
+ ipv4 address 10.234.10.253/30
  mtu 1500
  cgnat outside
  exit

@@ -2939,7 +2939,7 @@ changes nothing. With a version it:
 
 **The download says how far it is, and does not sit on a bad connection**
 ([#602](https://github.com/andrediashexa/hexarouting/issues/602)). Measured
-on 10.34.200.166 on 2026-10-11: the VTY's one connection to the releases'
+on 10.234.200.166 on 2026-10-11: the VTY's one connection to the releases'
 front ran at about 50 KB/s for 16 minutes, printing nothing, while `curl` on
 the same box fetched the same 189 MB in 21 s. Now:
 

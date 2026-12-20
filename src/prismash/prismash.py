@@ -2157,7 +2157,7 @@ def fetch_url(url, timeout=30):
         return None, f"{url}: {getattr(e, 'reason', e)}"
 
 
-#: How `system upgrade` downloads a release (#602). Measured on 10.34.200.166
+#: How `system upgrade` downloads a release (#602). Measured on 10.234.200.166
 #: on 2026-10-11: the one connection the VTY opened to the releases' front
 #: (Cloudflare) ran at about 50 KB/s, with ~29 000 segments out of order, and
 #: after 16 minutes had 117 of the package's 189 MB - while curl on the same

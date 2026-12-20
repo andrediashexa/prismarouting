@@ -272,15 +272,15 @@ print("  an operator's route and a dataplane that is down are left alone")
 
 print("\n=== a blackhole the kernel already held (#667) ===")
 # The JSON `ip -j route show` printed on the first production box, 2026-12-17.
-BH = [{"type": "blackhole", "dst": "45.226.76.128/27", "protocol": "static",
+BH = [{"type": "blackhole", "dst": "198.18.76.128/27", "protocol": "static",
        "metric": 20, "flags": []},
       {"type": "blackhole", "dst": "default", "protocol": "static"},
       {"type": "blackhole", "dst": "10.9.9.0/24", "protocol": "kernel"},
       {"type": "unreachable", "dst": "10.8.0.0/16", "protocol": "static"},
-      {"dst": "default", "gateway": "10.34.10.254", "dev": "ens16.3002",
+      {"dst": "default", "gateway": "10.234.10.254", "dev": "ens16.3002",
        "protocol": "static"}]
 got = lk.leaked(BH, {}, 254, 4)
-check(got == {(4, 0, "45.226.76.128/27", lk.DROP)},
+check(got == {(4, 0, "198.18.76.128/27", lk.DROP)},
       f"only the blackhole is wanted, not the default, a kernel one, an "
       f"unreachable or a gateway route: {sorted(got)!r}")
 check(lk.leaked([{"type": "blackhole", "dst": "fe80::/64"},
@@ -291,11 +291,11 @@ check(lk.leaked([{"type": "blackhole", "dst": "fe80::/64"},
 check(lk.leaked([{"type": "blackhole", "dst": "10.5.0.1"}],
                 {"red": 10}, 10, 4) == {(4, 10, "10.5.0.1/32", lk.DROP)},
       "a blackhole in a VRF's table goes to that VRF's VPP table")
-D = (4, 0, "45.226.76.128/27", lk.DROP)
+D = (4, 0, "198.18.76.128/27", lk.DROP)
 check(lk.route_command("add", D)
-      == "ip route add 45.226.76.128/27 table 0 via drop"
+      == "ip route add 198.18.76.128/27 table 0 via drop"
       and lk.route_command("del", D)
-      == "ip route del 45.226.76.128/27 table 0 via drop",
+      == "ip route del 198.18.76.128/27 table 0 via drop",
       "a drop is added and deleted as `via drop` (`drop` alone is a parse error in VPP 26.06), not as a lookup")
 COVER = ("ipv4-VRF:0, fib_index:0, flow hash:[src dst sport dport proto "
          "flowlabel ] epoch:0 flags:none locks:[default-route:1, ]\r\n"
@@ -306,9 +306,9 @@ COVER = ("ipv4-VRF:0, fib_index:0, flow hash:[src dst sport dport proto "
          "      path:[0] pl-index:0 ip4 weight=1 pref=0 special:  "
          "cfg-flags:drop,\r\n"
          "        [@0]: dpo-drop ip4\r\n")
-OWN_DROP = COVER.replace("0.0.0.0/0 fib:0 index:0", "45.226.76.128/28 fib:0 "
+OWN_DROP = COVER.replace("0.0.0.0/0 fib:0 index:0", "198.18.76.128/28 fib:0 "
                          "index:14").replace("default-route refs", "lcp-rt refs")
-OWN_DROP = OWN_DROP.replace("45.226.76.128/28", "45.226.76.128/27")
+OWN_DROP = OWN_DROP.replace("198.18.76.128/28", "198.18.76.128/27")
 check(not lk.installed(COVER, D),
       "VPP's covering default drop is not the prefix's own drop (the "
       "absence #667 measured, which a substring match would call present)")
@@ -329,7 +329,7 @@ def vpp_bh(line):
 
 reports = []
 st = lk.reconcile({D}, set(), vpp_bh, lambda leak, what: reports.append(what))
-check(st == {D} and "ip route add 45.226.76.128/27 table 0 via drop" in ran
+check(st == {D} and "ip route add 198.18.76.128/27 table 0 via drop" in ran
       and reports == ["installed"],
       "a blackhole VPP lacks is added, once, and owned")
 ran.clear()
@@ -339,9 +339,9 @@ check(not any(r.startswith("ip route add") for r in ran) and st == {D},
       "one linux-nl already copied is left alone")
 ran.clear()
 st = lk.reconcile(set(), {D}, vpp_bh, lambda *a: None)
-check(ran == ["ip route del 45.226.76.128/27 table 0 via drop"] and st == set(),
+check(ran == ["ip route del 198.18.76.128/27 table 0 via drop"] and st == set(),
       "the kernel's blackhole gone, the one this added is deleted")
-check(lk.describe(D, {}) == "45.226.76.128/27 in default, a blackhole the "
+check(lk.describe(D, {}) == "198.18.76.128/27 in default, a blackhole the "
       "kernel holds (VPP table 0, a drop)", "the journal says it in words")
 
 print("\n=== the state file ===")

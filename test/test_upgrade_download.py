@@ -2,7 +2,7 @@
 """
 `system upgrade`'s download against a releases server that misbehaves (#602).
 
-WHAT WAS SEEN. On 10.34.200.166, 2026-10-11, the one connection the VTY
+WHAT WAS SEEN. On 10.234.200.166, 2026-10-11, the one connection the VTY
 opened to the releases' front ran at about 50 KB/s for 16 minutes while curl
 on the same box had the whole 189 MB in 21 s; the VTY printed nothing the
 whole time. Two days earlier the same box downloaded a package that did not

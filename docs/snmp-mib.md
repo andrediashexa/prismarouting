@@ -445,7 +445,7 @@ only from the slice of the worker its address maps to. So a worker at zero
 refuses its subscribers while `prPoolBlocksFree` is above it, and the lowest
 `prWorkerBlocksFree` is the number to alarm on. A deterministic pool has no
 slice and a thread with no slice has no row; the main thread has one only on a
-box with no workers. The Navix box on 2026-12-15 had 4,032 blocks in seven
+box with no workers. The first production box on 2026-12-15 had 4,032 blocks in seven
 slices of 576.
 
 ### The connection records - `.1.11`
