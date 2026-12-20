@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.161.1 - a TCP segment shorter than its header is refused, not read past its end
+
+### Added
+
+### Fixed
+
 - **A TCP segment shorter than 20 bytes is no longer read past its end** ([#690](https://github.com/andrediashexa/hexarouting/issues/690)). `bpa_l4_read()` accepted an L4 header once 8 bytes of it were in the packet, enough for the ports, and then the two translation nodes read the TCP flags (byte 13) and rewrote the checksum (bytes 16 and 17), and the MSS clamp read the data offset (byte 12) before it compared anything with the end of the packet. A segment that left 8 to 19 bytes for TCP was read past its own end: inside the 2,048-byte buffer, so no fault, but the flags came from whatever an earlier packet left there, and a session's TCP state could be set from them. AddressSanitizer found it (#676); nothing in the box did. Now a TCP header is read only whole, and a shorter segment is refused like any truncated packet; the clamp reads the data offset only when the 20 fixed bytes are inside. `test/test_bpa_l4.c` has the four lengths and `test/test_bpa_mss.c` places the segment against an unmapped page, red before the change (SIGSEGV). A first fragment that carries fewer than 20 bytes of TCP is refused too: it is the tiny fragment, and what it holds could not be translated by its flags in any case.
 
 ## 0.161.0 - packet capture of one subscriber, and traffic by named prefix set
