@@ -18,10 +18,16 @@ one. Bytes are layer 3 (the IP header and what follows). Traffic between two
 interfaces with no CGNAT role is not counted, and IPv6 that the NAT64 turns is
 counted before the translation, as an IPv6 packet.
 
-THE SETS ARE NOT KEPT. They live in the dataplane's memory: a dataplane
-restart loses them and `loaded_at` reads 0 until the client pushes again. The
-client already holds the catalogue, and a copy on the box would be a second
-place for it to be wrong.
+THE SETS ARE KEPT, since #713, and were not before. They live in the
+dataplane's memory, and a dataplane restart or a reboot empties them. This
+said "a copy on the box would be a second place for it to be wrong" and left
+the client to push again; on 2026-12-22 the first production box was
+rebooted three times, the client did not push again, and the content view
+stayed empty for hours with nothing saying why. The copy is the LAST push
+accepted, replaced whole by the next push and deleted by a clear, so it can
+only be older than the client's catalogue, never different from what the box
+counted; the API server (apiserver.prefix_sets_keeper) puts it back when the
+dataplane has no table, and says so in an event.
 """
 import ipaddress
 import re

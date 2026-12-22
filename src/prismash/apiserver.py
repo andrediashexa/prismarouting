@@ -1426,13 +1426,143 @@ def prefix_sets_read(sh):
     return {"rows": r, "text": "\n".join(prefixsets.render(r)) + "\n"}
 
 
+#: Where the last accepted SetPrefixSets is kept (#713): on the same disk as the
+#: saved configuration, so that a dataplane restart or a reboot - which empty the
+#: dataplane's table - do not take the sets with them.
+PREFIX_SETS_PATH = os.environ.get("PRISMA_PREFIX_SETS",
+                                  os.path.join(API_DIR, "prefix-sets.json"))
+
+#: How often the keeper looks at whether the dataplane still holds the sets.
+PREFIX_SETS_EVERY = 10
+
+
+@contextlib.contextmanager
+def prefix_sets_lock(path=None):
+    """
+    One writer of the kept sets and of the dataplane's table at a time (#713):
+    a push and a restore are in different processes, and a restore that read
+    the old document must not land after a client's new push.
+    """
+    import fcntl
+    path = (path or PREFIX_SETS_PATH) + ".lock"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        yield  # no place to lock: the writes below fail the same way, quietly
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def prefix_sets_keep(sets, path=None):
+    """
+    Write the sets just accepted (#713) as JSON, mode 600, replacing the file
+    whole: True when it was written. A box whose disk refuses is not refused
+    the push: the dataplane has the sets, only the restart would lose them.
+    """
+    path = path or PREFIX_SETS_PATH
+    doc = {"saved": round(time.time(), 3),
+           "sets": [[n, list(p)] for n, p in sets]}
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".prefix-sets-",
+                                   dir=os.path.dirname(path) or ".")
+        with os.fdopen(fd, "w") as fh:
+            json.dump(doc, fh)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        return False
+    return True
+
+
+def prefix_sets_forget(path=None):
+    """Delete the kept sets (#713), because the client turned counting off."""
+    try:
+        os.unlink(path or PREFIX_SETS_PATH)
+    except OSError:
+        pass
+
+
+def prefix_sets_kept(path=None):
+    """
+    The kept sets as (sets, ""), (None, "") when nothing is kept, or
+    (None, why) when what is there cannot be loaded (#713): checked again by
+    the same rules a push is, so a file edited by hand is refused the same.
+    """
+    import prefixsets
+    try:
+        with open(path or PREFIX_SETS_PATH) as fh:
+            doc = json.load(fh)
+    except FileNotFoundError:
+        return None, ""
+    except (OSError, ValueError) as e:
+        return None, f"the kept prefix sets cannot be read ({e})"
+    try:
+        sets = [(n, list(p)) for n, p in doc["sets"]]
+        prefixsets.check(sets)
+    except (KeyError, TypeError, ValueError) as e:
+        return None, f"the kept prefix sets are refused ({e})"
+    return sets, ""
+
+
+def prefix_sets_restore(sh, path=None):
+    """
+    Put the kept sets back when the dataplane has none (#713): {"state": ...},
+    "none" (nothing kept), "loaded" (the dataplane has a table already),
+    "restored" with "sets" and "prefixes", or "failed" with "why". Under the
+    lock a push takes, so a client's newer sets are never replaced by older.
+    """
+    import prefixsets
+    with prefix_sets_lock(path):
+        sets, why = prefix_sets_kept(path)
+        if sets is None:
+            return {"state": "failed", "why": why} if why else {"state": "none"}
+        try:
+            if sh.prefix_sets_counters().get("loaded"):
+                return {"state": "loaded"}
+        except Exception as e:  # noqa: BLE001 - a dataplane that is not there yet
+            return {"state": "failed", "why": f"the dataplane cannot be read ({e})"}
+        ok, why = sh.prefix_sets_push(sets)
+        if not ok:
+            return {"state": "failed", "why": why}
+        _lines, n_sets, n = prefixsets.check(sets)
+        return {"state": "restored", "sets": n_sets, "prefixes": n}
+
+
+def prefix_sets_keeper_step(ask, record, last):
+    """
+    One look of the keeper (#713): `ask()` is prefix_sets_restore() in a
+    worker, `record(severity, text)` writes an event; `last` is the reason of
+    the failure already said, so a dataplane that stays down is said once and
+    not every ten seconds. Returns the new `last`.
+    """
+    try:
+        got = ask()
+    except Exception as e:  # noqa: BLE001 - a worker that is not there: try again
+        got = {"state": "failed", "why": str(e)}
+    if got.get("state") == "restored":
+        record("notice", f"prefix sets restored after the dataplane came "
+                         f"back: {got['sets']} sets, {got['prefixes']} prefixes")
+        return ""
+    if got.get("state") == "failed":
+        why = got.get("why", "")
+        if why != last:
+            record("warning", f"prefix sets could not be restored: {why}")
+        return why
+    return ""
+
+
 def prefix_sets_change(sh, a):
     """
     SetPrefixSets through the account's Shell (#701): {"sets", "prefixes"} or
     {"error", "code"}, the code one of "denied", "invalid", "unavailable".
     Administrators only: what is counted is what the box measures about its
     subscribers' traffic. `sets` is [(name, [prefix, ...])]; an empty list
-    turns counting off.
+    turns counting off. What is accepted is kept (#713) and put back after a
+    dataplane restart.
     """
     import prefixsets
     from prismash import CAP_ALL
@@ -1441,14 +1571,20 @@ def prefix_sets_change(sh, a):
                 "code": "denied"}
     sets = a.get("sets") or []
     if not sets:
-        ok, why = sh.prefix_sets_clear()
+        with prefix_sets_lock():
+            ok, why = sh.prefix_sets_clear()
+            if ok:
+                prefix_sets_forget()
         return {"sets": 0, "prefixes": 0} if ok else {
             "error": why, "code": "unavailable"}
     try:
         _lines, n_sets, n = prefixsets.check(sets)
     except ValueError as e:
         return {"error": str(e), "code": "invalid"}
-    ok, why = sh.prefix_sets_push(sets)
+    with prefix_sets_lock():
+        ok, why = sh.prefix_sets_push(sets)
+        if ok:
+            prefix_sets_keep(sets)
     if not ok:
         return {"error": why, "code": "unavailable"}
     return {"sets": n_sets, "prefixes": n}
@@ -1624,6 +1760,7 @@ READERS = {
     "system_load": lambda sh, a: system_load_read(sh, a),
     "prefix_sets": lambda sh, a: prefix_sets_read(sh),
     "prefix_sets_change": lambda sh, a: prefix_sets_change(sh, a),
+    "prefix_sets_restore": lambda sh, a: prefix_sets_restore(sh),
     # `show schedule` (#666).
     "schedule": lambda sh, a: facts_screen(sh, sh.schedule_facts,
                                            sh.show_schedule),
@@ -5808,6 +5945,29 @@ def sampler(history, stats_factory, stop, meter, path=HISTORY_PATH,
             history.save(path)
 
 
+# not a unit: the keeper's thread body - prefix_sets_keeper_step() is what it
+# does each time and is tested; lab/pfxset.sh restarts the dataplane under it.
+def prefix_sets_keeper(sessions, stop, every=PREFIX_SETS_EVERY, path=None):
+    """
+    While the server lives, put the kept prefix sets back whenever the
+    dataplane has none (#713). Nothing is asked of a worker while no sets are
+    kept, so a box that never used them starts no process for it.
+    """
+    import events
+    last = ""
+
+    def record(severity, text):
+        events.record(events.make_event("dataplane", severity, text,
+                                        kind="prefix-sets"))
+    while not stop.wait(every):
+        if not os.path.exists(path or PREFIX_SETS_PATH):
+            last = ""
+            continue
+        last = prefix_sets_keeper_step(
+            lambda: sessions.ops_worker("root").ask("prefix_sets_restore"),
+            record, last)
+
+
 # not a unit: the watcher's thread body - LogWatch.observe() is what it does
 # each time and is tested; lab/api-grpc.sh runs it with a one-second interval.
 def log_watcher(watch, stop, interval=None, read=vpp_logging):
@@ -5890,6 +6050,8 @@ def main(argv):
     # a second server is refused at the bind and exits, and the one answering
     # is the one that started first.
     threading.Thread(target=capture_loop, args=(ops.captures, stop),
+                     daemon=True).start()
+    threading.Thread(target=prefix_sets_keeper, args=(sessions, stop),
                      daemon=True).start()
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=16),
                          options=(("grpc.so_reuseport", 0),))
