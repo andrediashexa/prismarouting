@@ -726,7 +726,7 @@ Com pouco tráfego a caixa **não estima**: com um pacote por chamada cada pacot
 
 ### `show traffic by-set`
 
-Mostra **quanto do tráfego é de cada conteúdo**. Quem define os conjuntos é o cliente da API (`SetPrefixSets`): cada conjunto tem um nome e seus prefixos IPv4 e IPv6, e a caixa conta, para cada pacote que passa pelas interfaces onde o CGNAT roda, em qual conjunto está o endereço **do outro lado** — a origem para o que chega (download), o destino para o que sai (upload) — e soma os bytes. Quando dois conjuntos se sobrepõem, vale o prefixo mais longo; o tráfego que não está em nenhum conjunto aparece como `other`, de modo que as partes somam 100%.
+Mostra **quanto do tráfego é de cada conteúdo**. Quem define os conjuntos é o cliente da API (`SetPrefixSets`): cada conjunto tem um nome e seus prefixos IPv4 e IPv6, e a caixa conta, para cada pacote que passa pelas interfaces onde o CGNAT roda, em qual conjunto está o endereço **do outro lado** — a origem para o que chega (download), o destino para o que sai (upload) — e soma os bytes. Quando dois conjuntos se sobrepõem, vale o prefixo mais longo; o tráfego que não está em nenhum conjunto aparece como `other`, de modo que as partes somam 100%. A caixa **guarda o último envio aceito** e o recarrega sozinha depois de um restart do dataplane ou de um reboot, e registra um evento (`prefix sets restored ...`); um `SetPrefixSets` vazio desliga a contagem e apaga o que foi guardado.
 
 ```
 prisma> show traffic by-set

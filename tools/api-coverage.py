@@ -102,7 +102,7 @@ OPERATIONAL_RULES = [
      "#706; administrators only; the console blocks until it ends, the API "
      "returns an id and is polled"),
     (["show", "traffic", "by-set"], "typed", "OperationalService.ListPrefixSetCounters",
-     "#701; the sets are pushed with SetPrefixSets, which has no VTY twin"),
+     "#701; the sets are pushed with SetPrefixSets, which has no VTY twin; the last push is kept and put back after a dataplane restart (#713)"),
     (["ipsec", "pki", "import"], "typed", "OperationalService.ImportIpsecPki",
      "the PEM in the request (#628)"),
     (["ipsec", "pki", "delete"], "typed", "OperationalService.DeleteIpsecPki",

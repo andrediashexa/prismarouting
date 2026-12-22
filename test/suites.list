@@ -99,6 +99,7 @@ python3 test/test_prismash_transceiver.py
 python3 test/test_tuneadvice.py
 python3 test/test_loadview.py
 python3 test/test_prefixsets.py
+python3 test/test_prefix_sets_kept.py
 python3 test/test_schedule.py
 python3 test/test_busy_window.py
 python3 test/test_cpuview.py
