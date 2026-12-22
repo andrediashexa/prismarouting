@@ -202,7 +202,7 @@ screen as text, for a console.
 | `show tunnel <tunnel>` | typed | OperationalService.ListTunnels | every account | #626 |
 | `show dhcp client <interface>` | typed | OperationalService.ListInterfaces | every account | Interface.dhcp, the lease (#631) |
 | `show quality` | typed | OperationalService.ListTunnels | every account | #630 |
-| `show traffic by-set` | typed | OperationalService.ListPrefixSetCounters | every account | #701; the sets are pushed with SetPrefixSets, which has no VTY twin |
+| `show traffic by-set` | typed | OperationalService.ListPrefixSetCounters | every account | #701; the sets are pushed with SetPrefixSets, which has no VTY twin; the last push is kept and put back after a dataplane restart (#713) |
 | `show traffic-steering` | typed | OperationalService.ListSteeringRules | every account | #642 |
 | `show ipsec pki` | typed | OperationalService.ListIpsecPki | every account | never a key (#628) |
 | `show schedule` | typed | OperationalService.GetSchedule | every account | the commit and the reboot the box will carry out, and when (#666) |

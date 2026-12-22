@@ -648,7 +648,7 @@ What is not answered by the box itself is passed to FRR's `vtysh`, so the full F
 
 ### `show traffic by-set`
 
-Shows **how much of the traffic each content is**. The API client defines the sets (`SetPrefixSets`): each has a name and its IPv4 and IPv6 prefixes, and for every packet that crosses the interfaces the CGNAT runs on the box counts which set the address **at the other end** is in - the source for what arrives (download), the destination for what leaves (upload) - and adds the bytes. Where two sets overlap the longest prefix wins; traffic in no set shows as `other`, so the shares add up to 100%.
+Shows **how much of the traffic each content is**. The API client defines the sets (`SetPrefixSets`): each has a name and its IPv4 and IPv6 prefixes, and for every packet that crosses the interfaces the CGNAT runs on the box counts which set the address **at the other end** is in - the source for what arrives (download), the destination for what leaves (upload) - and adds the bytes. Where two sets overlap the longest prefix wins; traffic in no set shows as `other`, so the shares add up to 100%. The box **keeps the last push it accepted** and loads it again by itself after a dataplane restart or a reboot, with an event (`prefix sets restored ...`); an empty `SetPrefixSets` turns counting off and deletes what was kept.
 
 ```
 prisma> show traffic by-set

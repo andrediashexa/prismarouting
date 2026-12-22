@@ -16,6 +16,11 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(ROOT, "src", "prismash"))
 import prefixsets as P  # noqa: E402
 import apiserver as A  # noqa: E402
+import tempfile  # noqa: E402
+
+# prefix_sets_change() keeps what it accepts (#713): in a file of its own here, never
+# in the box's.
+A.PREFIX_SETS_PATH = os.path.join(tempfile.mkdtemp(), "prefix-sets.json")
 
 fail = 0
 

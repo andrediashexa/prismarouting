@@ -1025,6 +1025,8 @@ flowchart LR
     N --> G["bpa-in2out / bpa-out2in"]
 ```
 
+**The sets are kept (#713).** What `SetPrefixSets` accepts is also written, whole, to `/etc/prisma-routing/api/prefix-sets.json` (mode 600), and a clear deletes it. The API server looks every ten seconds: a kept document and a dataplane with no table means the dataplane restarted, and the sets are loaded again with an event. A table that is already there is never replaced, so a newer push from the client stands.
+
 **The lookup** (`bpa_pfxset.h`, no VPP in it, unit-tested against a brute-force reference). IPv4: a 2^16 root indexed by the top 16 bits, and 256-entry tables for the third and fourth byte that exist only where a prefix longer than /16 does. Prefixes go in shortest first and each is expanded over the slots it covers, so "the longest prefix wins" is a property of the insertion order and a lookup is one to three dependent loads with no hash. IPv6: one open-addressing hash of (masked address, length), probed from the longest length present to the shortest. VPP's own `ip4_mtrie_16_t` was not used: it draws its plies from the one pool the FIB shares, cannot be built aside and swapped, and VPP 26.06 has no IPv6 one.
 
 **Measured** (development machine, 50,000 random prefixes, random addresses): build 35 ms, **15.6 ns** an IPv4 lookup, **57 ns** an IPv6 lookup of an address in no set with three lengths present, 28.6 MB for the IPv4 table in the worst case (random /24s over 27,000 distinct /16s; a real catalogue clusters). The cost on the forwarding ceiling, on the bench and on the production VM's shape, is published below once measured with `lab/ceiling.sh`.
