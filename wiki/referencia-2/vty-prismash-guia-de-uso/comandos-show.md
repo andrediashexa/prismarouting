@@ -648,7 +648,7 @@ Lo que no responde el propio equipo se pasa al `vtysh` del FRR, así que la sint
 
 ### `show traffic by-set`
 
-Muestra **cuánto del tráfico es de cada contenido**. El cliente de la API define los conjuntos (`SetPrefixSets`): cada uno tiene un nombre y sus prefijos IPv4 e IPv6, y por cada paquete que cruza las interfaces donde corre el CGNAT la caja cuenta en qué conjunto está la dirección **del otro extremo** - el origen para lo que llega (descarga), el destino para lo que sale (subida) - y suma los bytes. Cuando dos conjuntos se solapan gana el prefijo más largo; el tráfico que no está en ningún conjunto aparece como `other`, de modo que las partes suman 100%.
+Muestra **cuánto del tráfico es de cada contenido**. El cliente de la API define los conjuntos (`SetPrefixSets`): cada uno tiene un nombre y sus prefijos IPv4 e IPv6, y por cada paquete que cruza las interfaces donde corre el CGNAT la caja cuenta en qué conjunto está la dirección **del otro extremo** - el origen para lo que llega (descarga), el destino para lo que sale (subida) - y suma los bytes. Cuando dos conjuntos se solapan gana el prefijo más largo; el tráfico que no está en ningún conjunto aparece como `other`, de modo que las partes suman 100%. La caja **guarda el último envío aceptado** y lo recarga sola después de un reinicio del dataplane o de la máquina, con un evento (`prefix sets restored ...`); un `SetPrefixSets` vacío apaga el conteo y borra lo guardado.
 
 ```
 prisma> show traffic by-set
