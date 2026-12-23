@@ -8,6 +8,8 @@ Do zero a um CGNAT traduzindo tráfego, em três passos. Se é a sua primeira ve
 | 2\. Instalar | [Instalação da appliance](/s/wiki/doc/instalacao-da-appliance-06NmxvBDb5) | Como a ISO instala, o que ela pergunta e como automatizar |
 | 3\. Configurar | [Primeiros passos](/s/wiki/doc/primeiros-passos-TAWDdSrYG7), depois [Configurar o CGNAT passo a passo](/s/wiki/doc/configurar-o-cgnat-passo-a-passo-WMfuk8C8Q7) | Da ISO ao prompt, e do prompt ao primeiro assinante traduzido, com a tela que a caixa mostra em cada passo |
 
+Prefere começar de uma configuração pronta? Os [Exemplos de configuração](/s/wiki/doc/exemplos-de-configuracao-jwBau5yesM) trazem cada cenário inteiro, para copiar e ajustar.
+
 Com assinantes PPPoE na própria caixa: [Pôr assinantes PPPoE no ar, passo a passo](/s/wiki/doc/por-assinantes-pppoe-no-ar-passo-a-passo-Y43rTeDSXs), da porta de acesso ao primeiro assinante autenticado no RADIUS.
 
 ## Quando precisar de mais fundo
