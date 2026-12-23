@@ -77,7 +77,11 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A wiki section of complete configuration scenarios, and the test that loads each one** ([#718](https://github.com/andrediashexa/hexarouting/issues/718), phase 2 of [#716](https://github.com/andrediashexa/hexarouting/issues/716)). *Exemplos de configuração* is a new category with two scenarios, *CGNAT determinístico com um upstream em BGP* and *CGNAT BPA com coletor IPFIX*: each opens with the topology, carries the whole configuration in one block, lists what to change and ends with how to check. `test/test_wiki_scenarios.py` loads the block of every scenario page into a Shell on a fake dataplane, the way the box loads its saved file, and refuses the page if the VTY refuses a line; a corrupted copy must be refused too, so the check can fail. It reaches the VTY's own reading, not a real VPP or FRR. Portuguese only; the remaining scenarios follow.
+
 ### Fixed
+
+- `tools/wiki-create.sh` could not create the first page of a category that had no children yet, because the pull lays such a category out as `<dir>.md` and not `<dir>/index.md`; it now finds it either way.
 
 ## 0.161.8 - the wiki's way in is one short path
 
