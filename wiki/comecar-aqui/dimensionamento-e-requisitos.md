@@ -1,6 +1,6 @@
 # Dimensionamento e requisitos
 
-Quanto de máquina e quantos endereços públicos o seu caso exige. Leia antes de comprar hardware ou de fechar o bloco de IPv4.
+Quanto de máquina e quantos endereços públicos o seu caso exige. Leia antes de comprar hardware ou de fechar o bloco de IPv4. Para só a conta rápida, a máquina mínima, os endereços e o log, veja [Quanto de máquina e de IP eu preciso?](/s/wiki/doc/quanto-de-maquina-e-de-ip-eu-preciso-ZY3l1rJUUE); esta página é o detalhe, com núcleos, memória e buffers.
 
 # Requisitos de máquina
 
