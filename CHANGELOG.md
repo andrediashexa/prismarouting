@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.161.5 - the RX ring of the dataplane card can be set
+
+### Added
+
 - **The RX ring of the dataplane card can be set: `PRISMA_RX_DESC` in `tune.env`** ([#714](https://github.com/andrediashexa/hexarouting/issues/714)). The ring was the driver's 1024 descriptors with no way to change it, and on the first production box (10 workers, 3,200 subscribers, the whole network) the card lost 0.09% of the packets on average and 0.15% at the evening peak of 485 kpps to `rx-miss`, with its busiest worker at 35 to 47%: a ring a burst overruns, not a CPU out of time. The key takes a multiple of 8 from 64 to 8192 and the tuner writes it as `num-rx-desc` in each claimed card's `dev` stanza and nowhere else. Empty, which is the default, writes nothing and leaves `startup.conf` byte-identical. A value outside the range is refused by name before it can reach DPDK, which would refuse the card and stop the dataplane. Nothing is changed on any box by this release; setting it takes a reboot, and the comment in `tune.env` says why the tuner must not be restarted live (#712). Tests: `test/test_apply_tuning.sh`, `appliance/test_tune.py`.
 
 ### Fixed
