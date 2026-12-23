@@ -11,6 +11,7 @@ A conta rápida para quem avalia o produto ou vai comprar a máquina: o mínimo 
 | Placas de rede | **1**  | uma basta, e a caixa entrega essa mesma placa ao dataplane levando o endereço de gerência junto; duas é o formato de uma appliance no rack |
 | Disco   | **raiz de 8 GB, mais o volume de log** | o instalador nunca deixa a raiz com menos de 8 GB; o volume de log tem 30 GB por padrão e pode ser menor |
 
+
 :::warning
 **Abaixo de 6 GB a caixa não encaminha.** Numa VM de 4 GB ela sobe no perfil conservador, sem hugepages, e o dataplane não recebe placa nenhuma.
 
