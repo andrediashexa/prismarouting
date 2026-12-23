@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.161.8 - the wiki's way in is one short path
+
+### Added
+
+### Fixed
+
 - **The wiki's way in is one short path, and the dense pages are behind it** ([#717](https://github.com/andrediashexa/hexarouting/issues/717), phase 1 of [#716](https://github.com/andrediashexa/hexarouting/issues/716)). *Primeiros passos* walked from an empty disk to subscribers in ten steps, and steps 4 to 10 were a shortened copy of *Configurar o CGNAT passo a passo*, which has every screen; it is now four steps (decide, install, enter, then that page) and went from 2,997 to 958 words. Its step 3, which card the box claims and how to choose one, moved word for word to its own page, *A placa do dataplane*. *Quanto de máquina e de IP eu preciso?* is new: the minimum machine, the public addresses and the log volume on one screen (585 words), with *Dimensionamento e requisitos* (7,500) kept as the detail behind it. *Começar aqui* is a three-step path (size, install, configure) with the deeper pages in a second table. Portuguese only: English and Spanish follow when it is settled.
 
 ## 0.161.7 - a wiki page can be created from its file
