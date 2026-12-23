@@ -7,55 +7,55 @@
 
 # Prisma Routing
 
-## TL;DR
+A software router for ISPs, with a **CGNAT that gives each subscriber a port
+block** instead of logging every flow. The block is either a formula
+(*deterministic*: the box needs no log to know who had which port) or allocated
+on demand (**BPA**, *bulk port allocation*: blocks handed out in steps, and
+logged). The dataplane is VPP/DPDK, routing is FRR, and one command line,
+`prismash`, configures both. It is installed on the provider's border, between
+the subscriber network (RFC 6598) and the upstream, and it ships as a Debian
+appliance you install from an ISO.
 
-Software router with built-in CGNAT by **port block**: deterministic (the block
-is a formula, and no log is needed) or **BPA** (*bulk port allocation*, blocks
-allocated on demand in steps, and logged). VPP/DPDK dataplane, FRR control plane, IPFIX logging
-per RFC 8158, single VTY. PPPoE subscribers can be terminated on the box
-itself, against RADIUS ([docs/bng.md](docs/bng.md)), and headquarters and
-branches joined over encrypted tunnels - IPsec IKEv2, WireGuard, GRE and IPIP -
-with eBGP and BFD inside them and paths chosen by measured loss, latency and
-jitter ([docs/sdwan.md](docs/sdwan.md)). A gRPC API over mutual TLS
+Per-flow NAT logging produces terabytes a day, and the Marco Civil (Law
+12.965/2014) requires a year of connection records. A port block turns that
+into one record per subscriber and block, exported over IPFIX (RFC 8158). As a
+sizing example, 200k subscribers in deterministic mode with 512-port blocks require a `/21` of
+public IPv4; dynamic mode with oversubscription needs far less
+([docs/logging.md](docs/logging.md)).
+
+Beyond the CGNAT, the same box terminates **PPPoE** subscribers against RADIUS
+([docs/bng.md](docs/bng.md)), and joins headquarters and branches over
+encrypted tunnels - IPsec IKEv2, WireGuard, GRE and IPIP - with eBGP and BFD
+inside them and paths chosen by measured loss, latency and jitter
+([docs/sdwan.md](docs/sdwan.md)). Two boxes make an active/standby pair
+([docs/ha.md](docs/ha.md)). A gRPC API over mutual TLS
 ([docs/api.md](docs/api.md)) is what
 [prisma-web](https://github.com/andrediashexa/prisma-web), the web interface,
-manages several boxes through. Targets 100 Gbps+ and 200k+ subscribers, shipped as
-an installable Debian appliance. Called HexaRouting until 0.76.1; the rename
-was a clean break, so the paths, the units and the `prismash` command carry
-the new name and nothing migrates from the old one
-([#202](https://github.com/andrediashexa/hexarouting/issues/202)). Issue links
-written before the repository was renamed still say `hexarouting`, and GitHub
-redirects them.
+manages several boxes through. It targets 100 Gbps+ and 200k+ subscribers.
 
 Verified on real hardware with real Internet traffic: subscribers translated
 to the exact public addresses the reference model predicts, ICMP and HTTPS
 flowing, BGP/OSPF/IS-IS routes reaching the VPP FIB.
 
-**Working on this repository?** [CLAUDE.md](CLAUDE.md) is the entry point: the
-rules, where each one is written down, the check that refuses a violation, and
-the conventions that are written nowhere else. [docs/context.md](docs/context.md)
-is what is not obvious from any single file, and [docs/handoff.md](docs/handoff.md)
-is where the last session left off.
+## Where to go
 
-```sh
-make test              # the core suites: no root, no VPP required
-sh tools/lab.sh        # list the labs
-sh tools/run-all-labs.sh   # the whole dataplane suite, several at a time
-sh tools/vty.sh        # open the VTY
-make release-gate      # build the installation medium from a tag and boot it
-```
-
-## 5W2H
-
-| | |
+| You want to | Go to |
 |---|---|
-| **What** | A software router, IPv4 and IPv6, whose CGNAT allocates a contiguous **port block** per subscriber instead of logging every flow. |
-| **Why** | Brazilian regulation (Marco Civil, Law 12.965/2014) requires one year of connection records to be kept. Per-flow NAT logging produces terabytes of them; a port block reduces this to one record per block under BPA — or to **zero** in deterministic mode, where the proof is the algorithm and the dated configuration instead. The box **exports** the records and keeps none: whoever retains them for the year is the collector. |
-| **Who** | ISPs deploying CGNAT. The product is installed per provider, not multi-tenant. |
-| **When** | Deployed when public IPv4 runs out and subscribers must share addresses. |
-| **Where** | On the provider's border, between the subscriber network (RFC 6598) and the upstream. |
-| **How** | VPP plugin (`bpa`) performs translation; FRR handles routing via `linux_cp`; `prismash` provides one CLI for both. |
-| **How much** | 200k subscribers in deterministic mode with 512-port blocks require a `/21` of public IPv4. Dynamic mode with oversubscription needs far less — see [docs/logging.md](docs/logging.md). |
+| **Install it** and get a first CGNAT running | the wiki, [prismarouting.com.br](https://prismarouting.com.br): *Começar aqui* (Portuguese; English and Spanish copies alongside). [docs/appliance.md](docs/appliance.md#installing-to-disk) is the authoritative text |
+| **Configure** it: interfaces, routing, CGNAT pools, PPPoE, tunnels, HA | [docs/routing.md](docs/routing.md) for the VTY and the commit model, and the wiki's *VTY guide* for every command |
+| **Operate** it: monitoring, logging, upgrades, what to check when something is wrong | the wiki's *Operar* section, and [docs/logging.md](docs/logging.md) |
+| **Understand** why it is built this way | [docs/context.md](docs/context.md), the eleven facts that make the rest of the repository legible and a reading order per task; then [docs/architecture.md](docs/architecture.md) |
+| **Manage several boxes** from a browser | [prisma-web](#web-interface-prisma-web) |
+
+The ISO is an installation medium, not an appliance: it boots with no
+credentials, and `install` in the VTY asks for the disk, hostname, timezone and
+root password before it writes anything.
+
+Called HexaRouting until 0.76.1; the rename was a clean break, so the paths,
+the units and the `prismash` command carry the new name and nothing migrates
+from the old one ([#202](https://github.com/andrediashexa/hexarouting/issues/202)).
+Issue links written before the repository was renamed still say `hexarouting`,
+and GitHub redirects them.
 
 ## Architecture at a glance
 
@@ -76,37 +76,6 @@ flowchart LR
     VPP -->|IPFIX RFC 8158| COL["Collector"]
     VPP <-->|"IPsec / WireGuard / GRE<br/>eBGP + BFD"| BR["Branches and<br/>headquarters"]
     WEB["prisma-web"] -->|"gRPC prisma.v1, mTLS"| VTY
-```
-
-## Layout
-
-```
-CONTRIBUTING.md        project rules: documentation, issues, branches, releases
-CHANGELOG.md           what changed in each released version
-VERSION                single source of truth for the version
-docs/context.md        start here: the invariants, the map, the reading order
-docs/architecture.md   design decisions, sharding, mapping algorithm
-docs/routing.md        FRR integration, VTY, punt pitfalls
-docs/logging.md        BPA log export over IPFIX (RFC 8158)
-docs/appliance.md      boot tuning, systemd, install, ISO
-docs/roadmap.md        what a CGNAT still needs, and why each item matters
-docs/ha.md             high availability: what is built and measured, and what is still a plan
-docs/bng.md            BNG: PPPoE subscribers on the box (phase 1 shipped) and the study behind it
-docs/sdwan.md          SD-WAN between headquarters and branches: the design and every measurement
-docs/api.md            the gRPC API (prisma.v1) a management client such as prisma-web uses
-docs/clients.md        per-release notes for the API's clients
-docs/wiki-audit.md     the brief for auditing the wiki against this repository
-PADRAO-DOCUMENTACAO.md how a wiki page is written (not the same as CONTRIBUTING)
-wiki/                  mirror of the wiki; tools/wiki-status.sh says what is unpublished
-ref/                   executable reference model of BPA, in Python
-src/plugins/bpa/       the VPP CGNAT plugin
-src/prismash/          the VTY
-src/ike/               the IKE daemon's glue: strongSwan's SAs into the dataplane
-api/prisma/v1/         the gRPC contract (prisma.proto)
-test/                  core tests: no VPP, no root
-lab/                   executable labs, from packet injection to real traffic
-appliance/             boot tuning, systemd units, installer, ISO builder
-tools/                 build and lab helpers
 ```
 
 ## Documentation
@@ -140,30 +109,6 @@ default: [docs/api.md](docs/api.md) says how a box enables it, and
 [docs/clients.md](docs/clients.md) how prisma-web's account is given a role,
 with the notes each release leaves for the API's clients.
 
-## Getting started
-
-**Start with [docs/context.md](docs/context.md)** — the eleven facts that make
-the rest of the repository legible, a map of what question each part answers,
-and a reading order per task. It does not repeat the design; it says which file
-is authoritative for each decision.
-
-Then **[TESTING.md](TESTING.md)** for the four testing levels and what class of
-defect each one catches.
-
-```sh
-sh tools/build.sh image     # build container, VPP pinned to 26.06
-sh tools/build.sh plugin    # compile the plugin
-make test                   # core tests
-sh tools/lab.sh datapath    # packet-level translation
-make iso                    # the installation medium
-make upgrade-artifact       # what a box already in service takes
-```
-
-The ISO is an installation medium, not an appliance: it boots with no
-credentials, and `install` in the VTY asks for the disk, hostname, timezone and
-root password before it writes anything. See
-[docs/appliance.md](docs/appliance.md#installing-to-disk).
-
 ## Status
 
 The current version is in [`VERSION`](VERSION) — deliberately not repeated
@@ -189,3 +134,56 @@ stays on `0.x.x` until it is declared ready for production; see
 
 What is planned, in which release, and why in that order:
 [docs/roadmap.md](docs/roadmap.md) section 5.
+
+## Working on this repository
+
+[CLAUDE.md](CLAUDE.md) is the entry point: the rules, where each one is written
+down, the check that refuses a violation, and the conventions that are written
+nowhere else. [docs/context.md](docs/context.md) is what is not obvious from any
+single file, and [docs/handoff.md](docs/handoff.md) is where the last session
+left off. Then **[TESTING.md](TESTING.md)** for the four testing levels and what
+class of defect each one catches.
+
+```sh
+sh tools/build.sh image     # build container, VPP pinned to 26.06
+sh tools/build.sh plugin    # compile the plugin
+make test                   # core tests: no root, no VPP required
+sh tools/lab.sh datapath    # packet-level translation
+sh tools/lab.sh             # list the labs
+sh tools/run-all-labs.sh    # the whole dataplane suite, several at a time
+sh tools/vty.sh             # open the VTY
+make iso                    # the installation medium
+make upgrade-artifact       # what a box already in service takes
+make release-gate           # build the installation medium from a tag and boot it
+```
+
+## Layout
+
+```
+CONTRIBUTING.md        project rules: documentation, issues, branches, releases
+CHANGELOG.md           what changed in each released version
+VERSION                single source of truth for the version
+docs/context.md        start here: the invariants, the map, the reading order
+docs/architecture.md   design decisions, sharding, mapping algorithm
+docs/routing.md        FRR integration, VTY, punt pitfalls
+docs/logging.md        BPA log export over IPFIX (RFC 8158)
+docs/appliance.md      boot tuning, systemd, install, ISO
+docs/roadmap.md        what a CGNAT still needs, and why each item matters
+docs/ha.md             high availability: what is built and measured, and what is still a plan
+docs/bng.md            BNG: PPPoE subscribers on the box (phase 1 shipped) and the study behind it
+docs/sdwan.md          SD-WAN between headquarters and branches: the design and every measurement
+docs/api.md            the gRPC API (prisma.v1) a management client such as prisma-web uses
+docs/clients.md        per-release notes for the API's clients
+docs/wiki-audit.md     the brief for auditing the wiki against this repository
+PADRAO-DOCUMENTACAO.md how a wiki page is written (not the same as CONTRIBUTING)
+wiki/                  mirror of the wiki; tools/wiki-status.sh says what is unpublished
+ref/                   executable reference model of BPA, in Python
+src/plugins/bpa/       the VPP CGNAT plugin
+src/prismash/          the VTY
+src/ike/               the IKE daemon's glue: strongSwan's SAs into the dataplane
+api/prisma/v1/         the gRPC contract (prisma.proto)
+test/                  core tests: no VPP, no root
+lab/                   executable labs, from packet injection to real traffic
+appliance/             boot tuning, systemd units, installer, ISO builder
+tools/                 build and lab helpers
+```
