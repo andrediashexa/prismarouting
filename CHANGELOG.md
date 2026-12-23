@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.161.6 - the README opens with the product
+
+### Added
+
+### Fixed
+
 - **The README opens with the product, not with a TL;DR and a 5W2H table** ([#715](https://github.com/andrediashexa/hexarouting/issues/715)). It is the landing page, read by somebody deciding whether to try the product, and the rule that made every document open with those two blocks made it read like an internal one. It now opens with what the product is, why a port block and not a flow log, and a *Where to go* table with the ways in (install, configure, operate, understand, manage from a browser); what the 5W2H carried is in that prose, including the sizing example and the rename note. The material for people working on the repository moved to the end, under *Working on this repository*. `CONTRIBUTING.md` rules 2 and 3 and the table of where each rule binds now say the README is the one exception; English, RFC 2119 and Mermaid still bind it.
 
 ## 0.161.5 - the RX ring of the dataplane card can be set
