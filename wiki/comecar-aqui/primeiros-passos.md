@@ -24,7 +24,6 @@ flowchart TD
 
 Conta rápida para o determinístico: `assinantes × block-size ÷ 64512` = quantos endereços públicos você precisa. 200 mil assinantes com blocos de 512 dão cerca de 1.588 endereços — um `/21`.
 
-
 ## 2. Instalar
 
 Dê boot pela ISO e digite `install`. Ele pergunta disco, hostname, fuso, tamanho do volume de log, rede de gerência e senha de root **antes** de escrever qualquer byte, e o disco de boot nunca aparece na lista de alvos. Os detalhes, e a instalação não assistida, estão em [Instalação da appliance](/s/wiki/doc/instalacao-da-appliance-06NmxvBDb5).
@@ -59,7 +58,6 @@ Se mesmo assim você entrar num momento em que o dataplane ainda não respondeu,
 
 :::
 
-
 ## 4. Configurar o CGNAT
 
 Daqui em diante é a [Configurar o CGNAT passo a passo](/s/wiki/doc/configurar-o-cgnat-passo-a-passo-WMfuk8C8Q7): as placas, o endereço de cada porta, o pool, o `commit` e o `save`, cada um com a tela que a caixa mostra e como conferir antes de seguir.
@@ -76,7 +74,6 @@ Uma caixa recém-instalada já encaminha, e escolhe sozinha a placa do dataplane
 
 :::
 
-
 # Como conferir
 
 * O prompt da VTY aparece e o nome da caixa é o que você instalou.
@@ -87,7 +84,6 @@ Uma caixa recém-instalada já encaminha, e escolhe sozinha a placa do dataplane
 
 * [Configurar o CGNAT passo a passo](/s/wiki/doc/configurar-o-cgnat-passo-a-passo-WMfuk8C8Q7) — a configuração, com a tela de cada passo
 * [Quanto de máquina e de IP eu preciso?](/s/wiki/doc/quanto-de-maquina-e-de-ip-eu-preciso-ZY3l1rJUUE) — a conta rápida
-
 * [Receitas do dia a dia](/s/wiki/doc/receitas-do-dia-a-dia-IcocgdbXW2) — as tarefas que vêm depois de estar no ar
 * [Configuração de pool](/s/wiki/doc/configuracao-de-pool-btyS572Ih6) — cada campo do pool, campo a campo
 * [Operação e diagnóstico](/s/wiki/doc/operacao-e-diagnostico-A4fcKDVwZt) — quando algo não funcionar
