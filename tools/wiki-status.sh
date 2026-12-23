@@ -88,8 +88,8 @@ if [ "$ADDED" -gt 0 ]; then
   echo "$ADDED page(s) written here that do not exist on the wiki at all:"
   printf '%s\n' "$CHANGED" | sed -n 's/^A\t/  /p'
   echo "  tools/wiki-push.sh updates a document; it cannot create one."
-  echo "  These have to be created on the wiki first, then pulled, so the"
-  echo "  mirror learns their document ids."
+  echo "  These have to be created on the wiki first - sh tools/wiki-create.sh"
+  echo "  <file> does it - then pulled, so the mirror learns their document ids."
 fi
 
 if [ "$GONE" -gt 0 ]; then
