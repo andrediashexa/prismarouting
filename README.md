@@ -19,8 +19,8 @@ appliance you install from an ISO.
 Per-flow NAT logging produces terabytes a day, and the Marco Civil (Law
 12.965/2014) requires a year of connection records. A port block turns that
 into one record per subscriber and block, exported over IPFIX (RFC 8158). As a
-sizing example, 200k subscribers in deterministic mode with 512-port blocks
-require a `/21` of public IPv4; dynamic mode with oversubscription needs far less
+sizing example, 200k subscribers in deterministic mode with 512-port blocks require a `/21` of
+public IPv4; dynamic mode with oversubscription needs far less
 ([docs/logging.md](docs/logging.md)).
 
 Beyond the CGNAT, the same box terminates **PPPoE** subscribers against RADIUS
