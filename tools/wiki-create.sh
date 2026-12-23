@@ -78,8 +78,12 @@ esac
   echo "       (PADRAO-DOCUMENTACAO.md section 4)." >&2
   exit 1
 }
-PARENT_ID=$(awk -v want="$PARENT_REL" '$1 == want { print $2; found = 1 }
-                                       END { exit !found }' "$INDEX") || {
+# A category with no pages under it yet is laid out by the pull as a file,
+# <dir>.md, and becomes <dir>/index.md only when it has its first child. So
+# the first page of a new category is created under <dir>.md.
+PARENT_ID=$(awk -v want="$PARENT_REL" -v alt="$(dirname "$REL").md" \
+                '$1 == want || $1 == alt { print $2; found = 1; exit }
+                 END { exit !found }' "$INDEX") || {
   echo "error: the parent $PARENT_REL is not in $INDEX." >&2
   echo "       A page is created under the index.md of its own directory, and" >&2
   echo "       that page has to exist on the wiki first." >&2

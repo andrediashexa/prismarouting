@@ -71,6 +71,16 @@ esac
   || bad "the bearer header was not sent:  the bearer header: $(cat "$WORK/sent.json.auth")"
 case "$(py 'd["text"]')" in *acentuação*) ok "accents survive" ;; *) bad "accents lost" ;; esac
 
+echo "=== the first page of a category that has no children yet ==="
+printf 'novacat.md new-cat-0009\n' >> "$WORK/repo/wiki/.ids"
+printf '# Novacat\n\nx\n' > wiki/novacat.md
+mkdir -p wiki/novacat; printf '# Primeira\n\nCorpo.\n' > wiki/novacat/primeira.md
+rm -f "$WORK/sent.json"
+WIKI_TOKEN=t $SH wiki/novacat/primeira.md > "$WORK/out" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(py 'd["parentDocumentId"]')" = "new-cat-0009" ] \
+  && ok "a category laid out as <dir>.md is the parent of its first child" \
+  || bad "first child: rc=$rc $(cat "$WORK/out")"
+
 echo "=== what it refuses ==="
 rm -f "$WORK/sent.json"
 WIKI_TOKEN=t $SH wiki/exemplos/ja-existe.md > "$WORK/out" 2>&1; rc=$?
