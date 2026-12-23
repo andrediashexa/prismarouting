@@ -68,8 +68,8 @@ criterion, a constraint, a decision about what the software has to do.
 | # | Rule | Notes |
 |---|------|-------|
 | 1 | Documentation MUST be written in **English** | This includes user-facing strings, CLI syntax, VTY output, generated configuration files **and source comments**. Everything the project writes down is in English. |
-| 2 | Every document MUST open with a **TL;DR** | Three to six lines. A reader who stops there MUST still know what the document is about and what it decided. |
-| 3 | Every document MUST answer **5W2H** | What, Why, Who, Where, When, How, How much. A table is RECOMMENDED. Short documents MAY fold 5W2H into prose, but no question may go unanswered. |
+| 2 | Every document MUST open with a **TL;DR** | Three to six lines. A reader who stops there MUST still know what the document is about and what it decided. The README is the one exception (below). |
+| 3 | Every document MUST answer **5W2H** | What, Why, Who, Where, When, How, How much. A table is RECOMMENDED. Short documents MAY fold 5W2H into prose, but no question may go unanswered. The README is the one exception (below). |
 | 4 | Normative statements MUST use **RFC 2119** keywords | Write "the pool MUST reject overlapping prefixes", not "the pool should probably reject". Every document that uses the keywords MUST cite RFC 2119, as this one does. |
 | 5 | Diagrams, when needed, MUST be **Mermaid** | Inline in the Markdown. No binary images, no external diagram services — a diagram that cannot be diffed cannot be reviewed. GitHub renders Mermaid in issues and comments, so this rule holds there too. Diagrams are OPTIONAL; a diagram that only restates the prose SHOULD be dropped. |
 
@@ -79,8 +79,8 @@ Where each rule binds:
 |---|---|---|
 | English | MUST | MUST |
 | RFC 2119 for normative statements | MUST | MUST |
-| TL;DR | MUST | SHOULD, for anything longer than a screen |
-| 5W2H | MUST | SHOULD, on the issue body; not on comments |
+| TL;DR | MUST, except `README.md` | SHOULD, for anything longer than a screen |
+| 5W2H | MUST, except `README.md` | SHOULD, on the issue body; not on comments |
 | Mermaid for diagrams | MUST | MUST |
 
 A document that describes a decision SHOULD state what was rejected and why.
@@ -90,7 +90,10 @@ The reason a knob exists is worth more than the knob's name.
 
 `README.md` is the landing page: for most people it is the **only** page they
 read, and it is read by people deciding whether this product is worth their
-time. Every task **MUST** end by asking whether it made the README wrong, and
+time. **It follows the reader's order and not the document template** (#715): it
+opens with what the product is and where to go next, and carries neither a
+`TL;DR` heading nor a 5W2H table. What those blocks would say is still in it,
+in the prose; the other rules (English, RFC 2119, Mermaid) bind it as before. Every task **MUST** end by asking whether it made the README wrong, and
 the answer goes on the issue like any other.
 
 A README goes stale in a particular way — not by saying something false on the
