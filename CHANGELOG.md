@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.161.7 - a wiki page can be created from its file
+
+### Added
+
 - **`tools/wiki-create.sh` creates a wiki page the mirror has and the wiki does not** ([#716](https://github.com/andrediashexa/hexarouting/issues/716)). `wiki-push.sh` updates and `wiki-publish.sh` leaves new pages "to be created by hand first", and by hand is the web interface, one page at a time, with the title and the parent picked from a menu. The new tool reads the parent off the path (a page is a child of the `index.md` of its own directory), the title off the first line, and sends the title as a field and never as body text (#165). It refuses a page the mirror already has, a parent the wiki does not have, a file with no `# title`, a category's own page (made in the interface, with its icon and colour) and a title already under the parent, so running it twice does not leave two pages with one name. `-n` says what it would do and needs no token. `test/test_wiki_create.sh`, with `curl` stubbed, covers the payload and every refusal.
 
 ### Fixed
