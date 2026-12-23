@@ -72,7 +72,7 @@ print(os.path.relpath(os.path.abspath(sys.argv[1]),
                            END { exit !found }' "$INDEX") || {
     echo "error: $REL is not in $INDEX, so the wiki has no document for it." >&2
     echo "       This publishes an existing page and cannot create one." >&2
-    echo "       Create the page on the wiki, pull, then push." >&2
+    echo "       Create the page with tools/wiki-create.sh, pull, then push." >&2
     exit 1
   }
   echo "  $REL is document $ID"

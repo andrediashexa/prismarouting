@@ -128,7 +128,9 @@ it is *no*, and why.
   `WIKI_TOKEN=... sh tools/wiki-pull.sh`. Read it to see what is already
   documented. An edit drafted there **reaches nobody until it is published** -
   `sh tools/wiki-status.sh` lists what is drafted and still unpublished, and
-  `sh tools/wiki-push.sh <file>` publishes one page.
+  `sh tools/wiki-push.sh <file>` publishes one page, and
+  `sh tools/wiki-create.sh <file>` creates one the wiki does not have yet
+  (`-n` says what it would do).
 * **Publish, pull and COMMIT the pull before the tag.** The gate reads
   `tools/wiki-status.sh`, which compares the mirror against the commit
   `wiki/.pulled` records - so a page edited and published while the pull is
