@@ -120,6 +120,24 @@ for rel, block in scenarios:
           "the block holds configuration only: `configure`, `commit` and "
           "`save` are the page's steps, not part of what is loaded")
 
+# A translation is a translation of the PT page, not a second configuration. The
+# blocks a reader copies must be the ones the Portuguese page has, byte for byte:
+# a translator who "fixed" an address or a description produced a scenario that
+# nothing else here would catch, because it would still load (#721).
+print()
+print("=== the English and Spanish blocks are the Portuguese ones ===")
+_by_lang = {}
+for rel, block in scenarios:
+    top = rel.split(os.sep)[0]
+    lang = {"exemplos-de-configuracao": "pt", "configuration-examples": "en",
+            "ejemplos-de-configuracion": "es"}.get(top)
+    if lang:
+        _by_lang.setdefault(lang, []).append(block)
+for _lang in ("en", "es"):
+    check(sorted(_by_lang.get(_lang, [])) == sorted(_by_lang.get("pt", [])),
+          f"{_lang}: {len(_by_lang.get(_lang, []))} block(s), the same as the "
+          f"{len(_by_lang.get('pt', []))} Portuguese ones")
+
 print()
 print(f"{fail} FAILURES" if fail else "ALL TESTS PASSED")
 sys.exit(1 if fail else 0)
