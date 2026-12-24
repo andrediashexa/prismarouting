@@ -77,6 +77,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **No page of the Portuguese wiki is over 4,000 words: fifteen were split by task** ([#720](https://github.com/andrediashexa/hexarouting/issues/720), phase 3 of [#716](https://github.com/andrediashexa/hexarouting/issues/716)). The longest, the show-commands page, had 13,000 words and the second 10,500; each is now a short parent that keeps what most readers need, a table of its children, and child pages that hold the rest word for word, each ending with a pointer back. Nothing was rewritten and nothing dropped: the commands and screens that moved are the same text, and the checks that read them read them where they landed. Three tests that named a page by its file now read the page and its children: `test_doc_commands.py` (the interface, BGP and commit pages), `test_doc_copies.py` (the log-volume table) and `test_upgrade_artifact.sh`. English and Spanish follow in phase 4.
+
 ### Fixed
 
 ## 0.161.10 - six more complete scenarios on the wiki
