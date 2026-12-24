@@ -3736,6 +3736,22 @@ with tempfile.TemporaryDirectory() as root:
           "and not in `dev default`, which names no card")
     print("  num-rx-desc 2048 in the card's stanza, nothing without the key")
 
+print("\n=== the TX ring is written only when it was set (#722) ===")
+with tempfile.TemporaryDirectory() as root:
+    build(root, sockets=1, cores_per_socket=8, threads=1, nic_node=0,
+          hugepages_gb=6, isolated="1-7", nic_pci="0000:3b:00.0")
+    _plain2 = run(root, "--interface", "eth0")
+    _ring2 = run(root, "--interface", "eth0", "--tx-desc", "2048")
+    check("num-tx-desc" not in _plain2,
+          "no ring set: startup.conf carries no num-tx-desc, so a box that did "
+          "not ask is byte-identical to what it was")
+    check(_ring2.count("num-tx-desc 2048") == _plain2.count("dev 0000:3b:00.0 {"),
+          "a ring set is written once in each claimed card's stanza")
+    check("dev default {\n    num-rx-queues" in _ring2
+          and "num-tx-desc" not in _ring2.split("dev default")[1],
+          "and not in `dev default`, which names no card")
+    print("  num-tx-desc 2048 in the card's stanza, nothing without the key")
+
 _wc = [(1, [1, 9]), (2, [2, 10]), (3, [3, 11])]
 check(tune.interim_workers(_wc, [], [1, 2, 9, 10]) == 2,
       "two whole cores isolated did not give two workers")
