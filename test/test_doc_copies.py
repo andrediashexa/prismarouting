@@ -770,7 +770,7 @@ print("\n=== the volume tables do their own arithmetic ===")
 # compared against code or against another document's prose.
 _VOL = [("docs/logging.md", r"~(\d+) bytes with IPFIX framing",
          r"\|[^|]*\|\s*~?([\d.]+) (million|thousand)\s*\|\s*~?([\d.]+) (GB|MB)\s*\|"),
-        ("wiki/comecar-aqui/dimensionamento-e-requisitos.md",
+        ("wiki/comecar-aqui/dimensionamento-e-requisitos/enderecos-publicos-volume-de-log-e-o-segmento-de-contadores.md",
          r"~(\d+) bytes por registro",
          r"\|[^|]*\|\s*\\?~?([\d.]+) milh[oõ]es?\s*\|\s*\\?~?([\d,]+) (GB|MB)")]
 _checked = 0
@@ -894,7 +894,7 @@ _LISTINGS = {
 
 _seen = set()
 for _path in ("docs/routing.md",
-              "wiki/referencia/vty-prismash-guia-de-uso/index.md"):
+              "wiki/referencia/vty-prismash-guia-de-uso/descobrir-comandos-no-vty-o-as-abreviacoes-e-as-recusas.md"):
     _lines = read(_path).split("\n")
     for _i, _line in enumerate(_lines):
         _where = _LISTINGS.get(_line.strip())

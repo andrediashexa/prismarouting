@@ -2243,8 +2243,14 @@ print("\n=== the cores table an operator sizes hardware from is the tuner's ==="
 # has to come from RUNNING the tuner on a machine of that shape; a check that
 # compared the table against the source code that computes it would be
 # agreeing with an expression rather than with an outcome.
-_WIKI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
-                     "wiki", "comecar-aqui", "dimensionamento-e-requisitos.md")
+# The page was split by task (#720): the cores table is on the child whose file
+# name starts with "nucleos". Found by that prefix, since a file name is
+# Portuguese and this file is not allowed to say so.
+import glob as _glob
+_WIKI = (_glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "..", "wiki", "comecar-aqui",
+                                 "dimensionamento-e-requisitos", "nucleos-*.md"))
+         or ["missing"])[0]
 try:
     _page = open(_WIKI, encoding="utf-8").read()
 except OSError as _e:
