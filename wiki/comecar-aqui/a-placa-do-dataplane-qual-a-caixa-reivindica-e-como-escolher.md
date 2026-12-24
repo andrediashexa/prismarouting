@@ -155,4 +155,4 @@ error: the card this box is reached on was handed over and nothing took it
 
 * [Primeiros passos](/s/wiki/doc/primeiros-passos-TAWDdSrYG7) — o caminho da ISO ao primeiro CGNAT
 * [Dimensionamento e requisitos](/s/wiki/doc/dimensionamento-e-requisitos-f42dC4k45s) — quantas placas a máquina precisa
-* [Gerência numa VRF própria](/s/wiki/doc/gerencia-numa-vrf-propria-yCv35nKTgY) — quando a gerência não pode ficar na rede principal
+* [Gerência numa VRF própria](/s/wiki/doc/gerencia-numa-vrf-propria-J762fuX62R) — quando a gerência não pode ficar na rede principal
