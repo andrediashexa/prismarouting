@@ -452,6 +452,39 @@ for v in 64 1024 8192; do
 done
 
 echo
+echo "=== PRISMA_TX_DESC (#722) ==="
+mkbox
+run PRISMA_TX_DESC=2048
+case "$(argv)" in
+  *"--tx-desc 2048"*) ok "a valid ring reaches the tuner: $(argv)" ;;
+  *) bad "PRISMA_TX_DESC=2048 did not reach the tuner: $(argv)" ;;
+esac
+mkbox
+run PRISMA_TX_DESC=
+case "$(argv)" in
+  *--tx-desc*) bad "an empty ring was passed on: $(argv)" ;;
+  *) ok "empty keeps the driver's ring and passes nothing" ;;
+esac
+for v in 4 63 8200 1001 lots; do
+  mkbox
+  run PRISMA_TX_DESC=$v
+  said "REFUSED PRISMA_TX_DESC, in tune.env" \
+    && ok "$v refused by name" || bad "PRISMA_TX_DESC=$v was not refused: $OUT"
+  case "$(argv)" in
+    *--tx-desc*) bad "the refused $v was passed on: $(argv)" ;;
+    *) ok "  and not passed: the driver's 1024 stands" ;;
+  esac
+done
+for v in 64 1024 8192; do
+  mkbox
+  run PRISMA_TX_DESC=$v
+  case "$(argv)" in
+    *"--tx-desc $v"*) ok "the edge $v is accepted" ;;
+    *) bad "the edge $v was refused: $(argv)" ;;
+  esac
+done
+
+echo
 echo "=== PRISMA_CGNAT_WORKERS (#466) ==="
 mkbox
 run PRISMA_CGNAT_WORKERS=2

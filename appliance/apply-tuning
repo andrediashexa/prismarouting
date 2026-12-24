@@ -28,6 +28,7 @@ LIVEDIR=$ROOT/run/live
 : "${PRISMA_CONTROL_PLANE_MEMORY_GB:=}"
 : "${PRISMA_BUFFERS_PER_NUMA:=}"
 : "${PRISMA_RX_DESC:=}"
+: "${PRISMA_TX_DESC:=}"
 : "${PRISMA_CGNAT_WORKERS:=}"
 : "${PRISMA_ALLOW_UNSUPPORTED_SFP:=}"
 : "${PRISMA_MANAGEMENT_VRF:=}"
@@ -295,6 +296,28 @@ case "$PRISMA_RX_DESC" in
       say_using "the driver's 1024 descriptors"
     else
       set -- "$@" --rx-desc "$PRISMA_RX_DESC"
+    fi ;;
+esac
+# THE TX RING (#722): descriptors in each claimed card's transmit ring. The
+# 82599 takes a multiple of 8 from 64 to 8192; anything else VPP would hand to
+# DPDK, which refuses the card and takes the dataplane down with it, so the
+# range is checked here and a bad figure is refused by name like every other.
+case "$PRISMA_TX_DESC" in
+  "") ;;
+  *[!0-9]*)
+    say_refused PRISMA_TX_DESC "$PRISMA_TX_DESC"
+    echo "  It is a number of descriptors, a multiple of 8 from 64 to 8192 -" >&2
+    echo "  or empty, which is the driver's 1024." >&2
+    say_using "the driver's 1024 descriptors" ;;
+  *)
+    if [ "$PRISMA_TX_DESC" -lt 64 ] || [ "$PRISMA_TX_DESC" -gt 8192 ] \
+        || [ $((PRISMA_TX_DESC % 8)) -ne 0 ]; then
+      say_refused PRISMA_TX_DESC "$PRISMA_TX_DESC"
+      echo "  It is a number of descriptors, a multiple of 8 from 64 to 8192 -" >&2
+      echo "  or empty, which is the driver's 1024." >&2
+      say_using "the driver's 1024 descriptors"
+    else
+      set -- "$@" --tx-desc "$PRISMA_TX_DESC"
     fi ;;
 esac
 # RX AND CGNAT WORKERS (#466): how many workers translate; the rest take

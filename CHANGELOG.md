@@ -81,6 +81,8 @@ version has a chance of seeing it.
 
 - **The English and Spanish wikis have the restructured shape too** ([#721](https://github.com/andrediashexa/hexarouting/issues/721), phase 4 of [#716](https://github.com/andrediashexa/hexarouting/issues/716)). The fifteen long pages are split into a parent and children in both languages, section for section as the Portuguese ones; the entry path (start here, getting started, the dataplane card, how much machine and IP) is translated, and a "Configuration examples" category carries the eight complete scenarios in both. `test_wiki_scenarios.py` now also requires the configuration blocks of a translation to equal the Portuguese ones byte for byte. Published with the wiki and not as a numbered release: README and wiki changes are not releases.
 
+- **The TX ring of the dataplane card can be set: `PRISMA_TX_DESC`** ([#722](https://github.com/andrediashexa/hexarouting/issues/722)). The twin of `PRISMA_RX_DESC` ([#714](https://github.com/andrediashexa/hexarouting/issues/714)): `tune.env` takes a multiple of 8 from 64 to 8192, the tuner writes it as `num-tx-desc` in each claimed card's stanza, an empty value writes nothing so a box that did not ask is byte-identical, and a bad value is refused by name before DPDK can refuse the card. Measured on the first production box over a day at the driver's 1024: the card refused 0.058% of the packets the box sent (the `tx-error` of `show interface`, "Tx packet drops (dpdk tx failure)" in `show errors`), up to 0.15% in a window at 500 kpps, with the link at about 3 Gbps of 10 and no pause frames. Nothing is applied to any box by this change; setting it is a reboot, at a window.
+
 ### Fixed
 
 ## 0.161.10 - six more complete scenarios on the wiki
