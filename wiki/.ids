@@ -24,9 +24,15 @@ entender-o-produto/alta-disponibilidade.md 713b1a81-b967-456f-89e7-9b662e15bb25
 entender-o-produto/deterministico-e-bpa-conceitos-e-mapeamento.md 12d79e5b-d3d1-49ff-87bc-2f84f6ee3bc8
 entender-o-produto/index.md b7c02a16-5c3f-4aed-ab33-0cc6253309cb
 entender-o-produto/prisma-routing-visao-geral.md e184d35f-e14d-4321-b75a-4b0a1cb44c30
+exemplos-de-configuracao/bng-pppoe-com-radius-e-cgnat.md be04f83a-4bf8-459e-aca5-be1a86dc158a
 exemplos-de-configuracao/cgnat-bpa-com-coletor-ipfix.md b48f3a1b-2b75-45cc-bb25-883ee55a36e4
 exemplos-de-configuracao/cgnat-deterministico-com-um-upstream-em-bgp.md 9fbd7fc9-d511-4c18-b58b-8cafdbf42eff
+exemplos-de-configuracao/dois-upstreams-em-bgp-um-primario-e-um-reserva.md b520311c-2571-476f-a5ec-3aa11df0bb82
+exemplos-de-configuracao/gerencia-numa-vrf-propria.md ec36975e-4ba2-4b76-8691-7d8734adbd7c
 exemplos-de-configuracao/index.md 9ec7e900-624d-4e8d-aee2-ff4b15e5bfea
+exemplos-de-configuracao/nat64-assinantes-so-ipv6-saindo-pelo-ipv4-publico.md 59334b23-c4de-486b-9ebd-fd4334a6bfe9
+exemplos-de-configuracao/par-ativo-standby-com-vrrp.md 1b744272-3eab-4650-a541-efa9a0733b9a
+exemplos-de-configuracao/sd-wan-matriz-e-filial-por-tuneis-gre-com-bgp-e-bfd.md 4993500b-285e-4888-90bc-84a4f8749d15
 operar-2/adonde-van-los-registros-colector-transporte-y-retencion.md c7f9b61f-c8bc-4798-918c-d035e92fad2c
 operar-2/ampliar-la-capacidad-sin-tirar-suscriptores.md 8849e2d0-4737-404b-aa52-fab1e02e1eb7
 operar-2/comportamiento-nat-y-compatibilidad.md 89ccd042-92f2-4f07-9cb8-3441141b81d3
