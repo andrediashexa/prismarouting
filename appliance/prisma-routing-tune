@@ -918,7 +918,7 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
          control_plane_cores=None, main_thread="shared",
          control_plane_memory_gb=None, buffers_per_numa=None,
          cgnat_workers=None, _interim=False, keep_pci=None, mtu_kept=False,
-         rx_desc=None):
+         rx_desc=None, tx_desc=None):
     # The card this box is reached on, read for one reason: so the way back
     # can be computed off it below, before the bind takes it. It used to be
     # read to REFUSE that card when it was named (#123), and to let it
@@ -1340,6 +1340,8 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
         # The RX ring of each claimed card, in descriptors (#714); None is
         # the driver's own 1024 and writes nothing.
         "rx_desc": rx_desc,
+        # The TX ring, the same way (#722); None writes nothing.
+        "tx_desc": tx_desc,
         # The split (#466): VPP worker ids that receive and hand over, and
         # the ones that translate. Both empty is every worker doing both.
         "rx_wids": rx_wids,
@@ -1400,7 +1402,7 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
                        control_plane_memory_gb=control_plane_memory_gb,
                        buffers_per_numa=buffers_per_numa,
                        cgnat_workers=cgnat_workers, _interim=True,
-                       mtu_kept=mtu_kept, rx_desc=rx_desc)
+                       mtu_kept=mtu_kept, rx_desc=rx_desc, tx_desc=tx_desc)
             # Only a plan that is tuned by the same test as any other: a
             # half-measure that asks for what the kernel has not got is the
             # restart loop the conservative profile was written to avoid.
@@ -1967,6 +1969,13 @@ def render_vpp(p):
             # packets lost on average and 0.15% at the peak, while its
             # busiest worker was at 35 to 47%.
             + (f"    num-rx-desc {p['rx_desc']}\n" if p.get("rx_desc") else "")
+            # THE TX RING (#722): the same rule. Measured on the first
+            # production box at the driver's 1024: the card refused 0.058% of
+            # the packets the box sent over a day ("Tx packet drops (dpdk tx
+            # failure)", the tx-error of `show interface`), up to 0.15% in a
+            # window at 500 kpps, with the link at about 3 Gbps of 10 and no
+            # pause frames: a ring a burst fills, not a wire out of room.
+            + (f"    num-tx-desc {p['tx_desc']}\n" if p.get("tx_desc") else "")
             + (f"    workers {fmt_list(rx_wids)}\n" if rx_wids else "")
             + "  }\n" for c in devs)
         # `dev default` sets defaults for the devices named above; it does NOT
@@ -3041,6 +3050,10 @@ def main():
                     help="descriptors in each card's RX ring, a multiple of "
                          "8 from 64 to 8192; empty is the driver's 1024 "
                          "(#714)")
+    ap.add_argument("--tx-desc", type=int,
+                    help="descriptors in each card's TX ring, a multiple of "
+                         "8 from 64 to 8192; empty is the driver's 1024 "
+                         "(#722)")
     ap.add_argument("--buffers-per-numa", type=int,
                     help="packet buffers per NUMA node; empty is 16384 per "
                          "worker (#466)")
@@ -3124,7 +3137,8 @@ def main():
              control_plane_memory_gb=a.control_plane_memory_gb,
              buffers_per_numa=a.buffers_per_numa,
              cgnat_workers=a.cgnat_workers, keep_pci=keep_pci,
-             mtu_kept=os.path.exists(a.mtu_kept), rx_desc=a.rx_desc)
+             mtu_kept=os.path.exists(a.mtu_kept), rx_desc=a.rx_desc,
+             tx_desc=a.tx_desc)
 
     if a.would_claim:
         return would_claim(p, a.would_claim)
