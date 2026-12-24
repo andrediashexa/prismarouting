@@ -2244,7 +2244,8 @@ print("\n=== the cores table an operator sizes hardware from is the tuner's ==="
 # compared the table against the source code that computes it would be
 # agreeing with an expression rather than with an outcome.
 _WIKI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
-                     "wiki", "comecar-aqui", "dimensionamento-e-requisitos.md")
+                     "wiki", "comecar-aqui", "dimensionamento-e-requisitos",
+                     "nucleos-e-memoria-o-que-o-dataplane-usa.md")
 try:
     _page = open(_WIKI, encoding="utf-8").read()
 except OSError as _e:
