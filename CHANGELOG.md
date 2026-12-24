@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 - **No page of the Portuguese wiki is over 4,000 words: fifteen were split by task** ([#720](https://github.com/andrediashexa/hexarouting/issues/720), phase 3 of [#716](https://github.com/andrediashexa/hexarouting/issues/716)). The longest, the show-commands page, had 13,000 words and the second 10,500; each is now a short parent that keeps what most readers need, a table of its children, and child pages that hold the rest word for word, each ending with a pointer back. Nothing was rewritten and nothing dropped: the commands and screens that moved are the same text, and the checks that read them read them where they landed. Three tests that named a page by its file now read the page and its children: `test_doc_commands.py` (the interface, BGP and commit pages), `test_doc_copies.py` (the log-volume table) and `test_upgrade_artifact.sh`. English and Spanish follow in phase 4.
 
+- **The English and Spanish wikis have the restructured shape too** ([#721](https://github.com/andrediashexa/hexarouting/issues/721), phase 4 of [#716](https://github.com/andrediashexa/hexarouting/issues/716)). The fifteen long pages are split into a parent and children in both languages, section for section as the Portuguese ones; the entry path (start here, getting started, the dataplane card, how much machine and IP) is translated, and a "Configuration examples" category carries the eight complete scenarios in both. `test_wiki_scenarios.py` now also requires the configuration blocks of a translation to equal the Portuguese ones byte for byte. Published with the wiki and not as a numbered release: README and wiki changes are not releases.
+
 ### Fixed
 
 ## 0.161.10 - six more complete scenarios on the wiki
