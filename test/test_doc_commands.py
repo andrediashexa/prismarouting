@@ -400,7 +400,7 @@ print("\n=== the BGP page's table is what the VTY actually checks ===")
 from prismash import BGP_NEIGHBOUR, BGP_AF_NEIGHBOUR                # noqa: E402
 
 _bgp_page = os.path.join(REPO, "wiki", "referencia", "vty-prismash-guia-de-uso",
-                         "configuracao-de-bgp.md")
+                         "configuracao-de-bgp", "index.md")   # split by task (#720)
 _text = open(_bgp_page, encoding="utf-8").read()
 # The first word of the first cell of each row: the page writes
 # `capability extended-nexthop` as one command, and the grammar keys on the
@@ -453,12 +453,23 @@ _ref = os.path.join(REPO, "wiki", "referencia", "vty-prismash-guia-de-uso")
 for _page, _grammar, _what in (
         ("configuracao-de-pool.md", CGNAT_POOL, "a CGNAT pool"),
         ("configuracao-de-interface.md", INTERFACE_BLOCK, "an interface")):
+    # A page that has been split by task (#720) is a directory: the parent as
+    # index.md and its children beside it. The statements are named on the
+    # page AS A READER MEETS IT, which is all of them.
     _path = os.path.join(_ref, _page)
-    if not os.path.exists(_path):
+    _dir = _path[:-3]
+    if os.path.isdir(_dir):
+        _files = [os.path.join(_dir, f) for f in sorted(os.listdir(_dir))
+                  if f.endswith(".md")]
+    elif os.path.exists(_path):
+        _files = [_path]
+    else:
+        _files = []
+    if not _files:
         bad(f"{_page} is gone, so nothing here is comparing {_what}'s grammar "
             f"against anything")
         continue
-    _text = open(_path, encoding="utf-8").read()
+    _text = "\n".join(open(f, encoding="utf-8").read() for f in _files)
     # `exit`, `show` and `no` are in every block and are documented once, on
     # the pages about moving around and about removing things.
     _keys = sorted(set(_grammar) - {"exit", "show", "no"})
@@ -525,8 +536,12 @@ print("\n=== every commit refusal an operator can meet is on the commit page ===
 # red on a page that is right.
 _prismash = open(os.path.join(REPO, "src", "prismash", "prismash.py"),
                encoding="utf-8").read().split("\n")
-_page = open(os.path.join(REPO, "wiki", "referencia", "vty-prismash-guia-de-uso",
-                          "commit-rollback-e-save.md"), encoding="utf-8").read()
+# Split by task (#720): the refusals are on the child page, the rest on the
+# parent, and the page a reader meets is all of them.
+_cr = os.path.join(REPO, "wiki", "referencia", "vty-prismash-guia-de-uso",
+                   "commit-rollback-e-save")
+_page = "\n".join(open(os.path.join(_cr, _f), encoding="utf-8").read()
+                  for _f in sorted(os.listdir(_cr)) if _f.endswith(".md"))
 _wanted = []
 for _i, _l in enumerate(_prismash):
     if "ok = False" not in _l:

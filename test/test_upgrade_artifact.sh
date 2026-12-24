@@ -224,10 +224,10 @@ there are two: $(readlink -f "$ART/upgrade" 2>/dev/null)"
 # And the page does not teach a source path anyway. Read here rather than in
 # the English-only or documentation suites because it is this artifact's
 # layout that decides whether the page can avoid one.
-grep -q "sudo sh upgrade" "$REPO/wiki/operar/levar-a-caixa-para-uma-versao-nova.md" \
+grep -q "sudo sh upgrade" "$REPO/wiki/operar/levar-a-caixa-para-uma-versao-nova/index.md" \
   && ok "and the page an operator reads names that command" \
   || bad "the wiki does not tell an operator to run the root entry point"
-grep -q "appliance/" "$REPO/wiki/operar/levar-a-caixa-para-uma-versao-nova.md" \
+grep -q "appliance/" "$REPO/wiki/operar/levar-a-caixa-para-uma-versao-nova/index.md" \
   && bad "the wiki page names a path inside this product's source tree, which \
 is the one thing on it that asks an operator to know the layout" \
   || ok "and it names no path inside the source tree"
