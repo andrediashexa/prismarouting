@@ -6,10 +6,16 @@ Cada exemplo é uma situação que um provedor encontra, do começo ao fim. A ex
 
 | Cenário | O que você monta | Quando é o seu caso |
 |---------|------------------|---------------------|
-| [CGNAT determinístico com um upstream em BGP](/s/wiki/doc/cgnat-deterministico-com-um-upstream-em-bgp-RmNBNKJmXq) | Dois lados, pool por fórmula, a rota default e o anúncio do pool | Você tem endereço público para todos os assinantes ao mesmo tempo, e quer zero log de alocação |
+| [CGNAT determinístico com um upstream em BGP](/s/wiki/doc/cgnat-deterministico-com-um-upstream-em-bgp-RmNBNKJmXq) | Dois lados, pool por fórmula, a rota default e o anúncio do pool | Há endereço público para todos os assinantes ao mesmo tempo, e você quer zero log de alocação |
 | [CGNAT BPA com coletor IPFIX](/s/wiki/doc/cgnat-bpa-com-coletor-ipfix-k1fz8NvltJ) | O mesmo desenho com pool dinâmico, blocos sob demanda e a exportação dos registros | Há mais assinantes do que endereços, e você aceita guardar um registro por bloco |
+| [Dois upstreams em BGP, um primário e um reserva](/s/wiki/doc/dois-upstreams-em-bgp-um-primario-e-um-reserva-exvNbolXtO) | Dois enlaces de trânsito, saída pelo primário, volta preferida pelo primário | Você tem dois links e quer que a queda de um não derrube a rede |
+| [BNG PPPoE com RADIUS e CGNAT](/s/wiki/doc/bng-pppoe-com-radius-e-cgnat-EW1eYVJl48) | A caixa como concentrador PPPoE, autenticando no seu RADIUS, com plano de banda e CGNAT | Os assinantes discam, e a caixa substitui o concentrador |
+| [Par ativo/standby com VRRP](/s/wiki/doc/par-ativostandby-com-vrrp-H6CRFuL9mW) | Duas caixas com o mesmo endereço de serviço, uma ativa e outra de reserva | A queda de uma caixa não pode parar os assinantes |
+| [NAT64: assinantes só IPv6 saindo pelo IPv4 público](/s/wiki/doc/nat64-assinantes-so-ipv6-saindo-pelo-ipv4-publico-4vvMDIuBYo) | Um pool NAT64 no espaço público do CGNAT, com PREF64 para os CLATs | Os assinantes recebem só IPv6 e precisam alcançar destinos IPv4 |
+| [Gerência numa VRF própria](/s/wiki/doc/gerencia-numa-vrf-propria-VcYjuAZamH) | A placa de gerência e as rotas dela numa VRF, a default dos assinantes sozinha na tabela principal | A caixa vai a produção e a gerência não pode disputar a rota default |
+| [SD-WAN: matriz e filial por túneis GRE com BGP e BFD](/s/wiki/doc/sd-wan-matriz-e-filial-por-tuneis-gre-com-bgp-e-bfd-vuvUucvfJH) | Dois hubs e uma filial, eBGP e BFD em cada túnel, com a política que separa o dentro e o fora | Você liga uma matriz e filiais por túneis |
 
-Cada página abre com a topologia, traz a configuração inteira em um bloco que a caixa carrega, diz o que trocar para o seu caso e fecha com como conferir. Os exemplos que faltam (dois upstreams, PPPoE, par ativo/standby, SD-WAN, NAT64 e gerência numa VRF própria) entram um a um.
+Cada página abre com a topologia, traz a configuração inteira em um bloco que a caixa carrega, diz o que trocar para o seu caso e fecha com como conferir. Cada bloco foi lido pela própria VTY antes de a página ser publicada.
 
 # Ver também
 
