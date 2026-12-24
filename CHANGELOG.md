@@ -77,6 +77,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Six more complete wiki scenarios, and a test that reads them better** ([#719](https://github.com/andrediashexa/hexarouting/issues/719), phase 2 of [#716](https://github.com/andrediashexa/hexarouting/issues/716)). Two upstreams in BGP, a PPPoE BNG with RADIUS and CGNAT, an active/standby pair with VRRP (one block per box), NAT64 for IPv6-only subscribers, a management VRF, and an SD-WAN hub and branch over GRE with BGP and BFD, all in the new examples category. `test/test_wiki_scenarios.py` now reads every block of a page, and its fixture learned virtual routers, GRE and IPIP tunnels and their MTU, and keeps every file the product writes under /etc in a temporary directory. A block with a semantic mistake is refused: measured on a PPPoE block with no gateway, one whose address-pool no CGNAT pool covers, and a NAT64 prefix longer than the subscriber length. What it cannot read is said in the test: the routing text after the routing marker is FRR's and FRR is a stub there, and the Linux half of a commit is a command that succeeds. The BGP, route-map and prefix-list text of three scenarios was fed once to a real FRR and accepted. Portuguese only.
+
 ### Fixed
 
 ## 0.161.9 - the wiki has complete scenarios
