@@ -100,6 +100,7 @@ python3 test/test_transceiver.py
 python3 test/test_prismash_transceiver.py
 python3 test/test_tuneadvice.py
 python3 test/test_loadview.py
+python3 test/test_cardrings.py
 python3 test/test_prefixsets.py
 python3 test/test_prefix_sets_kept.py
 python3 test/test_schedule.py

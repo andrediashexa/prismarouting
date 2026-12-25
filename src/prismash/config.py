@@ -22,6 +22,7 @@ import policy as policy_mod
 import eventfwd
 import aaa as aaa_mod
 import steering as steering_mod
+import cardrings
 import pppoe as pppoe_mod
 
 from system import (SSH_FIELDS, SSH_DEFAULTS, User, validate_ssh,
@@ -184,7 +185,34 @@ def memory_error(key, value):
 #: ("unsupported SFP+ or QSFP module type"), and the box came up with no
 #: X520. With allow_unsupported_sfp=1 the same card came up at 10 Gbps.
 HARDWARE_LEVEL = "hardware"
-HARDWARE_KEYS = {"unsupported-sfp": "PRISMA_ALLOW_UNSUPPORTED_SFP"}
+#: The rings of the dataplane's cards (#723) are the same kind of setting:
+#: tune.env, read when the dataplane starts, so a reboot.
+HARDWARE_KEYS = {"unsupported-sfp": "PRISMA_ALLOW_UNSUPPORTED_SFP",
+                 "rx-ring": "PRISMA_RX_DESC",
+                 "tx-ring": "PRISMA_TX_DESC"}
+
+
+def ring_error(key, value):
+    """
+    Why `<rx|tx>-ring <value>` cannot be taken, or None: not a figure, or not
+    one the installed card takes. The card is cardrings.current()'s, so a box
+    with the dataplane's card in startup.conf is told its own limits and one
+    that has none is held to what every card takes.
+
+    The value is not repeated: the operator has just typed it, and the VTY
+    prefixes the level (`hardware: `), so a ten-digit figure and two driver
+    names would not fit a 79-column console.
+    """
+    if not is_number(value) or int(value) < 1:
+        return f"expected: {key} <descriptors>, a whole number"
+    seen = cardrings.current()
+    if cardrings.error(int(value), seen["limits"]) is None:
+        return None
+    who = " and ".join(seen["families"]) if seen["known"] \
+        else "an unknown card"
+    # The mlx5 parenthesis is for the screen, which has the room.
+    rule = cardrings.describe(seen["limits"]).split(" (")[0]
+    return f"{key} must be {rule} on {who}"
 
 
 def hardware_error(key, value):
@@ -194,7 +222,10 @@ def hardware_error(key, value):
             return ("expected: unsupported-sfp <allow|refuse>; refuse is "
                     "the default")
         return None
-    return "under 'hardware' there is 'unsupported-sfp'"
+    if key in ("rx-ring", "tx-ring"):
+        return ring_error(key, value)
+    return ("under 'hardware' there is 'unsupported-sfp', 'rx-ring' and "
+            "'tx-ring'")
 
 
 #: Where the box's record of events goes (#588 phase 3): `system` >
