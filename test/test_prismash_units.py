@@ -2521,6 +2521,142 @@ finally:
     prismash.Shell.PROC_CMDLINE = _saved_pc
 ok("system > hardware: stored, the tuner run, shown beside this boot")
 
+print("\n=== system > hardware: the rings, refused by what the card takes (#723) ===")
+import cardrings as _cardrings     # noqa: E402
+_rt = os.path.join(_root, "tune-ring")
+_tune = os.path.join(_rt, "tune.env")
+_pcid = os.path.join(_rt, "pci")
+_sconf = os.path.join(_rt, "startup.conf")
+_saved_ring = (prismash.Shell.TUNE_ENV, prismash.Shell.PCI_DEVICES,
+               prismash.Shell.STARTUP_CONF, _cardrings.PROVIDER)
+
+
+def _card(pci, vendor, device):
+    os.makedirs(os.path.join(_pcid, pci), exist_ok=True)
+    for _n, _v in (("vendor", vendor), ("device", device)):
+        with open(os.path.join(_pcid, pci, _n), "w") as _f:
+            _f.write(f"0x{_v:04x}\n")
+
+
+try:
+    prismash.Shell.TUNE_ENV = _tune
+    prismash.Shell.PCI_DEVICES = _pcid
+    prismash.Shell.STARTUP_CONF = _sconf
+    os.makedirs(_pcid, exist_ok=True)
+    with open(_tune, "w") as _f:
+        _f.write("PRISMA_CGNAT_MEMORY_GB=8\n")
+    with open(_sconf, "w") as _f:
+        _f.write("dpdk {\n  dev 0000:3b:00.0 {\n    name ens16\n  }\n}\n")
+    _card("0000:3b:00.0", 0x8086, 0x154d)          # the first box's 82599
+    sh = shell()
+    _real = lambda: prismash.Shell.running_config(sh)
+    sh.candidate = _real()
+    for _l in ("system", "hardware"):
+        driven(lambda: sh.do_config(_l))
+    for _l, _want in (("tx-ring 4100", "tx-ring must be 64 to 8192, a multiple "
+                                      "of 8 on ixgbe"),
+                      ("rx-ring 8200", "rx-ring must be 64 to 8192"),
+                      ("tx-ring 63", "tx-ring must be 64 to 8192"),
+                      ("rx-ring lots", "expected: rx-ring <descriptors>"),
+                      ("tx-ring 0", "expected: tx-ring <descriptors>")):
+        rv, text = driven(lambda: sh.do_config(_l))
+        check(_want in text and sh.candidate.hardware == {},
+              f"{_l!r} is refused, by name, and changes nothing: {text!r}")
+        check(all(len(_x) <= 79 for _x in text.splitlines()),
+              f"{_l!r}: the refusal fits 79 columns")
+    driven(lambda: sh.do_config("tx-ring 2048"))
+    driven(lambda: sh.do_config("rx-ring 4104"))
+    check(sh.candidate.hardware == {"tx-ring": "2048", "rx-ring": "4104"},
+          f"what the card takes is staged: {sh.candidate.hardware}")
+    # A commit that changes only a ring touches nothing running.
+    _calls = []
+    _run0 = sh.sys._run
+    sh.sys._run = lambda argv, *a, **k: (_calls.append(list(argv)), (0, ""))[1]
+    rv, text = driven(lambda: sh.apply_hardware(sh.candidate.hardware))
+    sh.sys._run = _run0
+    with open(_tune) as _f:
+        _got = _f.read()
+    check("PRISMA_TX_DESC=2048\n" in _got and "PRISMA_RX_DESC=4104\n" in _got
+          and "PRISMA_CGNAT_MEMORY_GB=8\n" in _got,
+          f"both rings reach tune.env, the rest stays: {_got!r}")
+    check(_calls == [],
+          f"and the tuner is NOT run on a live box (#712): {_calls}")
+    check("RX ring set to 4104" in text and "TX ring set to 2048"
+          in text and "in effect from the next reboot" in text
+          and "ixgbe refuses" not in text,
+          f"the commit says what and when, and nothing about SFP+: {text!r}")
+    check(_real().hardware == {"tx-ring": "2048", "rx-ring": "4104"},
+          "read back into the running configuration")
+    check("  hardware\n   tx-ring 2048" in _real().text().replace("\n  ", "\n ")
+          or "tx-ring 2048" in _real().text(), "which writes it in the system block")
+    rv, text = driven(lambda: sh.show_system_hardware())
+    check("  0000:3b:00.0\n    driver family ixgbe\n    PCI ID 8086:154d\n" in text
+          and "a ring takes 64 to 8192, a multiple of 8" in text
+          and "RX ring              set to 4104" in text
+          and "TX ring              set to 2048" in text
+          and "NOT TAKEN" not in text,
+          f"the screen names the card, its limits and the figures: {text!r}")
+    check(all(len(_x) <= 79 for _x in text.splitlines()),
+          "and every row fits 79 columns")
+    check(sh.card_rings()["families"] == ["ixgbe"]
+          and sh.card_rings()["limits"]["multiple"] == 8,
+          f"card_rings: the cards startup.conf names, by sysfs: "
+          f"{sh.card_rings()}")
+    # The same card now an X710: 4104 is a multiple of 8, not of 32.
+    _card("0000:3b:00.0", 0x8086, 0x1572)
+    rv, text = driven(lambda: sh.do_config("rx-ring 4104"))
+    check("rx-ring must be 64 to 8160, a multiple of 32 on i40e" in text,
+          f"a figure ixgbe takes and i40e does not is refused on an i40e: {text!r}")
+    rv, text = driven(lambda: sh.show_system_hardware())
+    check("RX ring              set to 4104" in text
+          and "NOT TAKEN: the cards take 64 to 8160, a multiple of 32" in text,
+          f"and a figure already in tune.env that it refuses is said: {text!r}")
+    check(_real().hardware.get("rx-ring") is None,
+          "and is not read back as a setting")
+    # A card nobody has measured: held to what every family takes.
+    _card("0000:3b:00.0", 0x1af4, 0x1000)
+    rv, text = driven(lambda: sh.do_config("tx-ring 8192"))
+    check("tx-ring must be 64 to 4096, a power of two on an unknown "
+          "card" in text, f"an unknown card: {text!r}")
+    rv, text = driven(lambda: sh.show_system_hardware())
+    check("driver family not known to this release\n    PCI ID 1af4:1000" in text
+          and "a power of two from 64 to 4096" in text
+          and all(len(_x) <= 79 for _x in text.splitlines()),
+          f"and the screen says it is not known: {text!r}")
+    # No card named in startup.conf yet.
+    with open(_sconf, "w") as _f:
+        _f.write("dpdk {\n}\n")
+    rv, text = driven(lambda: sh.show_system_hardware())
+    check("none is named in the startup configuration yet" in text,
+          f"no card named: {text!r}")
+    rv, text = driven(lambda: sh.do_config("tx-ring 2048"))
+    check(sh.candidate.hardware.get("tx-ring") == "2048",
+          "and 2048 is still taken: it is what every card takes")
+    # Back to the default.
+    driven(lambda: sh.do_config("no tx-ring"))
+    driven(lambda: sh.do_config("no rx-ring"))
+    check(sh.candidate.hardware == {}, "'no tx-ring' and 'no rx-ring' take them out")
+    driven(lambda: sh.apply_hardware(sh.candidate.hardware))
+    with open(_tune) as _f:
+        _got = _f.read()
+    check("PRISMA_TX_DESC=\n" in _got and "PRISMA_RX_DESC=\n" in _got
+          and _real().hardware == {},
+          f"and the file says the driver's default again: {_got!r}")
+    # The provider: a unit with no Shell asking, a file loaded at boot.
+    check(_config.hardware_error("tx-ring", "2048") is None,
+          "hardware_error reaches the provider the Shell set")
+    _cardrings.PROVIDER = None
+    check(_config.hardware_error("tx-ring", "8192").startswith(
+          "tx-ring must be 64 to 4096")
+          and "'rx-ring' and 'tx-ring'" in _config.hardware_error("x", "1"),
+          "and with none, what every card takes; the level names both keys")
+    check(_config.ring_error("tx-ring", "-5").startswith("expected: tx-ring"),
+          "ring_error: a negative figure is not a ring")
+finally:
+    (prismash.Shell.TUNE_ENV, prismash.Shell.PCI_DEVICES,
+     prismash.Shell.STARTUP_CONF, _cardrings.PROVIDER) = _saved_ring
+ok("system > hardware: the rings, refused by what the card takes")
+
 print("\n=== system > logging: where the record of events goes (#588 phase 3) ===")
 _conf = os.environ["PRISMA_LOGGING_CONF"]
 sh = shell()
