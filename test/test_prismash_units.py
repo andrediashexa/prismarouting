@@ -2581,7 +2581,7 @@ try:
           f"both rings reach tune.env, the rest stays: {_got!r}")
     check(_calls == [],
           f"and the tuner is NOT run on a live box (#712): {_calls}")
-    check("RX ring 4104 descriptors" in text and "TX ring 2048 descriptors"
+    check("RX ring set to 4104" in text and "TX ring set to 2048"
           in text and "in effect from the next reboot" in text
           and "ixgbe refuses" not in text,
           f"the commit says what and when, and nothing about SFP+: {text!r}")
@@ -2590,22 +2590,26 @@ try:
     check("  hardware\n   tx-ring 2048" in _real().text().replace("\n  ", "\n ")
           or "tx-ring 2048" in _real().text(), "which writes it in the system block")
     rv, text = driven(lambda: sh.show_system_hardware())
-    check("0000:3b:00.0  ixgbe (8086:154d)" in text
+    check("  0000:3b:00.0\n    driver family ixgbe\n    PCI ID 8086:154d\n" in text
           and "a ring takes 64 to 8192, a multiple of 8" in text
-          and "RX ring              4104 descriptors" in text
-          and "TX ring              2048 descriptors" in text
+          and "RX ring              set to 4104" in text
+          and "TX ring              set to 2048" in text
           and "NOT TAKEN" not in text,
           f"the screen names the card, its limits and the figures: {text!r}")
     check(all(len(_x) <= 79 for _x in text.splitlines()),
           "and every row fits 79 columns")
+    check(sh.card_rings()["families"] == ["ixgbe"]
+          and sh.card_rings()["limits"]["multiple"] == 8,
+          f"card_rings: the cards startup.conf names, by sysfs: "
+          f"{sh.card_rings()}")
     # The same card now an X710: 4104 is a multiple of 8, not of 32.
     _card("0000:3b:00.0", 0x8086, 0x1572)
     rv, text = driven(lambda: sh.do_config("rx-ring 4104"))
     check("rx-ring must be 64 to 8160, a multiple of 32 on i40e" in text,
           f"a figure ixgbe takes and i40e does not is refused on an i40e: {text!r}")
     rv, text = driven(lambda: sh.show_system_hardware())
-    check("RX ring              4104 descriptors" in text
-          and "NOT TAKEN: not a multiple of 32" in text,
+    check("RX ring              set to 4104" in text
+          and "NOT TAKEN: the cards take 64 to 8160, a multiple of 32" in text,
           f"and a figure already in tune.env that it refuses is said: {text!r}")
     check(_real().hardware.get("rx-ring") is None,
           "and is not read back as a setting")
@@ -2615,8 +2619,9 @@ try:
     check("tx-ring must be 64 to 4096, a power of two on an unknown "
           "card" in text, f"an unknown card: {text!r}")
     rv, text = driven(lambda: sh.show_system_hardware())
-    check("not known to this release" in text
-          and "a power of two from 64 to 4096" in text,
+    check("driver family not known to this release\n    PCI ID 1af4:1000" in text
+          and "a power of two from 64 to 4096" in text
+          and all(len(_x) <= 79 for _x in text.splitlines()),
           f"and the screen says it is not known: {text!r}")
     # No card named in startup.conf yet.
     with open(_sconf, "w") as _f:
