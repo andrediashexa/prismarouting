@@ -21,6 +21,7 @@ configure
 | `control-plane`, `main-thread`, `workers`, `cgnat-workers` | `system` > `cpu` | los núcleos por rol |
 | `control-plane`, `buffers` | `system` > `memory` | la memoria por rol |
 | `unsupported-sfp allow` | `system` > `hardware` | la placa ixgbe (X520 y familia) acepta un módulo SFP+ que Intel no homologó; `no unsupported-sfp` vuelve al valor por defecto, que rechaza |
+| `rx-ring <n>`, `tx-ring <n>` | `system` > `hardware` | el anillo de recepción y el de transmisión de cada cola de la placa, en descriptores (por defecto 1024); el equipo rechaza lo que la placa instalada no acepta; `no rx-ring` y `no tx-ring` vuelven al valor por defecto |
 | `host <dirección> [...]` | `system` > `logging` | envía el registro de eventos del equipo a un syslog; vale **en el commit** (vea más abajo) |
 | `vrf <nombre>` | `system` > `management` | los servicios del propio equipo pasan a vivir en la VRF de gestión; vale **en el commit** (vea más abajo) |
 
@@ -47,6 +48,52 @@ configure
 ```
 
 Vale a partir del próximo arranque: el equipo pone `ixgbe.allow_unsupported_sfp=1` en la línea de comandos del kernel, que el driver lee cuando carga. `show system hardware` muestra lo que está configurado y lo que tiene el arranque actual. Intel advierte que un módulo que no probó puede ser inestable; por eso viene desactivado.
+
+## El anillo de la placa: `rx-ring` y `tx-ring`
+
+Cada cola de cada placa tiene un anillo de recepción y uno de transmisión, medidos en descriptores: cuántos paquetes guarda la placa mientras el dataplane aún no los busca (RX) o mientras ella aún no puede enviarlos (TX). El valor por defecto del driver es 1024. Un anillo mayor absorbe ráfagas cortas a costa de un poco de memoria, y es lo primero que se prueba cuando el `rx-miss` o el `tx-error` de `show interface` crecen sin que el enlace esté saturado.
+
+```
+configure
+ system
+  hardware
+   tx-ring 2048
+   exit
+  exit
+ commit
+```
+
+Lo que un anillo acepta depende de la placa, y el equipo sabe cuál tiene. Un número que la placa instalada no acepta se rechaza en el acto, diciendo lo que sí acepta:
+
+```
+error: hardware: tx-ring must be 64 to 8192, a multiple of 8 on ixgbe
+```
+
+| Placa | Lo que acepta el anillo |
+|-------|-------------------------|
+| Intel X520, X540, X550 y familia (`ixgbe`) | de 64 a 8192, múltiplo de 8 |
+| Intel X710, XL710 y familia (`i40e`) | de 64 a 8160, múltiplo de 32 |
+| Mellanox ConnectX (`mlx5`) | potencia de 2, de 64 hasta el máximo que informa el firmware de la placa |
+
+Con más de una placa entregada al dataplane, el número vale para todas, y el equipo aplica el límite de la más restrictiva. Una placa que la tabla no conoce se trata con lo que aceptan todas las familias, una potencia de 2 de 64 a 4096, y la pantalla dice que no la conoce.
+
+El anillo se lee cuando el dataplane arranca, así que vale a partir del próximo arranque: el `commit` graba el número y **no reinicia nada**. Reiniciar el dataplane detiene el reenvío y descarta el bloque de puertos y las sesiones de **todos** los abonados; hágalo en una ventana. `show system hardware` dice qué placas tomó el dataplane, qué acepta cada una y qué está configurado:
+
+```
+cards the dataplane claims:
+  0000:3b:00.0
+    driver family ixgbe
+    PCI ID 8086:154d
+  a ring takes 64 to 8192, a multiple of 8
+configured, in effect from the next reboot:
+  unsupported SFP+     refused, ixgbe's default
+  RX ring              set to 4104
+  TX ring              set to 2048
+this boot:
+  unsupported SFP+     refused, ixgbe's default
+```
+
+Para saber si el anillo mayor ayudó, compare la **tasa** del `tx-error` (cuánto subió, dividido por los paquetes enviados en el mismo intervalo) antes y después, a la misma hora de tráfico. El contador solo crece y por sí solo no dice nada.
 
 ## A dónde va el registro de eventos: `system` > `logging`
 

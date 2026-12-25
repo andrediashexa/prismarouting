@@ -21,6 +21,7 @@ configure
 | `control-plane`, `main-thread`, `workers`, `cgnat-workers` | `system` > `cpu` | the cores per role |
 | `control-plane`, `buffers` | `system` > `memory` | the memory per role |
 | `unsupported-sfp allow` | `system` > `hardware` | the ixgbe card (X520 and family) accepts an SFP+ module Intel has not qualified; `no unsupported-sfp` returns to the default, which refuses |
+| `rx-ring <n>`, `tx-ring <n>` | `system` > `hardware` | the receive and the transmit ring of each queue of the card, in descriptors (default 1024); the box refuses what the installed card does not take; `no rx-ring` and `no tx-ring` return to the default |
 | `host <address> [...]` | `system` > `logging` | sends the box's event log to a syslog; takes effect **at commit** (see below) |
 | `vrf <name>` | `system` > `management` | the box's own services move into the management VRF; takes effect **at commit** (see below) |
 
@@ -47,6 +48,52 @@ configure
 ```
 
 It takes effect from the next boot: the box puts `ixgbe.allow_unsupported_sfp=1` on the kernel command line, which the driver reads when it loads. `show system hardware` shows what is configured and what the current boot has. Intel warns that a module it has not tested may be unstable; that is why it ships off.
+
+## The card's ring: `rx-ring` and `tx-ring`
+
+Every queue of every card has a receive and a transmit ring, measured in descriptors: how many packets the card holds while the dataplane has not yet fetched them (RX) or while it cannot yet send them (TX). The driver's default is 1024. A larger ring absorbs short bursts at the cost of a little memory, and it is what to try first when the `rx-miss` or `tx-error` of `show interface` keeps growing while the link is not saturated.
+
+```
+configure
+ system
+  hardware
+   tx-ring 2048
+   exit
+  exit
+ commit
+```
+
+What a ring takes depends on the card, and the box knows which one it has. A number the installed card does not take is refused at once, saying what it does take:
+
+```
+error: hardware: tx-ring must be 64 to 8192, a multiple of 8 on ixgbe
+```
+
+| Card | What the ring takes |
+|------|---------------------|
+| Intel X520, X540, X550 and family (`ixgbe`) | 64 to 8192, a multiple of 8 |
+| Intel X710, XL710 and family (`i40e`) | 64 to 8160, a multiple of 32 |
+| Mellanox ConnectX (`mlx5`) | a power of 2, from 64 up to the maximum the card's firmware reports |
+
+With more than one card handed to the dataplane, the number goes to all of them, and the box applies the limit of the strictest. A card the table does not know is held to what every family takes, a power of 2 from 64 to 4096, and the screen says it does not know it.
+
+The ring is read when the dataplane starts, so it applies from the next boot: `commit` writes the number and **restarts nothing**. Restarting the dataplane stops forwarding and discards the port block and the sessions of **all** subscribers; do it in a window. `show system hardware` says which cards the dataplane took, what each takes and what is configured:
+
+```
+cards the dataplane claims:
+  0000:3b:00.0
+    driver family ixgbe
+    PCI ID 8086:154d
+  a ring takes 64 to 8192, a multiple of 8
+configured, in effect from the next reboot:
+  unsupported SFP+     refused, ixgbe's default
+  RX ring              set to 4104
+  TX ring              set to 2048
+this boot:
+  unsupported SFP+     refused, ixgbe's default
+```
+
+To know whether the larger ring helped, compare the **rate** of `tx-error` (how much it rose, divided by the packets sent in the same interval) before and after, at the same time of day. The counter alone only grows and says nothing.
 
 ## Where the event log goes: `system` > `logging`
 
