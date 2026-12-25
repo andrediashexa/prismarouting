@@ -110,8 +110,8 @@ carried, applied to the other two.
 | `PRISMA_MAIN_THREAD` | `shared` or `dedicated`, or empty for shared | empty | shared |
 | `PRISMA_CONTROL_PLANE_MEMORY_GB` | whole GB, 1 or more, or empty for a quarter of the RAM | empty | a quarter of the RAM, at least 2 |
 | `PRISMA_BUFFERS_PER_NUMA` | digits, or empty for 16384 per worker | empty | 16384 per worker |
-| `PRISMA_RX_DESC` | a multiple of 8 from 64 to 8192, or empty for the driver's 1024 | empty | 1024 descriptors a card; the key is read at the dataplane's start, so setting it is a restart (#714) |
-| `PRISMA_TX_DESC` | a multiple of 8 from 64 to 8192, or empty for the driver's 1024 | empty | 1024 descriptors a card; the key is read at the dataplane's start, so setting it is a restart (#722) |
+| `PRISMA_RX_DESC` | what the card takes: ixgbe 64 to 8192 in multiples of 8, i40e 64 to 8160 in multiples of 32, mlx5 a power of two - or empty for the driver's 1024; written by `system` > `hardware` > `rx-ring` | empty | 1024 descriptors a card; the key is read at the dataplane's start, so setting it is a restart (#714, #723) |
+| `PRISMA_TX_DESC` | what the card takes: ixgbe 64 to 8192 in multiples of 8, i40e 64 to 8160 in multiples of 32, mlx5 a power of two - or empty for the driver's 1024; written by `system` > `hardware` > `tx-ring` | empty | 1024 descriptors a card; the key is read at the dataplane's start, so setting it is a restart (#722, #723) |
 | `PRISMA_CGNAT_WORKERS` | digits, 1 or more, or empty for every worker | empty | every worker receives and translates |
 | `PRISMA_ALLOW_UNSUPPORTED_SFP` | `allow` or `refuse`, or empty for refuse; written by `system` > `hardware` > `unsupported-sfp` | empty | refuse: ixgbe takes only the SFP+ modules it lists |
 | `PRISMA_MANAGEMENT_VRF` | the management VRF's name, or empty; written by `system` > `management` > `vrf` | empty | used only to name the VRF in the boot's report |

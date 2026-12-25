@@ -3752,6 +3752,66 @@ with tempfile.TemporaryDirectory() as root:
           "and not in `dev default`, which names no card")
     print("  num-tx-desc 2048 in the card's stanza, nothing without the key")
 
+print("\n=== a ring the card does not take is dropped, and said (#723) ===")
+with tempfile.TemporaryDirectory() as root:
+    build(root, sockets=1, cores_per_socket=8, threads=1, nic_node=0,
+          hugepages_gb=6, isolated="1-7", nic_pci="0000:3b:00.0")
+    ip_stub(maxmtu=1500)
+    topo = tune.Topology(root)
+
+    def _ids(vendor, device):
+        d = f"{root}/sys/bus/pci/devices/0000:3b:00.0"
+        os.makedirs(d, exist_ok=True)
+        w(f"{d}/vendor", f"0x{vendor:04x}\n")
+        w(f"{d}/device", f"0x{device:04x}\n")
+
+    # An 82599: 4104 is a multiple of 8, so it is taken, in both rings.
+    _ids(0x8086, 0x154d)
+    _r = tune.plan(topo, "eth0", 200000, rx_desc=4104, tx_desc=4104)
+    check(_r["rx_desc"] == 4104 and _r["tx_desc"] == 4104
+          and _r["ring_notes"] == [],
+          f"an ixgbe takes 4104: {_r['rx_desc']} {_r['tx_desc']} "
+          f"{_r['ring_notes']}")
+    # An X710: the same figure is not a multiple of 32. DPDK would refuse the
+    # card for it and take the dataplane down; the tuner drops it instead.
+    _ids(0x8086, 0x1572)
+    _r = tune.plan(topo, "eth0", 200000, rx_desc=4104, tx_desc=2048)
+    check(_r["rx_desc"] is None and _r["tx_desc"] == 2048
+          and len(_r["ring_notes"]) == 1
+          and "PRISMA_RX_DESC 4104 is not taken by 0000:3b:00.0: i40e takes "
+              "64 to 8160, a multiple of 32; the driver's 1024 stands"
+          in _r["ring_notes"][0],
+          f"an i40e refuses 4104 and keeps 2048: {_r['rx_desc']} "
+          f"{_r['tx_desc']} {_r['ring_notes']}")
+    check("num-rx-desc" not in tune.render_vpp(_r)
+          and "num-tx-desc 2048" in tune.render_vpp(_r),
+          "so the refused ring is not in startup.conf and the other is")
+    check("# WARNING: PRISMA_RX_DESC 4104 is not taken"
+          in tune.render_report(_r, None), "and the report warns")
+    # A ConnectX: a power of two.
+    _ids(0x15b3, 0x1017)
+    _r = tune.plan(topo, "eth0", 200000, tx_desc=3000)
+    check(_r["tx_desc"] is None and "mlx5 takes 64 up, a power of two"
+          in _r["ring_notes"][0],
+          f"an mlx5 refuses 3000: {_r['ring_notes']}")
+    # A card nobody has measured keeps what it has always been given.
+    _ids(0x1af4, 0x1000)
+    _r = tune.plan(topo, "eth0", 200000, rx_desc=8192, tx_desc=1000)
+    check(_r["rx_desc"] == 8192 and _r["tx_desc"] == 1000
+          and _r["ring_notes"] == [],
+          f"a card not known is not refused: {_r['rx_desc']} {_r['tx_desc']}")
+    # No ids at all (sysfs says nothing): the same.
+    shutil.rmtree(f"{root}/sys/bus/pci/devices/0000:3b:00.0")
+    _r = tune.plan(topo, "eth0", 200000, rx_desc=4104)
+    check(_r["rx_desc"] == 4104 and _r["ring_notes"] == [],
+          "a card sysfs has no ids for is not refused")
+    check(tune.plan(topo, "eth0", 200000)["ring_notes"] == [],
+          "nothing asked, nothing said")
+    check(topo.pci_ids("0000:00:00.0") == (None, None),
+          "pci_ids: a device sysfs has no entry for is (None, None)")
+    print("  a figure a known card does not take is dropped and reported; "
+          "an unknown card is left alone")
+
 _wc = [(1, [1, 9]), (2, [2, 10]), (3, [3, 11])]
 check(tune.interim_workers(_wc, [], [1, 2, 9, 10]) == 2,
       "two whole cores isolated did not give two workers")

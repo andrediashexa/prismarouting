@@ -327,6 +327,19 @@ class Topology:
         # box has no card".
         return None
 
+    def pci_ids(self, pci):
+        """(vendor, device) of a PCI address as ints; None where sysfs does
+        not say. sysfs keeps both whichever driver holds the card, which is
+        why the rings are checked on them and not on the driver's name."""
+        out = []
+        for name in ("vendor", "device"):
+            try:
+                with open(self.p("sys/bus/pci/devices", pci, name)) as f:
+                    out.append(int(f.read().strip(), 16))
+            except (OSError, ValueError):
+                out.append(None)
+        return tuple(out)
+
     def pci_nics(self):
         """
         Every netdev on this box that resolves to a PCI address.
@@ -913,6 +926,63 @@ def write_management_path(handover, path=None):
     return None
 
 
+# THE RINGS A CARD TAKES (#723). The same table as src/prismash/cardrings.py,
+# which the VTY reads to refuse a figure at the command; this is a standalone
+# script and does not import the VTY's package, so test/test_cardrings.py
+# fails the day the two differ. Read from DPDK 25.03's own sources: the
+# ixgbe, i40e and mlx5 drivers' descriptor limits and PCI ID tables.
+RING_FAMILIES = {
+    "ixgbe": {"min": 64, "max": 8192, "multiple": 8, "power_of_two": False},
+    "i40e": {"min": 64, "max": 8160, "multiple": 32, "power_of_two": False},
+    "mlx5": {"min": 64, "max": None, "multiple": 1, "power_of_two": True},
+}
+RING_IDS = {}
+for _d in (0x10b6, 0x10c6, 0x10c7, 0x10c8, 0x10db, 0x10dd, 0x10e1, 0x10ec,
+           0x10f1, 0x10f4, 0x10f7, 0x10f8, 0x10f9, 0x10fb, 0x10fc, 0x1507,
+           0x1508, 0x150b, 0x1514, 0x1517, 0x151c, 0x1528, 0x1529, 0x152a,
+           0x154a, 0x154d, 0x154f, 0x1557, 0x1558, 0x1560, 0x1563, 0x15aa,
+           0x15ab, 0x15ac, 0x15ad, 0x15ae, 0x15b0, 0x15c2, 0x15c3, 0x15c4,
+           0x15c6, 0x15c7, 0x15c8, 0x15ca, 0x15cc, 0x15ce, 0x15d1, 0x15e4,
+           0x15e5, 0x57ae, 0x57af, 0x57b0, 0x57b1, 0x57b2):
+    RING_IDS[(0x8086, _d)] = "ixgbe"
+for _d in (0x0cf8, 0x0d58, 0x0dd2, 0x0dda, 0x101f, 0x104e, 0x104f, 0x1572,
+           0x1574, 0x1580, 0x1581, 0x1583, 0x1584, 0x1585, 0x1586, 0x1587,
+           0x1588, 0x1589, 0x158a, 0x158b, 0x15ff, 0x37ce, 0x37cf, 0x37d0,
+           0x37d1, 0x37d2, 0x37d3):
+    RING_IDS[(0x8086, _d)] = "i40e"
+for _d in (0x1013, 0x1015, 0x1017, 0x1019, 0x101b, 0x101d, 0x101f, 0x1021,
+           0x1023, 0xa2d2, 0xa2d6, 0xa2dc):
+    RING_IDS[(0x15b3, _d)] = "mlx5"
+
+
+def ring_rule(lim):
+    """What a ring may be, in a few words: `64 to 8192, a multiple of 8`."""
+    span = (f"{lim['min']} to {lim['max']}" if lim["max"] is not None
+            else f"{lim['min']} up")
+    if lim["power_of_two"]:
+        return span + ", a power of two"
+    if lim["multiple"] > 1:
+        return span + f", a multiple of {lim['multiple']}"
+    return span
+
+
+def ring_refusal(n, family):
+    """
+    Why a ring of `n` descriptors is not one a card of this driver family
+    takes, or None. A family that is not known is None as well: the tuner
+    refuses what it KNOWS a card does not take, and a card nobody has measured
+    keeps what it has always been given.
+    """
+    lim = RING_FAMILIES.get(family)
+    if lim is None:
+        return None
+    if (lim["min"] <= n and (lim["max"] is None or n <= lim["max"])
+            and n % lim["multiple"] == 0
+            and not (lim["power_of_two"] and n & (n - 1))):
+        return None
+    return f"{family} takes {ring_rule(lim)}"
+
+
 def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
          config_path=None, vpp_base=None, mgmt_conf=None, cgnat_memory_gb=None,
          control_plane_cores=None, main_thread="shared",
@@ -1061,6 +1131,28 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
                       "pci": topo.nic_pci(n),
                       "tx_queues": topo.nic_tx_queues(n),
                       "max_mtu": topo.nic_max_mtu(n)} for n in claimed]
+
+    # THE RINGS (#723), checked against what each claimed card takes. A figure
+    # a KNOWN card does not take is dropped, and said, because DPDK refuses
+    # the card for it and takes the dataplane down with it; the card keeps its
+    # default. One that no table knows is left as asked.
+    ring_notes = []
+    _asked = {"rx": rx_desc, "tx": tx_desc}
+    for _which, _n in _asked.items():
+        if not _n:
+            continue
+        for _c in claimed_cards:
+            if not _c["pci"]:
+                continue
+            _fam = RING_IDS.get(topo.pci_ids(_c["pci"]))
+            _why = ring_refusal(_n, _fam)
+            if _why:
+                ring_notes.append(
+                    f"PRISMA_{_which.upper()}_DESC {_n} is not taken by "
+                    f"{_c['pci']}: {_why}; the driver's 1024 stands")
+                _asked[_which] = None
+                break
+    rx_desc, tx_desc = _asked["rx"], _asked["tx"]
 
     # The NUMA node comes from the first claimed card that declares one. A box
     # whose cards sit on different sockets cannot have one right answer, and
@@ -1331,6 +1423,7 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
         # then runs on the control plane's first core, as it always did.
         "main_cpus": main_cpus,
         "cpu_notes": cpu_notes,
+        "ring_notes": ring_notes,
         # The memory by role (#466): what the control plane keeps, and the
         # packet buffers when the operator set them; None is the computed
         # figure, as on every box before this.
@@ -2147,7 +2240,7 @@ def render_report(p, vpp_base):
     else:
         out.append(f"# operating system and VPP main: "
                    f"{fmt_list(p['os_cpus'])}")
-    for _n in p.get("cpu_notes", []):
+    for _n in p.get("cpu_notes", []) + p.get("ring_notes", []):
         out.append(f"# WARNING: {_n}")
     if p.get("control_plane_keeps_gb") is not None:
         out.append(f"# control plane keeps {p['control_plane_keeps_gb']} GB "
