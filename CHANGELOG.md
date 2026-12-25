@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.161.13 - a hardware commit says what it changed, and that a ring needs a save
+
+### Added
+
+### Fixed
+
 - **A commit under `system hardware` says only what it changed** ([#724](https://github.com/andrediashexa/hexarouting/issues/724)). Committing `tx-ring 2048` also printed `unsupported SFP+ modules on ixgbe cards refuse` and the line of the other ring, which nobody had touched, so the output could not say which setting the commit had changed. It prints the rows whose value changed, with the prose that belongs to them, and `hardware: nothing changed` when none did. `show system hardware` still lists every setting.
 
 - **A commit of a ring, `cpu` or `memory` says that a boot undoes it unless it is saved** ([#725](https://github.com/andrediashexa/hexarouting/issues/725)). The commit printed `in effect from the next reboot`, which is true of a saved setting only: the boot replays the saved file and a file that does not hold the setting resets its key in `tune.env`, which is how the first box lost a ring it was given. `system reboot` already warned; the commit now ends with the same warning, once, when it changed one of the three.
