@@ -135,6 +135,21 @@ stays on `0.x.x` until it is declared ready for production; see
 What is planned, in which release, and why in that order:
 [docs/roadmap.md](docs/roadmap.md) section 5.
 
+## License
+
+Copyright (C) 2026 André Luiz Rodrigues Dias.
+
+Prisma Routing is free software: you can redistribute it and modify it under
+the terms of the GNU General Public License, version 3 or (at your option) any
+later version. The full text is in [`LICENSE`](LICENSE). It comes with no
+warranty, as that licence says.
+
+What it runs on has licences of its own, which this one does not change: VPP
+(Apache-2.0), DPDK (BSD-3-Clause, its kernel modules GPL-2.0), FRRouting, the
+Linux kernel and accel-ppp (GPL). `src/plugins/bpa/bpa_seq.h` keeps its
+Apache-2.0 header. A medium that ships those components has to offer their
+source as their licences require.
+
 ## Working on this repository
 
 [CLAUDE.md](CLAUDE.md) is the entry point: the rules, where each one is written
