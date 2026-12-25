@@ -25589,12 +25589,16 @@ class Shell:
         for _c in _cards:
             _ids = "unreadable" if None in (_c["vendor"], _c["device"]) \
                 else f"{_c['vendor']:04x}:{_c['device']:04x}"
-            print(f"  {_c['pci']}  "
-                  f"{_c['family'] or 'not known to this release'} ({_ids})")
-        print(f"  a ring takes {cardrings.describe(_seen['limits'])}"
-              if _seen["known"] else
-              "  a ring takes a power of two from 64 to 4096: the figure "
-              "every card this release knows takes")
+            # One value to a row, and last on it: a row with three of them
+            # and words between is read folded wherever the window ends.
+            print(f"  {_c['pci']}")
+            print(f"    driver family {_c['family'] or 'not known to this release'}")
+            print(f"    PCI ID {_ids}")
+        if _seen["known"]:
+            print(f"  a ring takes {cardrings.describe(_seen['limits'])}")
+        else:
+            print_prose("a ring takes a power of two from 64 to 4096, the "
+                        "figure every card this release knows takes")
         print("configured, in effect from the next reboot:")
         print("  unsupported SFP+     "
               + ("allowed on ixgbe cards" if f["unsupported_sfp_configured"]
@@ -25602,15 +25606,15 @@ class Shell:
         for _k, _name in (("rx-ring", "RX ring"), ("tx-ring", "TX ring")):
             _v = self.read_tune_key(HARDWARE_KEYS[_k])
             print(f"  {_name:<21}"
-                  + (f"{_v} descriptors" if _v
+                  + (f"set to {_v}" if _v
                      else f"the driver's {cardrings.DEFAULT}"))
             # A figure written into tune.env by hand that these cards do not
             # take is not read back as a setting, so it is said here, where an
             # operator looks for it.
-            _why = cardrings.error(int(_v), _seen["limits"]) \
-                if is_number(_v) else (f"not a number: {_v}" if _v else None)
-            if _why:
-                print(f"  {'':<21}NOT TAKEN: {_why}")
+            if _v and (not is_number(_v) or cardrings.error(
+                    int(_v), _seen["limits"])):
+                print(f"  {'':<21}NOT TAKEN: the cards take "
+                      + cardrings.describe(_seen["limits"]).split(" (")[0])
         print("this boot:")
         b = f["unsupported_sfp_booted"]
         print("  unsupported SFP+     "
@@ -28224,7 +28228,7 @@ class Shell:
         for k, name in (("rx-ring", "RX ring"), ("tx-ring", "TX ring")):
             v = hardware.get(k)
             print(f"hardware: {name} "
-                  + (f"{v} descriptors" if v
+                  + (f"set to {v}" if v
                      else f"the driver's {cardrings.DEFAULT}"))
         print_prose("the rings are in effect from the next reboot: the "
                     "dataplane reads them when it starts. 'show system "

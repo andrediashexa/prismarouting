@@ -3807,6 +3807,16 @@ with tempfile.TemporaryDirectory() as root:
           "a card sysfs has no ids for is not refused")
     check(tune.plan(topo, "eth0", 200000)["ring_notes"] == [],
           "nothing asked, nothing said")
+    check(tune.ring_rule(tune.RING_FAMILIES["i40e"])
+          == "64 to 8160, a multiple of 32"
+          and tune.ring_rule(tune.RING_FAMILIES["mlx5"])
+          == "64 up, a power of two"
+          and tune.ring_refusal(8192, "i40e")
+          == "i40e takes 64 to 8160, a multiple of 32"
+          and tune.ring_refusal(8192, "ixgbe") is None
+          and tune.ring_refusal(8192, "no such family") is None,
+          "ring_rule and ring_refusal: a known family's words, and nothing "
+          "for one that is not known")
     check(topo.pci_ids("0000:00:00.0") == (None, None),
           "pci_ids: a device sysfs has no entry for is (None, None)")
     print("  a figure a known card does not take is dropped and reported; "
