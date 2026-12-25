@@ -3,9 +3,10 @@
 #
 #   sh tools/publish-release.sh vX.Y.Z [directory]
 #
-# WHY THIS EXISTS. This repository is private, so a GitHub release is a page
-# no operator can open, and the wiki told them to download the upgrade
-# package "from the release page". The public copy is
+# WHY THIS EXISTS. This repository was private when this was written, so a
+# GitHub release was a page no operator could open, and the wiki told them to
+# download the upgrade package "from the release page". It is public now, and
+# this directory is still where `system upgrade` and the wiki send them. The public copy is
 # https://prismarouting.com.br/releases/<version>/, served read-only
 # from the wiki's host, with `latest/` offering the newest upgrade package and
 # the newest ISO. This
