@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A commit of a ring, `cpu` or `memory` says that a boot undoes it unless it is saved** ([#725](https://github.com/andrediashexa/hexarouting/issues/725)). The commit printed `in effect from the next reboot`, which is true of a saved setting only: the boot replays the saved file and a file that does not hold the setting resets its key in `tune.env`, which is how the first box lost a ring it was given. `system reboot` already warned; the commit now ends with the same warning, once, when it changed one of the three.
+
 ## 0.161.12 - the rings are set from the VTY, and the VTY says what the card takes
 
 ### Added
