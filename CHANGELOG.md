@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.161.12 - the rings are set from the VTY, and the VTY says what the card takes
+
+### Added
+
 - **The rings of the dataplane card are set from the VTY, and the VTY says what the card takes** ([#723](https://github.com/andrediashexa/hexarouting/issues/723)). `system` > `hardware` > `rx-ring <descriptors>` and `tx-ring <descriptors>`, beside `unsupported-sfp`: committed, written to `tune.env` (`PRISMA_RX_DESC`, `PRISMA_TX_DESC`) and in effect at the next boot. The figure is checked at the command against the card startup.conf names, by the PCI vendor and device ID that sysfs keeps after the bind: ixgbe takes 64 to 8192 in multiples of 8, i40e 64 to 8160 in multiples of 32 (not 4096, which an earlier answer said), mlx5 a power of two whose maximum the card reports at start. A card that cannot be identified is held to what every family takes, a power of two from 64 to 4096, and the refusal says so in 79 columns. `show system hardware` lists the cards, their limits and the figures configured, and says when a figure in `tune.env` is not one the card takes. The tuner applies the same table to the cards it claims and drops, with a `# WARNING` in its report, a figure a known card does not take: DPDK refuses the card for it and takes the dataplane down. A commit that changes only a ring does not run the tuner on the live box ([#712](https://github.com/andrediashexa/hexarouting/issues/712)). The limits are not read from `show hardware-interfaces detail`, which is not mp-safe and stops every worker while it runs: the table is in `cardrings.py`, each family's figures read from DPDK 25.03, and `test/test_cardrings.py` fails if the tuner's copy differs.
 
 ### Fixed
