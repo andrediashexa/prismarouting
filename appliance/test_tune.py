@@ -3835,5 +3835,53 @@ check(tune.interim_workers(_wc, [], []) == 0,
       "nothing isolated gave workers")
 print("  [ ok ] interim_workers: whole cores from the first, main included")
 
+
+print("\n=== a running dataplane keeps its cards (#712) ===")
+# The incident: a `system cpu` commit on the first production VM re-ran the
+# tuner with the dataplane up. Its cards had no netdev, the only card Linux
+# still held was the management card, and `never the last card` named it in
+# startup.conf. These read the two ways to know the dataplane is up.
+_t = tune
+_R = tempfile.mkdtemp()
+
+
+def _held(root, addr, driver, cls):
+    """A device on a driver, as sysfs shows it: the driver lists it, the device has a class."""
+    os.makedirs(os.path.join(root, "sys/bus/pci/drivers", driver), exist_ok=True)
+    os.makedirs(os.path.join(root, "sys/bus/pci/devices", addr), exist_ok=True)
+    with open(os.path.join(root, "sys/bus/pci/drivers", driver, addr), "w"):
+        pass
+    with open(os.path.join(root, "sys/bus/pci/devices", addr, "class"), "w") as f:
+        f.write(cls + "\n")
+
+
+check(_t.dpdk_bound(_R) == [], "a box with no DPDK driver loaded holds no card")
+_held(_R, "0000:00:10.0", "uio_pci_generic", "0x020000")
+_held(_R, "0000:00:13.0", "vfio-pci", "0x020000")
+_held(_R, "0000:00:14.0", "vfio-pci", "0x030000")
+_held(_R, "0000:00:15.0", "virtio-pci", "0x020000")
+check(_t.dpdk_bound(_R) == ["0000:00:10.0", "0000:00:13.0"],
+      "network cards on a DPDK driver, sorted; a passed-through GPU on "
+      f"vfio-pci and a card on a kernel driver are not: {_t.dpdk_bound(_R)}")
+os.makedirs(os.path.join(_R, "sys/bus/pci/drivers/vfio-pci/not-an-address"))
+check(_t.dpdk_bound(_R) == ["0000:00:10.0", "0000:00:13.0"],
+      "a name in the driver's directory that is no PCI address is not a card")
+check(_t.startup_held(_R, False, None)
+      == "cards are held by the dataplane: 0000:00:10.0 0000:00:13.0",
+      "cards on a DPDK driver say it, by address, with nothing told")
+check(_t.startup_held(tempfile.mkdtemp(), True, None)
+      == "the dataplane is running",
+      "told so by apply-tuning, a box with every card on a kernel driver "
+      "(mlx5) is held too")
+check(_t.startup_held(_R, True, None) == "the dataplane is running",
+      "told so wins over what sysfs shows")
+check(_t.startup_held(_R, True, {"0000:00:10.0"}) is None
+      and _t.startup_held(_R, False, {"0000:00:10.0"}) is None,
+      "a restart carries its card set: it has given every card back, and "
+      "what it sees IS the dataplane's")
+check(_t.startup_held(tempfile.mkdtemp(), False, None) is None,
+      "a box booting - no card held, nobody told - writes startup.conf")
+shutil.rmtree(_R, ignore_errors=True)
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)

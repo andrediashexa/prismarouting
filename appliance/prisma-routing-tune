@@ -229,6 +229,68 @@ def is_pci_addr(name):
                 and all(c in hexd for c in parts[0] + parts[1] + dev + func))
 
 
+#: The drivers a card is on while the dataplane holds it: what
+#: bind-dataplane-nic hands a card to, and what a card no longer has a netdev
+#: under. A card on one of these is not one Linux can be asked about.
+DPDK_DRIVERS = ("vfio-pci", "uio_pci_generic", "igb_uio")
+
+
+def dpdk_bound(root="/"):
+    """
+    The PCI network cards held by a DPDK driver right now, sorted (#712).
+
+    THE QUESTION A RUNNING BOX ASKS THAT A BOOTING ONE DOES NOT. The plan
+    below chooses the dataplane's cards from the netdevs Linux has, and a card
+    the dataplane holds has none: it is not in that list. Run on a live box,
+    the same rule that picks "every card but a reserve" sees only what is left
+    - the management card - and `never the last card` then hands it to the
+    dataplane. Measured on the first production VM on 2026-12-22: startup.conf
+    named the management card alone, and the box had no address.
+
+    So a run that finds a card on a DPDK driver is not a boot, whatever it was
+    told, and it does not write the files that name cards. Read from sysfs and
+    not from a service, because this must hold for a tuner somebody ran by hand
+    and for both ways the dataplane is run (vpp.service, the containers).
+    """
+    out = set()
+    for drv in DPDK_DRIVERS:
+        d = os.path.join(root, "sys/bus/pci/drivers", drv)
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for name in names:
+            if not is_pci_addr(name):
+                continue
+            cls = read(os.path.join(root, "sys/bus/pci/devices", name, "class"),
+                       "").strip()
+            # 0x02xxxx is a network controller. A device on vfio-pci that is
+            # not one - a GPU passed through to a guest - is not the
+            # dataplane's, and must not stop this box from being tuned.
+            if cls.startswith("0x02"):
+                out.add(name)
+    return sorted(out)
+
+
+def startup_held(root, dataplane_up, keep_pci):
+    """
+    Why this run must not write startup.conf, or None when it may (#712).
+
+    The dataplane is up - told so by apply-tuning, which asks systemd, or seen
+    here as a card on a DPDK driver - and the run is not a restart's. A
+    restart carries its card set (keep_pci) because it has handed every card
+    back first, so the netdevs it sees ARE the dataplane's cards.
+    """
+    if keep_pci:
+        return None
+    if dataplane_up:
+        return "the dataplane is running"
+    held = dpdk_bound(root)
+    if held:
+        return "cards are held by the dataplane: " + " ".join(held)
+    return None
+
+
 class Topology:
     def __init__(self, root="/"):
         self.root = root
@@ -3182,6 +3244,10 @@ def main():
                     help="written by the upgrade onto 0.152.1 on a box "
                          "installed before it: when it exists, interfaces "
                          "start at VPP's 9000 rather than 1500 (#592)")
+    ap.add_argument("--dataplane-up", action="store_true",
+                    help="the dataplane is running: write what the next boot "
+                         "reads, and not the files that name the cards it "
+                         "holds now (#712)")
     ap.add_argument("--write", action="store_true",
                     help="write to /etc/default/grub.d and /etc/vpp")
     # The other direction entirely: everything else here computes what to
@@ -3285,6 +3351,22 @@ def main():
         # signal at all - the box boots, forwards, and delivers half. So we
         # generate the file VPP actually reads, concatenating the base the
         # operator may edit.
+        # A RUNNING DATAPLANE KEEPS THE CARDS IT HAS (#712). Its cards have no
+        # netdev, so this run sees the management card and nothing else, and
+        # `never the last card` would name it. startup.conf is the file the
+        # dataplane STARTED with and `show system cpu` reads it as "in effect
+        # now"; what a commit asked for is in tune.env and the files above,
+        # and the next start of the dataplane - a boot, or `system dataplane
+        # restart`, which gives the cards back first - computes the rest. A
+        # restart's own run carries its card set and is not this.
+        why = startup_held(a.sysfs_root, a.dataplane_up, keep_pci)
+        if why:
+            print(f"startup.conf left as it is: {why}.", file=sys.stderr)
+            print("  What it names is what the dataplane started with; the",
+                  file=sys.stderr)
+            print("  next start of the dataplane computes the new one.",
+                  file=sys.stderr)
+            return 0
         base = ""
         if os.path.exists(a.vpp_base):
             with open(a.vpp_base) as f:
