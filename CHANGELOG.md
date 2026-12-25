@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A commit under `system hardware` says only what it changed** ([#724](https://github.com/andrediashexa/hexarouting/issues/724)). Committing `tx-ring 2048` also printed `unsupported SFP+ modules on ixgbe cards refuse` and the line of the other ring, which nobody had touched, so the output could not say which setting the commit had changed. It prints the rows whose value changed, with the prose that belongs to them, and `hardware: nothing changed` when none did. `show system hardware` still lists every setting.
+
 ## 0.161.12 - the rings are set from the VTY, and the VTY says what the card takes
 
 ### Added

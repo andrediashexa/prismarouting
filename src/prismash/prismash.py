@@ -28208,6 +28208,11 @@ class Shell:
         """
         sfp_key = HARDWARE_KEYS["unsupported-sfp"]
         sfp_was = self.read_tune_key(sfp_key)
+        # What the commit changes (#724): the state of all three settings is
+        # `show system hardware`'s to say, and a commit that said it too hid
+        # which setting it had touched.
+        rings = (("rx-ring", "RX ring"), ("tx-ring", "TX ring"))
+        ring_was = {k: self.read_tune_key(HARDWARE_KEYS[k]) for k, _ in rings}
         for k, key in SYSTEM_SETTINGS[HARDWARE_LEVEL][0].items():
             ok, why = self.write_tune_key(key, hardware.get(k, ""))
             if not ok:
@@ -28223,16 +28228,22 @@ class Shell:
         if sfp_changed:
             rc, out = self.sys._run(["systemctl", "restart", self.TUNE_UNIT])
         sfp = hardware.get("unsupported-sfp", "refuse")
+        ring_changed = [(k, name) for k, name in rings
+                        if self.read_tune_key(HARDWARE_KEYS[k]) != ring_was[k]]
+        if sfp_changed:
+            print(f"hardware: unsupported SFP+ modules on ixgbe cards {sfp}")
         # One figure a row, and last on it.
-        print(f"hardware: unsupported SFP+ modules on ixgbe cards {sfp}")
-        for k, name in (("rx-ring", "RX ring"), ("tx-ring", "TX ring")):
+        for k, name in ring_changed:
             v = hardware.get(k)
             print(f"hardware: {name} "
                   + (f"set to {v}" if v
                      else f"the driver's {cardrings.DEFAULT}"))
-        print_prose("the rings are in effect from the next reboot: the "
-                    "dataplane reads them when it starts. 'show system "
-                    "hardware' says what the cards take")
+        if ring_changed:
+            print_prose("the rings are in effect from the next reboot: the "
+                        "dataplane reads them when it starts. 'show system "
+                        "hardware' says what the cards take")
+        if not sfp_changed and not ring_changed:
+            print("hardware: nothing changed")
         if sfp_changed and sfp == "allow":
             print_prose("in effect from the next reboot: the option is on the "
                         "kernel command line, and ixgbe reads it when it "

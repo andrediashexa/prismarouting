@@ -2468,6 +2468,9 @@ try:
           f"and the tuner is run, through its door: {_calls}")
     check("in effect from the next reboot" in text and "allow" in text,
           f"the commit says when it takes effect: {text!r}")
+    check("hardware: unsupported SFP+ modules on ixgbe cards allow" in text
+          and "ring" not in text,
+          f"and says only the SFP+ option, not a ring nobody touched: {text!r}")
     check(_real().hardware == {"unsupported-sfp": "allow"},
           "read back into the running configuration")
     check("system\n hardware\n  unsupported-sfp allow\n  exit"
@@ -2498,7 +2501,9 @@ try:
     # reads as refuse, and nothing is read back.
     driven(lambda: sh.do_config("no unsupported-sfp"))
     check(sh.candidate.hardware == {}, "'no unsupported-sfp' takes it out")
-    driven(lambda: sh.apply_hardware(sh.candidate.hardware))
+    rv, text = driven(lambda: sh.apply_hardware(sh.candidate.hardware))
+    check("cards refuse" in text and "ring" not in text,
+          f"back to the default says that and no ring: {text!r}")
     with open(_tune) as _f:
         _got = _f.read()
     check("PRISMA_ALLOW_UNSUPPORTED_SFP=\n" in _got
@@ -2581,6 +2586,24 @@ try:
           f"both rings reach tune.env, the rest stays: {_got!r}")
     check(_calls == [],
           f"and the tuner is NOT run on a live box (#712): {_calls}")
+    check("unsupported SFP+" not in text,
+          f"a ring-only commit says nothing of the SFP+ option (#724): {text!r}")
+    _rv, _t = driven(lambda: sh.apply_hardware(sh.candidate.hardware))
+    check(_t.strip() == "hardware: nothing changed",
+          f"a commit that changes nothing says so, and only that: {_t!r}")
+    _was = dict(sh.candidate.hardware)
+    sh.candidate.hardware["tx-ring"] = "4096"
+    _rv, _t = driven(lambda: sh.apply_hardware(sh.candidate.hardware))
+    check("TX ring set to 4096" in _t and "RX ring" not in _t
+          and "unsupported" not in _t,
+          f"one ring changed says that ring alone: {_t!r}")
+    sh.candidate.hardware.pop("tx-ring")
+    _rv, _t = driven(lambda: sh.apply_hardware(sh.candidate.hardware))
+    check("TX ring the driver's 1024" in _t and "RX ring" not in _t,
+          f"a ring taken away says it is the driver's again: {_t!r}")
+    sh.candidate.hardware.clear()
+    sh.candidate.hardware.update(_was)
+    driven(lambda: sh.apply_hardware(sh.candidate.hardware))
     check("RX ring set to 4104" in text and "TX ring set to 2048"
           in text and "in effect from the next reboot" in text
           and "ixgbe refuses" not in text,
