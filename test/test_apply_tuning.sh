@@ -97,6 +97,8 @@ cat > "$STUB/systemctl" <<'EOF'
 case "$*" in
   *"is-active"*"vpp.service"*)
     [ "$(cat "$REC/vpp_active" 2>/dev/null || echo no)" = yes ] ;;
+  *"is-active"*"prisma-routing-containers.service"*)
+    [ "$(cat "$REC/containers_active" 2>/dev/null || echo no)" = yes ] ;;
   *"set-property"*) echo "$*" >> "$REC/fenced"
                     exit "${STUB_SETPROP_RC:-0}" ;;
   *) : ;;
@@ -613,6 +615,46 @@ box that has no card to take: $OUT"
 case "$(order)" in
   tune*) ok "and the tuning still runs, which is what the commit asked for" ;;
   *) bad "skipping the bind took the tuning with it: $(order)" ;;
+esac
+
+echo
+echo "=== the dataplane as a container is a running dataplane too (#712) ==="
+# THE BOX THAT LOST ITS MANAGEMENT CARD. prisma-routing-containers.service
+# Conflicts=vpp.service, so on a box forwarding through the containers
+# vpp.service is INACTIVE and the question above answered "not running": the
+# same commit bound the one card Linux still held, the management card, to
+# DPDK. Both ways of running the dataplane have to be asked.
+mkbox
+echo yes > "$REC/containers_active"
+run PRISMA_LOW_LATENCY=1
+case "$(order)" in
+  *bind*) bad "the card was taken while the containers held the dataplane: \
+$(order)" ;;
+  *) ok "the card is left alone while the containers are the dataplane" ;;
+esac
+said "the dataplane is already running" \
+  && ok "and it says why" \
+  || bad "it skipped the bind in silence: $OUT"
+case "$(argv)" in
+  *--dataplane-up*) ok "the tuner is told the dataplane is up: $(argv)" ;;
+  *) bad "the tuner was not told, and would name the cards Linux still has: \
+$(argv)" ;;
+esac
+
+mkbox
+echo yes > "$REC/vpp_active"
+run PRISMA_LOW_LATENCY=1
+case "$(argv)" in
+  *--dataplane-up*) ok "and the same for vpp.service" ;;
+  *) bad "vpp.service up and the tuner not told: $(argv)" ;;
+esac
+
+mkbox
+run PRISMA_LOW_LATENCY=1
+case "$(argv)" in
+  *--dataplane-up*) bad "a box with no dataplane up was told it had one, and \
+would leave startup.conf as it was at the boot that needs it: $(argv)" ;;
+  *) ok "a box booting is not told so, and writes startup.conf as before" ;;
 esac
 
 echo

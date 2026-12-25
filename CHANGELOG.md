@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A `system cpu` or `system memory` commit on a running box no longer hands the management card to the dataplane** ([#712](https://github.com/andrediashexa/hexarouting/issues/712)). Seen on 2026-12-22 on the first production VM: the commit restarted the tuner with the dataplane up; the dataplane's own cards have no netdev, so the tuner saw only the management card, the rule that the dataplane never loses its last card named it in `startup.conf`, and the box had no address until the hypervisor's agent and two reboots put it back. Two causes, both closed. `apply-tuning` asked only `vpp.service` whether the dataplane was running, and on a box forwarding through the containers `vpp.service` is inactive by design (`prisma-routing-containers.service` Conflicts with it), so the bind that #336 forbids on a running dataplane went ahead; it now asks both. And the tuner wrote `startup.conf` whatever it saw: it now leaves `startup.conf` and the way-back record as they are when it is told the dataplane is up, or finds a network card on `vfio-pci`, `uio_pci_generic` or `igb_uio`, and says so in the journal. What the commit asked for is still written, to `tune.env` and to the files the next boot reads, and `show system cpu` keeps reporting `startup.conf` as what is in effect now, which a live rewrite made untrue. A restart of the dataplane (`system dataplane restart`, a hot-added card) is not affected: it gives every card back first and carries its card set.
+
 ## 0.161.15 - two released CHANGELOG entries no longer carry an internal address or a customer's name
 
 ### Added
