@@ -2665,6 +2665,28 @@ try:
     check("PRISMA_TX_DESC=\n" in _got and "PRISMA_RX_DESC=\n" in _got
           and _real().hardware == {},
           f"and the file says the driver's default again: {_got!r}")
+    # "In effect from the next reboot" is true of a SAVED ring only (#725):
+    # a commit that changes one says where the sentence is that a boot undoes
+    # it unless it is saved. What say_unsaved() says has its own tests; this is
+    # that the commit asks it, once, for a ring and not for anything else.
+    _asked = []
+    _su, sh.say_unsaved = sh.say_unsaved, lambda: _asked.append(1)
+    try:
+        sh.candidate = _real()
+        sh.candidate.hardware["tx-ring"] = "2048"
+        driven(lambda: sh.do_commit([]))
+        check(_asked == [1],
+              f"a commit that changes a ring asks whether it is saved: {_asked}")
+        _asked.clear()
+        driven(lambda: sh.apply_hardware({}))
+        sh.candidate = _real()
+        sh.candidate.dns_servers = ["192.0.2.77"]
+        driven(lambda: sh.do_commit([]))
+        check(_asked == [],
+              f"and a commit that changes none of the three does not: {_asked}")
+    finally:
+        sh.say_unsaved = _su
+    driven(lambda: sh.apply_hardware({}))
     # The provider: a unit with no Shell asking, a file loaded at boot.
     check(_config.hardware_error("tx-ring", "2048") is None,
           "hardware_error reaches the provider the Shell set")
