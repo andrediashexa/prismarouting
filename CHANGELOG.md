@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.161.14 - the repository is licensed under the GPL, version 3 or any later version
+
+### Added
+
 - **The repository is licensed under the GPL, version 3 or any later version** ([#726](https://github.com/andrediashexa/hexarouting/issues/726)). It was public with no licence, which is all rights reserved: readable, and not free to use, change or pass on. `LICENSE` is the FSF text, the README says what it covers and what keeps a licence of its own (VPP, DPDK, FRR, the kernel, accel-ppp), and `CONTRIBUTING.md` says a contribution is under the same one. `CLAUDE.md` and `tools/publish-release.sh` no longer say the repository is private.
 
 ### Fixed
