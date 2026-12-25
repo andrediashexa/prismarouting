@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **Two released CHANGELOG entries no longer carry an internal address or a customer's name** ([#727](https://github.com/andrediashexa/hexarouting/issues/727)). The #602 entry named the first production box by its address and the BPA-slices entry by its trade name; both now say "the first production box". The wording is otherwise unchanged. The earlier commits still hold the values.
+
 ## 0.161.14 - the repository is licensed under the GPL, version 3 or any later version
 
 ### Added
@@ -519,7 +521,7 @@ version has a chance of seeing it.
   and the DESCRIPTIONs say what counts. The worker figure is the one that
   matters in a BPA pool: a subscriber draws only from the slice of its own
   worker (index modulo the workers), so a worker at zero refuses its
-  subscribers with blocks free in the others. On the Navix box that is 4,032
+  subscribers with blocks free in the others. On the first production box that is 4,032
   blocks in seven slices of 576. `show cgnat pool` prints the same figures on a
   `free` line, from the same counter. The Zabbix template carries both pool
   figures, a per-worker discovery of the free blocks and a warning and a high
@@ -2357,7 +2359,7 @@ version has a chance of seeing it.
 
 * **`system upgrade` sat on one bad connection for half an hour, silently.**
   ([#602](https://github.com/andrediashexa/hexarouting/issues/602))
-  Seen on 10.34.200.166 on 2026-10-11: the VTY's one connection to the
+  Seen on the first production box on 2026-10-11: the VTY's one connection to the
   releases' front ran at ~50 KB/s for 16 minutes and had 117 of 189 MB,
   printing nothing, while curl on the same box had the whole file in 21 s.
   The download now prints its progress at most every 5 s (`downloaded 45.2
