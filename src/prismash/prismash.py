@@ -17069,6 +17069,13 @@ class Shell:
             if not ok:
                 self.err(f"hardware: {msg}")
                 return False
+        # "In effect from the next reboot" is what these three print, and it
+        # is true of a SAVED setting only (#725): the boot replays the file,
+        # and a file that does not hold the setting undoes it. `system reboot`
+        # says so at the reboot; this says it where the sentence is.
+        if (d.get("cpu_changed") or d.get("memory_changed")
+                or d.get("hardware_changed")) and not self.booting:
+            self.say_unsaved()
         # Where the record of events goes (#588 phase 3): logging.conf,
         # which the host's watcher reads again at its next pass - nothing
         # is restarted, so nothing on the box is interrupted by it.
