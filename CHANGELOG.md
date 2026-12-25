@@ -79,6 +79,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.161.15 - two released CHANGELOG entries no longer carry an internal address or a customer's name
+
+### Added
+
+### Fixed
+
 - **Two released CHANGELOG entries no longer carry an internal address or a customer's name** ([#727](https://github.com/andrediashexa/hexarouting/issues/727)). The #602 entry named the first production box by its address and the BPA-slices entry by its trade name; both now say "the first production box". The wording is otherwise unchanged. The earlier commits still hold the values.
 
 ## 0.161.14 - the repository is licensed under the GPL, version 3 or any later version
