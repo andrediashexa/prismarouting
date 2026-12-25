@@ -114,6 +114,7 @@ import pppoe as pppoe_mod
 import pppoetrail
 import quality as quality_mod
 import steering as steering_mod
+import cardrings
 import prefixsets as prefixsets_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
                     RESOLV_CONF, DNS_OWNED,
@@ -5637,9 +5638,19 @@ TREE["hardware"] = {
         "allow": ("take it; Intel warns such a module may be unstable",
                   None),
         "refuse": ("refuse it and leave the card out, the default", None)}),
+    # THE RINGS (#723): descriptors per queue of the dataplane's cards. No
+    # range in the prompt: it is the card's, and 'show system hardware' says
+    # it - a range printed here would be right for one card and wrong for the
+    # next.
+    "rx-ring": ("descriptors in each card's RX ring; the driver's 1024 when "
+                "unset", "<descriptors>"),
+    "tx-ring": ("descriptors in each card's TX ring; the driver's 1024 when "
+                "unset", "<descriptors>"),
     "no": ("go back to the default", {
         "unsupported-sfp": ("ixgbe refuses a module it does not list",
-                            None)}),
+                            None),
+        "rx-ring": ("the driver's 1024 descriptors", None),
+        "tx-ring": ("the driver's 1024 descriptors", None)}),
     "exit": ("leave 'hardware'", None),
     **_EVERY_LEVEL,
 }
@@ -10660,6 +10671,9 @@ class Shell:
         # Through the host's doors (#448, phase B), which run the command
         # itself when no daemon listens.
         self.sys = System(runner=doors.runner(), files=doors.DoorFiles())
+        # What a ring may be on the cards this box claims (#723), asked by
+        # config.ring_error() when a figure is typed or a file is read.
+        cardrings.PROVIDER = self.card_rings
         # The box's name the prompt shows, read on first use (#526).
         self._prompt_name = None
         self.snmp = SnmpDaemon(runner=doors.runner(), files=doors.DoorFiles())
@@ -25510,6 +25524,21 @@ class Shell:
     #: The option apply-tuning puts on that line for `unsupported-sfp allow`.
     SFP_CMDLINE = "ixgbe.allow_unsupported_sfp=1"
 
+    def card_rings(self):
+        """
+        What a ring may be on the cards the dataplane claims (#723):
+        cardrings.combined() of the `dev <pci>` stanzas of startup.conf, whose
+        vendor and device sysfs keeps whichever driver holds the card. NOT
+        `show hardware-interfaces detail`, which prints the same limits and
+        stops every worker to do it.
+        """
+        try:
+            with open(self.STARTUP_CONF) as f:
+                conf = f.read()
+        except OSError:
+            conf = ""
+        return cardrings.combined(cardrings.installed(self.PCI_DEVICES, conf))
+
     def driver_facts(self):
         """
         The card drivers' settings (#574): what is configured - tune.env, in
@@ -25547,10 +25576,45 @@ class Shell:
         """The card drivers' settings (#574), the show_system_cpu() shape:
         configured beside in effect, the gap between them a reboot."""
         f = self.driver_facts()
+        try:
+            with open(self.STARTUP_CONF) as _f:
+                _conf = _f.read()
+        except OSError:
+            _conf = ""
+        _cards = cardrings.installed(self.PCI_DEVICES, _conf)
+        _seen = cardrings.combined(_cards)
+        print("cards the dataplane claims:")
+        if not _cards:
+            print("  none is named in the startup configuration yet")
+        for _c in _cards:
+            _ids = "unreadable" if None in (_c["vendor"], _c["device"]) \
+                else f"{_c['vendor']:04x}:{_c['device']:04x}"
+            # One value to a row, and last on it: a row with three of them
+            # and words between is read folded wherever the window ends.
+            print(f"  {_c['pci']}")
+            print(f"    driver family {_c['family'] or 'not known to this release'}")
+            print(f"    PCI ID {_ids}")
+        if _seen["known"]:
+            print(f"  a ring takes {cardrings.describe(_seen['limits'])}")
+        else:
+            print_prose("a ring takes a power of two from 64 to 4096, the "
+                        "figure every card this release knows takes")
         print("configured, in effect from the next reboot:")
         print("  unsupported SFP+     "
               + ("allowed on ixgbe cards" if f["unsupported_sfp_configured"]
                  else "refused, ixgbe's default"))
+        for _k, _name in (("rx-ring", "RX ring"), ("tx-ring", "TX ring")):
+            _v = self.read_tune_key(HARDWARE_KEYS[_k])
+            print(f"  {_name:<21}"
+                  + (f"set to {_v}" if _v
+                     else f"the driver's {cardrings.DEFAULT}"))
+            # A figure written into tune.env by hand that these cards do not
+            # take is not read back as a setting, so it is said here, where an
+            # operator looks for it.
+            if _v and (not is_number(_v) or cardrings.error(
+                    int(_v), _seen["limits"])):
+                print(f"  {'':<21}NOT TAKEN: the cards take "
+                      + cardrings.describe(_seen["limits"]).split(" (")[0])
         print("this boot:")
         b = f["unsupported_sfp_booted"]
         print("  unsupported SFP+     "
@@ -28142,20 +28206,39 @@ class Shell:
         takes a module's options from (modprobe.d(5)), so nothing in the
         initramfs has to be rebuilt and the card is taken at the next boot.
         """
+        sfp_key = HARDWARE_KEYS["unsupported-sfp"]
+        sfp_was = self.read_tune_key(sfp_key)
         for k, key in SYSTEM_SETTINGS[HARDWARE_LEVEL][0].items():
             ok, why = self.write_tune_key(key, hardware.get(k, ""))
             if not ok:
                 return False, why
-        rc, out = self.sys._run(["systemctl", "restart", self.TUNE_UNIT])
+        # The tuner is run for the SFP+ option, which it puts on the kernel
+        # command line. The rings (#723) are not: the tuner reads tune.env at
+        # every boot and writes them into startup.conf then, and running it on
+        # a live box is #712 - it cannot see a card DPDK holds and can claim
+        # the management card. A commit that changes only a ring touches
+        # nothing running.
+        rc, out = 0, ""
+        sfp_changed = self.read_tune_key(sfp_key) != sfp_was
+        if sfp_changed:
+            rc, out = self.sys._run(["systemctl", "restart", self.TUNE_UNIT])
         sfp = hardware.get("unsupported-sfp", "refuse")
         # One figure a row, and last on it.
         print(f"hardware: unsupported SFP+ modules on ixgbe cards {sfp}")
-        if sfp == "allow":
+        for k, name in (("rx-ring", "RX ring"), ("tx-ring", "TX ring")):
+            v = hardware.get(k)
+            print(f"hardware: {name} "
+                  + (f"set to {v}" if v
+                     else f"the driver's {cardrings.DEFAULT}"))
+        print_prose("the rings are in effect from the next reboot: the "
+                    "dataplane reads them when it starts. 'show system "
+                    "hardware' says what the cards take")
+        if sfp_changed and sfp == "allow":
             print_prose("in effect from the next reboot: the option is on the "
                         "kernel command line, and ixgbe reads it when it "
                         "loads. Intel warns that a module it has not "
                         "qualified may be unstable")
-        else:
+        elif sfp_changed:
             print_prose("in effect from the next reboot: ixgbe refuses a "
                         "module it does not list again")
         if rc not in (0, 127):
