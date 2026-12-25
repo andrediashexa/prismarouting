@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **Two released CHANGELOG entries no longer carry an internal address or a customer's name** ([#727](https://github.com/andrediashexa/hexarouting/issues/727)). The #602 entry named the first production box by its address and the BPA-slices entry by its trade name; both now say "the first production box". The wording is otherwise unchanged. The earlier commits still hold the values.
+
 ## 0.161.14 - the repository is licensed under the GPL, version 3 or any later version
 
 ### Added
@@ -2357,7 +2359,7 @@ version has a chance of seeing it.
 
 * **`system upgrade` sat on one bad connection for half an hour, silently.**
   ([#602](https://github.com/andrediashexa/hexarouting/issues/602))
-  Seen on 192.0.2.166 on 2026-10-11: the VTY's one connection to the
+  Seen on the first production box on 2026-10-11: the VTY's one connection to the
   releases' front ran at ~50 KB/s for 16 minutes and had 117 of 189 MB,
   printing nothing, while curl on the same box had the whole file in 21 s.
   The download now prints its progress at most every 5 s (`downloaded 45.2
