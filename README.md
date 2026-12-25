@@ -137,6 +137,8 @@ What is planned, in which release, and why in that order:
 
 ## License
 
+Copyright (C) 2026 André Luiz Rodrigues Dias.
+
 Prisma Routing is free software: you can redistribute it and modify it under
 the terms of the GNU General Public License, version 3 or (at your option) any
 later version. The full text is in [`LICENSE`](LICENSE). It comes with no
