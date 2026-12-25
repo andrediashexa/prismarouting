@@ -625,5 +625,8 @@ repository open, which is not the person reporting a fault. Therefore:
 * **Code review sign-off** — the repository has a single maintainer today, so
   no approval rule is stated. When that changes, this section is where it
   goes.
+* **Licence of a contribution** — a contribution is under the licence of the
+  project, the GPL version 3 or any later version ([`LICENSE`](LICENSE)). No
+  CLA and no sign-off is asked today; if that changes, this is where it goes.
 * **Spoken language** — this document governs what the project *writes*.
   Nobody is required to discuss the work in English.
