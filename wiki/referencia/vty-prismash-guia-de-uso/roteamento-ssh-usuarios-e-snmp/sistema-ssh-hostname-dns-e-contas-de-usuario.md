@@ -77,7 +77,7 @@ error: hardware: tx-ring must be 64 to 8192, a multiple of 8 on ixgbe
 
 Com mais de uma placa entregue ao dataplane, o número vale para todas, e a caixa aplica o limite da mais restrita. Uma placa que a tabela não conhece é tratada com o que todas as famílias aceitam, uma potência de 2 de 64 a 4096, e a tela diz que não a conhece.
 
-O anel é lido quando o dataplane começa, então vale a partir do próximo boot: o `commit` grava o número e **não reinicia nada**. Reiniciar o dataplane para encaminhar e descarta o bloco de portas e as sessões de **todos** os assinantes; faça numa janela. `show system hardware` diz quais placas o dataplane pegou, o que cada uma aceita e o que está configurado:
+O anel é lido quando o dataplane começa, então vale a partir do próximo boot: o `commit` grava o número e **não reinicia nada**. Só vale se o arquivo for salvo: o boot reaplica o arquivo salvo, e um arquivo que não tem o anel o desfaz. Rode `save` antes de reiniciar; o `commit` avisa quando falta. Reiniciar o dataplane para encaminhar e descarta o bloco de portas e as sessões de **todos** os assinantes; faça numa janela. `show system hardware` diz quais placas o dataplane pegou, o que cada uma aceita e o que está configurado:
 
 ```
 cards the dataplane claims:

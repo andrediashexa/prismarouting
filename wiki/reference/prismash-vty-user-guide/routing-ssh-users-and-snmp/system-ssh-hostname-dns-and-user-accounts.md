@@ -77,7 +77,7 @@ error: hardware: tx-ring must be 64 to 8192, a multiple of 8 on ixgbe
 
 With more than one card handed to the dataplane, the number goes to all of them, and the box applies the limit of the strictest. A card the table does not know is held to what every family takes, a power of 2 from 64 to 4096, and the screen says it does not know it.
 
-The ring is read when the dataplane starts, so it applies from the next boot: `commit` writes the number and **restarts nothing**. Restarting the dataplane stops forwarding and discards the port block and the sessions of **all** subscribers; do it in a window. `show system hardware` says which cards the dataplane took, what each takes and what is configured:
+The ring is read when the dataplane starts, so it applies from the next boot: `commit` writes the number and **restarts nothing**. It holds only if the file is saved: the boot replays the saved file, and a file that does not hold the ring undoes it. Run `save` before rebooting; the `commit` warns when it is missing. Restarting the dataplane stops forwarding and discards the port block and the sessions of **all** subscribers; do it in a window. `show system hardware` says which cards the dataplane took, what each takes and what is configured:
 
 ```
 cards the dataplane claims:
