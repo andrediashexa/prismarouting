@@ -32,10 +32,10 @@ bad() { echo "  FAIL: $*"; fail=$((fail + 1)); }
 # would agree with itself: the whole question is what THAT file knows.
 OFF_NAMES=$(sed -n '/^OFF_MODES="/,/"$/p' "$RUNNER" \
             | sed 's/^OFF_MODES="//' \
-            | tr ' \n' '\n\n' | sed -n 's/^\([a-z0-9-]*\):.*/\1/p' | sort -u)
+            | tr ' \n' '\n\n' | sed -n 's/^\([a-z0-9_-]*\):.*/\1/p' | sort -u)
 NOT_NAMES=$(sed -n '/^NOT_LABS="/,/^"$/p' "$RUNNER" \
             | sed 's/^NOT_LABS="//' \
-            | sed -n 's/^\([a-z0-9-]*\):.\+$/\1/p' | sort -u)
+            | sed -n 's/^\([a-z0-9_-]*\):.\+$/\1/p' | sort -u)
 
 echo "=== the runner's two lists were read at all ==="
 # A parse that came back empty would make every count below zero and the whole
