@@ -56,6 +56,7 @@ if ! docker ps >/dev/null 2>&1; then
                      BENCH_REINSTALL='${BENCH_REINSTALL:-}' \
                      BENCH_ROUNDS='${BENCH_ROUNDS:-}' \
                      BENCH_SECONDS='${BENCH_SECONDS:-}' \
+                     BENCH_RATE='${BENCH_RATE:-}' \
                      BENCH_UPGRADE='${BENCH_UPGRADE:-}' \
                      BENCH_GROUPS='${BENCH_GROUPS:-}' \
                      BENCH_SEED='${BENCH_SEED:-}' \
@@ -149,6 +150,7 @@ exec docker run --rm --init ${LAB_CONTAINER:+--name=$LAB_CONTAINER} \
   -e BENCH_REINSTALL="${BENCH_REINSTALL:-}" \
   -e BENCH_ROUNDS="${BENCH_ROUNDS:-}" \
   -e BENCH_SECONDS="${BENCH_SECONDS:-}" \
+  -e BENCH_RATE="${BENCH_RATE:-}" \
   -e BENCH_UPGRADE="${BENCH_UPGRADE:-}" \
   -e BENCH_GROUPS="${BENCH_GROUPS:-}" \
   -e BENCH_SEED="${BENCH_SEED:-}" \

@@ -383,6 +383,7 @@ sdwan-routing:a measurement and not a pass or fail: BGP, BFD and OSPF over each 
 sdwan-cgnat:a measurement and not a pass or fail: what the CGNAT on the WAN does to a tunnel and to the traffic inside it, for docs/sdwan.md (#625). Run it deliberately: sh tools/lab.sh sdwan-cgnat
 sdwan-steer-study:a measurement and not a pass or fail: abf against the classifier for steering by prefix and DSCP, the fallback and the cost, for docs/sdwan.md 2.4 (#642), about two minutes. Run it deliberately: sh tools/lab.sh sdwan-steer-study
 bench3vm:a measurement bench that installs the released ISO and boots three machines (#475): about ten minutes with its disks cached, a quarter of an hour the first time, and its numbers are the point. Run it deliberately: sh tools/lab.sh bench3vm, and sh tools/lab.sh bench3vm off to watch it go red
+bench3vm_clilat:the loop that bench3vm barrier pushes onto the box to time one vppctl command, which is no lab of its own (#728)
 "
 
 not_lab_reason() {  # <name> -> its reason, or nothing if it is a lab
