@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.161.17 - a vppctl command's cost to the traffic is measured, and the lab reaches its guests again
+
+### Added
+
 - **`sh tools/lab.sh bench3vm barrier`: what a vppctl command costs the traffic going through the box** ([#728](https://github.com/andrediashexa/hexarouting/issues/728)). The 0.161.0 medium installed in a guest, constant 64-byte UDP and 200 echoes a second through it, and for 20 s each: no command, `show version`, `show hardware-interfaces`, its `detail` form as the positive control, and no command again. `lab/bench3vm_barrier.py` reads what they left and refuses to say anything about the plain command until the control has been seen. Measured on three runs: the plain command takes about 8 ms a call over `show version`, and while the loop ran the dataplane failed to transmit 5,654 to 10,297 packets in 20 s against 0 to 591 without it, with 58 to 69 echoes later than 5 ms against at most 19. A virtio guest, not an 82599: a floor, not the figure on a real card.
 
 ### Fixed
