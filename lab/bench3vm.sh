@@ -15,6 +15,9 @@
 #                                     the same, with an even set (#632): the
 #                                     checks that the set was uneven and that
 #                                     a block moved are not made
+#   sh tools/lab.sh bench3vm barrier  #728's question instead: what a vppctl
+#                                     command costs the traffic going through
+#                                     the box - see THE BARRIER MODE
 #   ISO=/cache/prisma-routing-X.Y.Z.iso sh tools/lab.sh bench3vm
 #                                     a given medium instead of the newest one
 #   BENCH_UPGRADE=prisma-routing-<stamp>-upgrade.tar.gz sh tools/lab.sh bench3vm
@@ -117,7 +120,7 @@ set -u
 . /src/lab/verdict.sh
 MODE=${1:-on}
 REB=${2:-off}
-case "$MODE" in on|off|uneven) ;; *) echo "usage: bench3vm [on|off|uneven off|uneven on]"; exit 2 ;; esac
+case "$MODE" in on|off|uneven|barrier) ;; *) echo "usage: bench3vm [on|off|uneven off|uneven on|barrier]"; exit 2 ;; esac
 case "$REB" in on|off) ;; *) echo "usage: bench3vm uneven off|on"; exit 2 ;; esac
 LAB_START=$(date +%s)
 
@@ -151,7 +154,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-SSHO="-i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5"
+# -F /dev/null: the lab reads NO ssh configuration but its own. tools/lab.sh
+# mounts the maintainer's ~/.ssh into the container, and a config there is
+# refused by the container's ssh ("Bad owner or permissions", it belongs to
+# another uid) - which made every guest unreachable the day one appeared,
+# 2026-12-16, and read as "no ssh on port 2201" (#728).
+SSHO="-F /dev/null -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5"
 # not a unit: ssh to a guest by its forwarded port
 on() { _p=$1; shift; ssh $SSHO -p "$_p" root@127.0.0.1 "$@"; }
 # not a unit: scp to a guest by its forwarded port
@@ -317,7 +325,13 @@ if ! timeout 1000 python3 /src/lab/bench3vm_console.py "$T/box.sock" "$T/drive.l
 fi
 echo "  box up and logged in at its console after $(( $(date +%s) - _t0 )) s"
 for p in $BOX $SUBP $INET; do
-  wait_ssh "$p" 300 || { echo "  no ssh on port $p"; exit 1; }
+  # The refusal prints WHAT ssh said, once: "no ssh" alone is a port that
+  # answers nothing, a key that is refused and a host key that changed, and
+  # they are three different faults (#728's first run could not tell).
+  wait_ssh "$p" 300 || {
+    echo "  no ssh on port $p; ssh said:"
+    ssh -v $SSHO -p "$p" root@127.0.0.1 true 2>&1 | tail -12 | sed 's/^/    | /'
+    exit 1; }
 done
 echo "  all three answer ssh"
 
@@ -395,6 +409,65 @@ until on $BOX 'ping -c1 -W1 198.51.100.1' >/dev/null 2>&1 || [ "$_n" -ge 60 ]; d
 expect "the box reaches the internet guest over its outside card" on $BOX 'ping -c2 -W2 198.51.100.1'
 _n=0
 until on $BOX "prismash -c 'show cgnat logging'" 2>/dev/null | grep -q "601  connected" || [ "$_n" -ge 60 ]; do sleep 2; _n=$((_n + 2)); done
+
+# THE BARRIER MODE (#728). VPP runs a CLI command that is not mp-safe under
+# its barrier: every worker stops until the main thread has finished it. On the
+# first production box `show hardware-interfaces detail` cost about 190,000
+# packets a call (2026-12-24); the SNMP agent runs the plain form every poll,
+# and nobody had timed it. This sends constant 64-byte UDP from eight
+# subscribers through the box and, during each phase, loops one command on it:
+# nothing, `show version` (mp-safe: what running vppctl costs), plain
+# `show hardware-interfaces`, `detail` (the positive control) and nothing again
+# (whether the bench drifted). lab/bench3vm_barrier.py reads what the phases
+# left and says whether the instrument could see the control before it says
+# anything about the plain command.
+#
+# WHAT IT CANNOT SAY. The cards here are virtio under qemu, not an 82599: the
+# plain command prints less and reads no EEPROM, so what it costs here is a
+# floor for what it costs on ixgbe, not that figure.
+if [ "$MODE" = barrier ]; then
+  TP="100.64.0.1 100.64.0.2 100.64.0.3 100.64.0.4 100.64.0.5 100.64.0.6 100.64.0.7 100.64.0.8"
+  SECS=${BENCH_SECONDS:-20}
+  RATE=${BENCH_RATE:-40}                 # Mbit/s of payload, in all: below what the senders hold
+  PER=$((RATE / 8))
+  put $BOX /src/lab/bench3vm_clilat.sh root@127.0.0.1:/root/
+  echo
+  echo "=========== the barrier: ${SECS} s a phase, ${RATE} Mbit/s of 64-byte UDP ==========="
+  echo "barrier_rate_mbit=$RATE" >> "$RUN/meta.txt"
+  echo "barrier_seconds=$SECS" >> "$RUN/meta.txt"
+  # A phase: [settle] the loop on the box in the background, the eight clients
+  # in the foreground, then what each left.
+  phase() {  # <tag> <gap> <vppctl words...>
+    _tag=$1; _gap=$2; shift 2
+    sleep 5
+    on $BOX 'vppctl clear errors' >/dev/null 2>&1
+    if [ $# -gt 0 ]; then
+      on $BOX "setsid sh /root/bench3vm_clilat.sh $_tag $((SECS + 2)) $_gap $* >/dev/null 2>&1 </dev/null &"
+    fi
+    # THE STALL, SEEN DIRECTLY: 200 echoes a second through the box. A barrier
+    # that holds the workers for 9 ms is a reply 9 ms late (or none), whatever
+    # the bulk traffic's loss was doing - which on a virtio bench is noise.
+    on $SUBP "n=0; for a in $TP; do n=\$((n + 1)); iperf3 -c 198.51.100.1 -p \$((5200 + n)) -B \$a -t $SECS -J -u -l 64 -b ${PER}M > /tmp/iperf-$_tag-\$n.json 2>&1 & done; ping -n -i 0.005 -c $((SECS * 190)) 198.51.100.1 > /tmp/ping-$_tag.txt 2>&1 & wait"
+    sleep 3
+    on $SUBP "cat /tmp/ping-$_tag.txt" > "$RUN/ping-$_tag.txt" 2>/dev/null
+    for n in 1 2 3 4 5 6 7 8; do on $SUBP "cat /tmp/iperf-$_tag-$n.json" > "$RUN/iperf-$_tag-$n.json" 2>/dev/null; done
+    on $BOX "cat /tmp/lat-$_tag.txt" > "$RUN/lat-$_tag.txt" 2>/dev/null
+    on $BOX 'vppctl show errors' > "$RUN/errors-$_tag.txt" 2>&1
+    echo "  $_tag: done"
+  }
+  phase base 0.2
+  phase version 0.2 show version
+  phase hw 0.2 show hardware-interfaces
+  phase detail 0.2 show hardware-interfaces detail
+  phase base2 0.2
+  echo
+  python3 /src/lab/bench3vm_barrier.py "$RUN" > "$RUN/barrier.txt" 2>&1
+  cat "$RUN/barrier.txt"
+  VERDICT_FAILURES=$((VERDICT_FAILURES + $(grep -c '^  \[FAIL\]' "$RUN/barrier.txt")))
+  echo
+  echo "  took $(( $(date +%s) - LAB_START )) s; everything above is in $RUN"
+  verdict
+fi
 
 ctl() { on $SUBP "python3 /root/bench3vm_vm.py ctl $*"; }
 blocks() { on $BOX 'vppctl show bpa blocks' > "$RUN/blocks-$1.txt" 2>&1; }
