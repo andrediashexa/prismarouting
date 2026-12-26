@@ -212,9 +212,26 @@ else
   echo "PRISMA_LOW_LATENCY=0: leaving the cpufreq governor alone"
 fi
 
+# IS THE DATAPLANE UP, asked before the tuner and again before the bind (#712).
+# 0 only when it is positively there, whichever way it is run: vpp.service, or
+# the containers, whose unit Conflicts=vpp.service so that vpp.service is
+# INACTIVE on a box that is forwarding. Asking after vpp.service alone was the
+# bind taking the management card on such a box (#336 had the same question and
+# the same blind spot). A box nobody can ask is not "up" here; the bind below
+# treats that answer separately.
+: "${PRISMA_SYSTEMCTL:=systemctl}"
+dataplane_up() {
+  command -v "$PRISMA_SYSTEMCTL" >/dev/null 2>&1 || return 1
+  "$PRISMA_SYSTEMCTL" is-active --quiet vpp.service 2>/dev/null && return 0
+  "$PRISMA_SYSTEMCTL" is-active --quiet prisma-routing-containers.service \
+    2>/dev/null && return 0
+  return 1
+}
+
 before=$(cat "$GRUBFILE" 2>/dev/null || true)
 
 set -- --write --subscribers "$PRISMA_SUBSCRIBERS"
+dataplane_up && set -- "$@" --dataplane-up
 [ -n "$PRISMA_DATAPLANE_IF" ] && set -- "$@" --interface "$PRISMA_DATAPLANE_IF"
 [ -n "$PRISMA_CGNAT_MEMORY_GB" ] && set -- "$@" --cgnat-memory-gb "$PRISMA_CGNAT_MEMORY_GB"
 [ "$PRISMA_LOW_LATENCY" = 1 ] || set -- "$@" --no-low-latency
@@ -431,10 +448,9 @@ fi
 # changes the decision, named so a synthetic box can give it. Without it the
 # answer would come from whatever machine is running the suite, and a developer
 # box with a vpp.service would measure something the build runner does not.
-: "${PRISMA_SYSTEMCTL:=systemctl}"
 may_bind() {  # 0 only when the dataplane is positively known NOT to be up
   command -v "$PRISMA_SYSTEMCTL" >/dev/null 2>&1 || return 2
-  "$PRISMA_SYSTEMCTL" is-active --quiet vpp.service 2>/dev/null && return 1
+  dataplane_up && return 1
   return 0
 }
 may_bind; bind_verdict=$?
