@@ -119,7 +119,7 @@ def mpls_state(text):
     for line in (text or "").splitlines():
         key, _, val = line.partition("=")
         key, val = key.strip(), val.strip()
-        if key == "net.mpls.platform_labels" and val.isdigit():
+        if key == "net.mpls.platform_labels" and is_number(val):
             labels = int(val)
         elif key.startswith("net.mpls.conf.") and key.endswith(".input"):
             ports[key[len("net.mpls.conf."):-len(".input")].replace("/", ".")] \

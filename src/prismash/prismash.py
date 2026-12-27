@@ -1516,6 +1516,9 @@ def configurable_daemons():
     # same tree for the same reason.
     if BFD_BLOCK_WORD in TREE["config"]:
         offered.add(BFD_DAEMON)
+    # LDP is `mpls ldp`, a level of its own like `bfd` (#731).
+    if "ldp" in (TREE["config"].get("mpls") or ("", {}))[1]:
+        offered.add("ldpd")
     return sorted(offered | set(ALWAYS_STARTED) | set(POLICY_DAEMONS)
                   | set(STATIC_DAEMONS))
 
@@ -5478,6 +5481,11 @@ TREE = {
         # #559: sessions and profiles. What uses them - a BGP neighbour, a
         # static route - says `bfd` in its own statement.
         "bfd": ("sub-second failure detection: sessions and profiles", None),
+        # #731: label distribution. A block of FRR's own, with an
+        # address-family and the interfaces LDP runs on inside it.
+        "mpls": ("MPLS: the protocols that give labels", {
+            "ldp": ("LDP: the interfaces it runs on and its router ID", None),
+        }),
         "router": ("routing, static and dynamic", {
             "static": ("routes this box is told, rather than taught", None),
             "bgp": ("BGP", "<AS>"),
