@@ -1,0 +1,21 @@
+# RSVP-TE (RFC 3209): the label switched paths this box heads, passes on or
+# ends, signalled to its neighbours and written in the kernel's MPLS table,
+# which linux-nl gives to the dataplane (#739). FRR has no RSVP-TE.
+[Unit]
+Description=Prisma Routing - RSVP-TE
+Documentation=file:/usr/share/doc/prisma-routing/routing.md
+After=vpp.service prisma-routing-containers.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/prisma-routing/prisma-routing-rsvp
+# A router with no tunnel configured still answers for the ones it is a hop of.
+# A crash comes back; what it left in the kernel is flushed on start (the routes
+# carry their own protocol number).
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

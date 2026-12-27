@@ -1178,6 +1178,56 @@ which family the label serves, and a VPP label entry has one payload; and a
 VPNv6 route over an IPv4 core is the 6PE shape that Linux cannot hold (#737).
 Neither the `show` tree nor the wiki has the VPN tables yet.
 
+#### RSVP-TE (#739)
+
+FRR 10.7.1 has no RSVP-TE (its `pathd` is segment routing, another protocol),
+so `prisma-routing-rsvp` is the box's own, a service of its own like
+`prisma-routing-leaks`. It speaks RFC 3209 to its neighbours over raw IP
+protocol 46 and writes the kernel's MPLS table, which is the path stages 1-5
+proved reaches VPP: the daemon never touches the dataplane.
+
+| Role | What it writes in the kernel |
+|---|---|
+| head end | `ip route replace <prefix> encap mpls <label> via <next hop> dev <port> proto 210 metric 5`, for the tunnel's end and for each prefix steered into it |
+| transit | `ip -f mpls route replace <in> as <out> via inet <next hop> dev <port>`; label 3 (implicit null, the tail's own request) is a pop and has no `as` |
+| tail | nothing: it asks for implicit null, so the hop before it pops |
+
+It is configured by `/etc/prisma-routing/rsvp.json`, read again whenever it
+changes (a VTY statement for it is the next stage):
+
+```
+{"router-id": "10.0.0.1",
+ "label-base": 1000,
+ "tunnels": [{"name": "to-tail", "destination": "10.0.1.2",
+              "hops": ["10.0.0.2", "10.0.1.2"],
+              "prefixes": ["10.8.8.8/32"], "refresh": 30}]}
+```
+
+`hops` is the explicit path, each the address of the next router on its link,
+ending at the destination. A router with no tunnel is still a transit or a tail
+for the ones other routers set up through it. What it holds is in
+`/run/prisma-routing/rsvp.json`.
+
+`lab/mpls-rsvp.sh` runs three copies of the daemon (the head on the VPP box, a
+transit and a tail in namespaces) and nothing else that speaks RSVP: the Path
+goes down, the Resv with the labels comes up, the head writes `encap mpls
+1000`, a host pings through the LSP with VPP putting label 1000 on the wire and
+the transit popping it (the capture at the tail reads plain IP), the soft state
+survives four refreshes, and removing the tunnel from the configuration takes
+the route, the transit's label and VPP's entry away with it (8 of its checks
+go red without the tunnel).
+
+**What it does not do**, so nobody reads more into it than is there: no CSPF
+and no TE database (the path is the operator's), no bandwidth accounting (the
+objects are carried, nothing is reserved), no fast reroute, no
+make-before-break, no loose hop that is not adjacent, no IPv6, no integrity
+object. **No Router Alert**: VPP's ip4-input drops any IPv4 packet with
+options ("ip4 options present", measured: the first Path left the kernel's tap
+and never reached the wire), so every message goes to the neighbour it is for
+without one, and a peer that insists on Router Alert cannot be spoken to
+through the dataplane. It was written against its own three-router lab and the
+RFC, not against another vendor's router: that comparison is still to make.
+
 #### IPv6 over labels (#737)
 
 VPP pushes a label onto an IPv6 packet when the kernel's route says so and has an IPv6 next hop (`lab/mpls-ipv6-label.sh`). What does not exist yet is the other shape, 6PE and VPNv6 over an IPv4 core: Linux refuses an IPv4 next hop on an IPv6 route (`IPv6 does not support RTA_VIA attribute`), and the path the box uses (zebra, the kernel, linux_nl, VPP) goes through exactly that. FRR 10.7.1 also cannot originate an IPv6 labeled-unicast prefix: that family has no `redistribute`, and a `network` statement is stored and puts nothing in the table. Both are the reasons these are not offered as working features.

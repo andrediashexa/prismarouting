@@ -1,0 +1,848 @@
+#!/usr/bin/env python3
+"""
+prisma-routing-rsvp - RSVP-TE (RFC 3209) for the box's label switched paths (#739).
+
+FRR 10.7.1 has no RSVP-TE: its `pathd` is segment routing, a different
+protocol, and zebra has no RSVP in it. So the protocol is written here, once,
+against the one thing stages 1-5 of #731 proved: a label given to the KERNEL
+reaches VPP. This daemon does not touch VPP. It speaks RSVP to its neighbours
+over raw IP protocol 46 and writes the kernel's MPLS table:
+
+    head end   ip route replace <prefix> encap mpls <L> via <next hop> dev <if>
+    transit    ip -f mpls route add <Lin> as <Lout> via inet <next hop> dev <if>
+    penultimate (the tail asked for implicit-null: label 3)
+               ip -f mpls route add <Lin> via inet <next hop> dev <if>
+
+WHAT IS HERE. PATH, RESV, PATHTEAR, RESVTEAR (PATHERR and RESVERR are read and
+logged); the refresh timer and the soft state that expires when it is not
+refreshed; explicit paths whose hops are adjacent; labels downstream on
+demand with ordered control; shared-explicit style and the objects a real
+router expects (a null TSpec and flowspec, the session attribute).
+
+WHAT IS NOT, and the version says so rather than pretending: no CSPF and no
+TE database (the path is the operator's), no bandwidth accounting (the objects
+are carried, nothing is reserved), no fast reroute and no make-before-break,
+no loose hop that is not adjacent, no IPv6, no integrity object, and no Router Alert on what is sent or received (VPP drops IPv4
+options, so a peer that insists on it cannot be spoken to through the dataplane).
+
+HOW IT IS BUILT. The protocol is split from the sockets so that every decision
+can be tested without a network: the codec (pack_/parse_) is bytes in and bytes
+out, `Router` takes a message and the time and returns what to send and what to
+write in the kernel, and only `main()` owns sockets, `ip` and the clock.
+"""
+
+import json
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+PROTO = 46
+CONFIG = os.environ.get("PRISMA_RSVP_CONFIG", "/etc/prisma-routing/rsvp.json")
+STATE = os.environ.get("PRISMA_RSVP_STATE", "/run/prisma-routing/rsvp.json")
+IP = os.environ.get("PRISMA_IP", "ip")
+#: Say every message sent and received, one line each, when set.
+DEBUG = bool(os.environ.get("PRISMA_RSVP_DEBUG"))
+
+#: The kernel's routing protocol number for what this daemon writes (not 191: that is FRR's nhrpd), so that
+#: what it owns can be told from an operator's or FRR's and flushed on start.
+RTPROT = 210
+
+# Message types (RFC 2205 3.1.1)
+PATH, RESV, PATHERR, RESVERR, PATHTEAR, RESVTEAR = 1, 2, 3, 4, 5, 6
+NAMES = {PATH: "Path", RESV: "Resv", PATHERR: "PathErr",
+         RESVERR: "ResvErr", PATHTEAR: "PathTear", RESVTEAR: "ResvTear"}
+
+# Object classes
+SESSION, HOP, TIME_VALUES, ERROR_SPEC, STYLE, FLOWSPEC = 1, 3, 5, 6, 8, 9
+FILTER_SPEC, SENDER_TEMPLATE, SENDER_TSPEC = 10, 11, 12
+LABEL, LABEL_REQUEST, EXPLICIT_ROUTE = 16, 19, 20
+SESSION_ATTRIBUTE = 207
+
+IMPLICIT_NULL = 3
+#: Seconds between refreshes, and how many are missed before state is dropped
+#: (RFC 2205 3.7: K = 3, and the lifetime is (K + 0.5) * 1.5 * R).
+REFRESH = 30
+KEEP = 3
+
+
+def say(msg):
+    print(f"prisma-routing-rsvp: {msg}", flush=True)
+
+
+# ---------------------------------------------------------------- the codec
+
+def checksum(data):
+    """The Internet checksum (RFC 1071) of `data`, padded to a whole word."""
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack("!%dH" % (len(data) // 2), data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def pack_object(cls, ctype, body):
+    """One object: length (header included), class, C-Type, body."""
+    if len(body) % 4:
+        raise ValueError("an object's body is a whole number of words")
+    return struct.pack("!HBB", 4 + len(body), cls, ctype) + body
+
+
+def pack_message(mtype, objects, ttl=255):
+    """A message: the common header with its checksum, then the objects."""
+    body = b"".join(objects)
+    head = struct.pack("!BBHBBH", 0x10, mtype, 0, ttl, 0, 8 + len(body))
+    csum = checksum(head + body)
+    return struct.pack("!BBHBBH", 0x10, mtype, csum, ttl, 0, 8 + len(body)) + body
+
+
+def parse_message(data):
+    """
+    (message type, [(class, C-Type, body)]) of a message, or ValueError for
+    one that is not RSVP version 1, is the wrong length, fails its checksum
+    or holds an object that runs past the end.
+    """
+    if len(data) < 8:
+        raise ValueError("shorter than the common header")
+    vf, mtype, csum, _ttl, _res, length = struct.unpack("!BBHBBH", data[:8])
+    if vf >> 4 != 1:
+        raise ValueError("not RSVP version 1")
+    if length != len(data) or length % 4:
+        raise ValueError("the length field is not the message's length")
+    if csum != 0 and checksum(data) != 0:
+        raise ValueError("bad checksum")
+    objects, at = [], 8
+    while at < length:
+        if at + 4 > length:
+            raise ValueError("an object's header runs past the end")
+        olen, cls, ctype = struct.unpack("!HBB", data[at:at + 4])
+        if olen < 4 or olen % 4 or at + olen > length:
+            raise ValueError("an object's length is not valid")
+        objects.append((cls, ctype, data[at + 4:at + olen]))
+        at += olen
+    return mtype, objects
+
+
+def addr_bytes(addr):
+    """A dotted quad as four bytes."""
+    return socket.inet_aton(addr)
+
+
+def addr_text(raw):
+    """Four bytes as a dotted quad."""
+    return socket.inet_ntoa(raw)
+
+
+def pack_session(dest, tunnel_id, ext_id):
+    """SESSION, LSP_TUNNEL_IPv4 (C-Type 7): the tunnel's end, id and head."""
+    return pack_object(SESSION, 7, addr_bytes(dest)
+                       + struct.pack("!HH", 0, tunnel_id) + addr_bytes(ext_id))
+
+
+def pack_hop(addr, lih=0):
+    """RSVP_HOP: the sender's interface address on the link, and a handle."""
+    return pack_object(HOP, 1, addr_bytes(addr) + struct.pack("!I", lih))
+
+
+def pack_time_values(ms):
+    """TIME_VALUES: the refresh period in milliseconds."""
+    return pack_object(TIME_VALUES, 1, struct.pack("!I", ms))
+
+
+def pack_label_request():
+    """LABEL_REQUEST without a range, for IPv4 payload (L3PID 0x0800)."""
+    return pack_object(LABEL_REQUEST, 1, struct.pack("!HH", 0, 0x0800))
+
+
+def pack_ero(hops):
+    """EXPLICIT_ROUTE: one IPv4 subobject (strict, /32) for each address."""
+    body = b"".join(bytes([1, 8]) + addr_bytes(h) + bytes([32, 0]) for h in hops)
+    return pack_object(EXPLICIT_ROUTE, 1, body)
+
+
+def pack_label(label):
+    """LABEL (generalised to MPLS: one 32-bit word)."""
+    return pack_object(LABEL, 1, struct.pack("!I", label))
+
+
+def pack_session_attribute(name, setup=7, hold=7, flags=0):
+    """SESSION_ATTRIBUTE (C-Type 7, no resource affinities): priorities and name."""
+    raw = name.encode()[:60]
+    pad = (-len(raw)) % 4
+    return pack_object(SESSION_ATTRIBUTE, 7,
+                       bytes([setup, hold, flags, len(raw)]) + raw + b"\0" * pad)
+
+
+def pack_template(cls, addr, lsp_id):
+    """SENDER_TEMPLATE or FILTER_SPEC (C-Type 7): the sender and its LSP id."""
+    return pack_object(cls, 7, addr_bytes(addr) + struct.pack("!HH", 0, lsp_id))
+
+
+def pack_style():
+    """STYLE: shared-explicit, the one RSVP-TE uses (option vector 0x12)."""
+    return pack_object(STYLE, 1, struct.pack("!I", 0x12))
+
+
+def _intserv(service):
+    """An int-serv body with a null token bucket: what a TSpec or flowspec
+    that reserves nothing carries (r = b = 0, p = infinity, m = 0, M = 1500)."""
+    bucket = struct.pack("!fffII", 0.0, 0.0, float("inf"), 0, 1500)
+    return (struct.pack("!HH", 0, 7) + struct.pack("!BBH", service, 0, 6)
+            + struct.pack("!BBH", 127, 0, 5) + bucket)
+
+
+def pack_tspec():
+    """SENDER_TSPEC (int-serv, default service)."""
+    return pack_object(SENDER_TSPEC, 2, _intserv(1))
+
+
+def pack_flowspec():
+    """FLOWSPEC (int-serv, controlled-load, service 5)."""
+    return pack_object(FLOWSPEC, 2, _intserv(5))
+
+
+def find(objects, cls):
+    """The first object of a class as (C-Type, body), or None."""
+    for c, t, b in objects:
+        if c == cls:
+            return t, b
+    return None
+
+
+def parse_session(body):
+    """(destination, tunnel id, extended tunnel id) of an LSP_TUNNEL_IPv4 SESSION."""
+    if len(body) != 12:
+        raise ValueError("a SESSION of the wrong size")
+    _, tid = struct.unpack("!HH", body[4:8])
+    return addr_text(body[:4]), tid, addr_text(body[8:12])
+
+
+def parse_hop(body):
+    """The address of an RSVP_HOP."""
+    if len(body) != 8:
+        raise ValueError("a HOP of the wrong size")
+    return addr_text(body[:4])
+
+
+def parse_time_values(body):
+    """The refresh period of TIME_VALUES, in milliseconds."""
+    if len(body) != 4:
+        raise ValueError("TIME_VALUES of the wrong size")
+    return struct.unpack("!I", body)[0]
+
+
+def parse_label(body):
+    """The label of a LABEL object."""
+    if len(body) != 4:
+        raise ValueError("a LABEL of the wrong size")
+    return struct.unpack("!I", body)[0] & 0xFFFFF
+
+
+def parse_template(body):
+    """(sender address, LSP id) of a SENDER_TEMPLATE or FILTER_SPEC."""
+    if len(body) != 8:
+        raise ValueError("a template of the wrong size")
+    return addr_text(body[:4]), struct.unpack("!H", body[6:8])[0]
+
+
+def parse_ero(body):
+    """[(address, loose)] of an EXPLICIT_ROUTE; ValueError for a subobject that
+    is not an IPv4 prefix of 32 bits (those are the ones this speaks)."""
+    out, at = [], 0
+    while at < len(body):
+        if at + 2 > len(body):
+            raise ValueError("a subobject's header runs past the end")
+        typ, length = body[at], body[at + 1]
+        if length < 2 or at + length > len(body):
+            raise ValueError("a subobject's length is not valid")
+        if typ & 0x7F != 1 or length != 8 or body[at + 6] != 32:
+            raise ValueError("only IPv4 /32 subobjects are spoken")
+        out.append((addr_text(body[at + 2:at + 6]), bool(typ & 0x80)))
+        at += length
+    return out
+
+
+def parse_session_attribute(body):
+    """The tunnel's name from a SESSION_ATTRIBUTE."""
+    if len(body) < 4 or 4 + body[3] > len(body):
+        raise ValueError("a SESSION_ATTRIBUTE of the wrong size")
+    return body[4:4 + body[3]].decode("ascii", "replace")
+
+
+def ip_header(packet):
+    """(source, destination, payload) of a received IPv4 packet; ValueError
+    when it is not one or not protocol 46."""
+    if len(packet) < 20 or packet[0] >> 4 != 4:
+        raise ValueError("not an IPv4 packet")
+    ihl = (packet[0] & 0xF) * 4
+    if ihl < 20 or len(packet) < ihl or packet[9] != PROTO:
+        raise ValueError("not RSVP")
+    return addr_text(packet[12:16]), addr_text(packet[16:20]), packet[ihl:]
+
+
+# -------------------------------------------------------------- the protocol
+
+class Env:
+    """
+    What the protocol needs of the box, so that it can be tested without one.
+    The real one reads the kernel with `ip`; a test gives it a table.
+    """
+
+    def is_local(self, addr):
+        """Whether `addr` is one of this router's own addresses."""
+        raise NotImplementedError
+
+    def route_to(self, addr):
+        """(device, our source address) the kernel uses toward `addr`, or None."""
+        raise NotImplementedError
+
+    def alloc_label(self):
+        """A free label from this router's pool."""
+        raise NotImplementedError
+
+
+class Lsp:
+    """The state of one LSP at this router: what was said, to whom, and the labels."""
+
+    def __init__(self, session, sender):
+        self.session = session          # (destination, tunnel id, head)
+        self.sender = sender            # (head address, LSP id)
+        self.name = ""
+        self.role = ""                  # ingress, transit or egress
+        self.phop = None                # the address upstream, to send Resv to
+        self.in_dev = None
+        self.in_src = None              # our address toward upstream
+        self.ero = []                   # the hops after this router
+        self.nhop = None                # the router downstream, to send Path to
+        self.out_dev = None
+        self.out_src = None
+        self.via = None                 # the downstream's address on the link
+        self.label_in = None
+        self.label_out = None
+        self.refresh = REFRESH * 1000
+        self.path_seen = 0.0            # when a Path last arrived (or was sent)
+        self.resv_seen = 0.0
+        self.path_sent = 0.0
+        self.resv_sent = 0.0
+        self.prefixes = []              # at the head: what is steered into it
+        self.state = "down"             # up once a label is held
+
+
+def lifetime(refresh_ms):
+    """Seconds soft state lives without a refresh: (K + 0.5) * 1.5 * R."""
+    return (KEEP + 0.5) * 1.5 * refresh_ms / 1000.0
+
+
+class Router:
+    """
+    One router's RSVP-TE: `receive` takes a message and the time, `tick` the
+    time alone; each returns a list of actions for the shell to carry out:
+
+        ("send", destination address, message bytes)
+        ("push", prefix, label, via, dev)       head end: steer a prefix into the LSP
+        ("swap", label in, label out, via, dev) transit: label out 3 is a pop
+        ("unpush", prefix)                      and ("unswap", label in)
+    """
+
+    def __init__(self, env, log=None):
+        self.env = env
+        self.lsps = {}
+        self.log = log or (lambda m: None)
+
+    # ---- building messages
+
+    def path_message(self, lsp):
+        """The Path this router sends downstream for `lsp`."""
+        objs = [pack_session(*lsp.session),
+                pack_hop(lsp.out_src),
+                pack_time_values(lsp.refresh),
+                pack_ero(lsp.ero),
+                pack_label_request(),
+                pack_session_attribute(lsp.name),
+                pack_template(SENDER_TEMPLATE, *lsp.sender),
+                pack_tspec()]
+        return pack_message(PATH, objs)
+
+    def resv_message(self, lsp):
+        """The Resv this router sends upstream for `lsp`, with the label it gives."""
+        objs = [pack_session(*lsp.session),
+                pack_hop(lsp.in_src),
+                pack_time_values(lsp.refresh),
+                pack_style(),
+                pack_flowspec(),
+                pack_template(FILTER_SPEC, *lsp.sender),
+                pack_label(lsp.label_in)]
+        return pack_message(RESV, objs)
+
+    def tear_message(self, mtype, lsp, hop):
+        """A PathTear (toward the tail) or ResvTear (toward the head)."""
+        objs = [pack_session(*lsp.session), pack_hop(hop)]
+        objs.append(pack_template(SENDER_TEMPLATE if mtype == PATHTEAR
+                                  else FILTER_SPEC, *lsp.sender))
+        return pack_message(mtype, objs)
+
+    # ---- the head end
+
+    def setup(self, name, dest, tunnel_id, head, hops, prefixes, refresh, now):
+        """
+        Starts a tunnel: the Path toward `hops[0]`. Returns the actions, or []
+        and a logged reason when the first hop cannot be reached.
+        """
+        lsp = Lsp((dest, tunnel_id, head), (head, 1))
+        lsp.name, lsp.role, lsp.prefixes = name, "ingress", list(prefixes)
+        lsp.refresh = refresh * 1000
+        route = self.env.route_to(hops[0])
+        if route is None:
+            self.log(f"tunnel {name}: no route to {hops[0]}")
+            return []
+        lsp.nhop = hops[0]
+        lsp.out_dev, lsp.out_src = route
+        lsp.ero = list(hops)
+        lsp.path_sent = lsp.path_seen = now
+        self.lsps[(lsp.session, lsp.sender)] = lsp
+        return [("send", lsp.nhop, self.path_message(lsp))]
+
+    def teardown(self, name):
+        """Takes a head end's tunnel down: PathTear downstream, its routes out."""
+        acts = []
+        for key, lsp in list(self.lsps.items()):
+            if lsp.role == "ingress" and lsp.name == name:
+                acts += self._drop(key, lsp, tear=True)
+        return acts
+
+    # ---- messages in
+
+    def receive(self, src, dst, data, now):
+        """Handles one message that arrived from `src` for the local address `dst`."""
+        try:
+            mtype, objs = parse_message(data)
+            sess = find(objs, SESSION)
+            if sess is None or sess[0] != 7:
+                raise ValueError("no LSP_TUNNEL_IPv4 SESSION")
+            session = parse_session(sess[1])
+            if mtype == PATH:
+                return self._path(session, objs, src, dst, now)
+            if mtype == RESV:
+                return self._resv(session, objs, src, now)
+            if mtype in (PATHTEAR, RESVTEAR):
+                return self._tear(mtype, session, objs, now)
+            if mtype in (PATHERR, RESVERR):
+                self.log(f"{NAMES[mtype]} from {src} for {session[0]}")
+                return []
+            raise ValueError("a message type that is not spoken")
+        except ValueError as e:
+            self.log(f"ignored a message from {src}: {e}")
+            return []
+
+    def _template(self, objs, cls):
+        t = find(objs, cls)
+        if t is None or t[0] != 7:
+            raise ValueError("no sender template")
+        return parse_template(t[1])
+
+    def _path(self, session, objs, src, dst, now):
+        sender = self._template(objs, SENDER_TEMPLATE)
+        hop = find(objs, HOP)
+        ero = find(objs, EXPLICIT_ROUTE)
+        if hop is None or ero is None:
+            raise ValueError("a Path with no HOP or no ERO")
+        phop = parse_hop(hop[1])
+        hops = [a for a, _loose in parse_ero(ero[1])]
+        key = (session, sender)
+        lsp = self.lsps.get(key)
+        if lsp is None:
+            lsp = Lsp(session, sender)
+            attr = find(objs, SESSION_ATTRIBUTE)
+            lsp.name = parse_session_attribute(attr[1]) if attr else ""
+            tv = find(objs, TIME_VALUES)
+            lsp.refresh = parse_time_values(tv[1]) if tv else REFRESH * 1000
+            lsp.phop, lsp.in_src = phop, dst
+            back = self.env.route_to(phop)
+            lsp.in_dev = back[0] if back else None
+            # The first subobject names this router: it is spent.
+            if hops and self.env.is_local(hops[0]):
+                hops = hops[1:]
+            lsp.ero = hops
+            self.lsps[key] = lsp
+            if self.env.is_local(session[0]):
+                lsp.role = "egress"
+                lsp.label_in = IMPLICIT_NULL
+                lsp.state = "up"
+            else:
+                lsp.role = "transit"
+                if not hops:
+                    return self._drop(key, lsp, tear=False)
+                route = self.env.route_to(hops[0])
+                if route is None:
+                    self.log(f"{lsp.name}: no route to {hops[0]}")
+                    return self._drop(key, lsp, tear=False)
+                lsp.nhop = hops[0]
+                lsp.out_dev, lsp.out_src = route
+        lsp.path_seen = now
+        if lsp.role == "egress":
+            lsp.resv_sent = now
+            return [("send", lsp.phop, self.resv_message(lsp))]
+        # transit: pass the Path on, with this router's own address as the hop
+        lsp.path_sent = now
+        acts = [("send", lsp.nhop, self.path_message(lsp))]
+        if lsp.label_in is not None:
+            lsp.resv_sent = now
+            acts.append(("send", lsp.phop, self.resv_message(lsp)))
+        return acts
+
+    def _resv(self, session, objs, src, now):
+        sender = self._template(objs, FILTER_SPEC)
+        lsp = self.lsps.get((session, sender))
+        if lsp is None or lsp.role == "egress":
+            self.log(f"a Resv from {src} for no Path of ours")
+            return []
+        label = find(objs, LABEL)
+        if label is None:
+            raise ValueError("a Resv with no LABEL")
+        out = parse_label(label[1])
+        hop = find(objs, HOP)
+        via = parse_hop(hop[1]) if hop else src
+        lsp.resv_seen = now
+        acts = []
+        if lsp.label_out != out or lsp.via != via:
+            lsp.label_out, lsp.via = out, via
+            lsp.state = "up"
+            if lsp.role == "ingress":
+                if out != IMPLICIT_NULL:
+                    for p in [session[0] + "/32"] + lsp.prefixes:
+                        acts.append(("push", p, out, via, lsp.out_dev))
+                else:
+                    self.log(f"{lsp.name}: the next hop asked for no label "
+                             "(the tail is adjacent): nothing to push")
+            else:
+                if lsp.label_in in (None, IMPLICIT_NULL):
+                    lsp.label_in = self.env.alloc_label()
+                acts.append(("swap", lsp.label_in, out, via, lsp.out_dev))
+        if lsp.role == "transit":
+            lsp.resv_sent = now
+            acts.append(("send", lsp.phop, self.resv_message(lsp)))
+        return acts
+
+    def _tear(self, mtype, session, objs, now):
+        sender = self._template(objs, SENDER_TEMPLATE if mtype == PATHTEAR
+                                else FILTER_SPEC)
+        key = (session, sender)
+        lsp = self.lsps.get(key)
+        if lsp is None:
+            return []
+        if mtype == PATHTEAR:
+            return self._drop(key, lsp, tear=True, upstream=False)
+        # A ResvTear: the label downstream is withdrawn, the path stays.
+        acts = self._unprogram(lsp)
+        lsp.label_out, lsp.state = None, "down"
+        return acts
+
+    # ---- state out
+
+    def _unprogram(self, lsp):
+        acts = []
+        if lsp.role == "ingress" and lsp.label_out not in (None, IMPLICIT_NULL):
+            for p in [lsp.session[0] + "/32"] + lsp.prefixes:
+                acts.append(("unpush", p))
+        if lsp.role == "transit" and lsp.label_in not in (None, IMPLICIT_NULL) \
+                and lsp.label_out is not None:
+            acts.append(("unswap", lsp.label_in))
+        return acts
+
+    def _drop(self, key, lsp, tear, upstream=True):
+        """Forgets an LSP: its kernel routes out, a tear to the neighbours."""
+        acts = self._unprogram(lsp)
+        if tear and lsp.nhop and lsp.out_src and lsp.role != "egress":
+            acts.append(("send", lsp.nhop,
+                         self.tear_message(PATHTEAR, lsp, lsp.out_src)))
+        if upstream and lsp.role != "ingress" and lsp.phop and lsp.in_src \
+                and lsp.label_out is not None:
+            acts.append(("send", lsp.phop,
+                         self.tear_message(RESVTEAR, lsp, lsp.in_src)))
+        self.lsps.pop(key, None)
+        return acts
+
+    def tick(self, now):
+        """
+        The clock: Path and Resv refreshes that are due, and the state that
+        was not refreshed for its lifetime is dropped (and its routes with it).
+        """
+        acts = []
+        for key, lsp in list(self.lsps.items()):
+            period = lsp.refresh / 1000.0
+            if lsp.role == "ingress":
+                if lsp.resv_seen and now - lsp.resv_seen > lifetime(lsp.refresh):
+                    self.log(f"{lsp.name}: no Resv for {lifetime(lsp.refresh):.0f} s")
+                    acts += self._unprogram(lsp)
+                    lsp.label_out, lsp.via, lsp.state = None, None, "down"
+                    lsp.resv_seen = 0.0
+            elif now - lsp.path_seen > lifetime(lsp.refresh):
+                self.log(f"{lsp.name}: no Path for {lifetime(lsp.refresh):.0f} s")
+                acts += self._drop(key, lsp, tear=True)
+                continue
+            if lsp.role != "egress" and now - lsp.path_sent >= period:
+                lsp.path_sent = now
+                if lsp.role == "ingress":
+                    lsp.path_seen = now
+                acts.append(("send", lsp.nhop, self.path_message(lsp)))
+            if lsp.role == "egress" and now - lsp.resv_sent >= period:
+                lsp.resv_sent = now
+                acts.append(("send", lsp.phop, self.resv_message(lsp)))
+        return acts
+
+    def describe(self):
+        """The LSPs as the operator reads them: a list of dicts, for `show`."""
+        out = []
+        for lsp in self.lsps.values():
+            out.append({"name": lsp.name, "role": lsp.role, "state": lsp.state,
+                        "destination": lsp.session[0], "head": lsp.session[2],
+                        "tunnel": lsp.session[1], "lsp": lsp.sender[1],
+                        "in": lsp.label_in, "out": lsp.label_out,
+                        "previous": lsp.phop, "next": lsp.nhop,
+                        "device": lsp.out_dev or lsp.in_dev})
+        return sorted(out, key=lambda d: (d["name"], d["role"]))
+
+
+# ---------------------------------------------------------- the box itself
+
+def push_argv(prefix, label, via, dev):
+    """The `ip` line that steers a prefix into an LSP at its head end."""
+    return [IP, "route", "replace", prefix, "encap", "mpls", str(label),
+            "via", "inet", via, "dev", dev, "proto", str(RTPROT), "metric", "5"]
+
+
+def unpush_argv(prefix):
+    """The `ip` line that takes a steered prefix out again."""
+    return [IP, "route", "del", prefix, "proto", str(RTPROT), "metric", "5"]
+
+
+def swap_argv(label_in, label_out, via, dev):
+    """The `ip` line for a transit router; label 3 (implicit null) is a pop."""
+    base = [IP, "-f", "mpls", "route", "replace", str(label_in)]
+    if label_out != IMPLICIT_NULL:
+        base += ["as", str(label_out)]
+    return base + ["via", "inet", via, "dev", dev, "proto", str(RTPROT)]
+
+
+def unswap_argv(label_in):
+    """The `ip` line that takes a transit label out."""
+    return [IP, "-f", "mpls", "route", "del", str(label_in)]
+
+
+def argv_of(action):
+    """The `ip` command of a kernel action, or None for a `send`."""
+    kind = action[0]
+    if kind == "push":
+        return push_argv(*action[1:])
+    if kind == "unpush":
+        return unpush_argv(*action[1:])
+    if kind == "swap":
+        return swap_argv(*action[1:])
+    if kind == "unswap":
+        return unswap_argv(*action[1:])
+    return None
+
+
+def parse_config(text):
+    """
+    The configuration as (router id, label base, [tunnel dicts]) from JSON, or
+    ValueError naming what is wrong. A tunnel is
+    {"name", "destination", "hops": [...], "prefixes": [...], "refresh": s}.
+    """
+    try:
+        raw = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"not JSON: {e}")
+    if not isinstance(raw, dict):
+        raise ValueError("not an object")
+    rid = raw.get("router-id")
+    try:
+        addr_bytes(rid)
+    except (OSError, TypeError):
+        raise ValueError("router-id is not an IPv4 address")
+    base = raw.get("label-base", 1000)
+    if not isinstance(base, int) or not 16 <= base <= 1048000:
+        raise ValueError("label-base is not a label")
+    tunnels = []
+    for t in raw.get("tunnels", []):
+        name = t.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError("a tunnel without a name")
+        for field in ["destination"] + list(t.get("hops", [])):
+            try:
+                addr_bytes(t["destination"] if field == "destination" else field)
+            except (OSError, TypeError, KeyError):
+                raise ValueError(f"tunnel {name}: {field} is not an IPv4 address")
+        hops = list(t.get("hops", []))
+        if not hops or hops[-1] != t["destination"]:
+            raise ValueError(f"tunnel {name}: the last hop is the destination")
+        refresh = t.get("refresh", REFRESH)
+        if not isinstance(refresh, int) or refresh < 1:
+            raise ValueError(f"tunnel {name}: refresh is a whole number of seconds")
+        tunnels.append({"name": name, "destination": t["destination"],
+                        "hops": hops, "prefixes": list(t.get("prefixes", [])),
+                        "refresh": refresh})
+    return rid, base, tunnels
+
+
+# not a unit: runs a process; the units take its answer
+def run_ip(argv):
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def local_addresses(text):
+    """The set of this router's IPv4 addresses from `ip -j -4 addr show`."""
+    out = set()
+    try:
+        links = json.loads(text or "[]")
+    except ValueError:
+        return out
+    for link in links:
+        for a in link.get("addr_info", []):
+            if a.get("family") == "inet" and a.get("local"):
+                out.add(a["local"])
+    return out
+
+
+def route_of(text):
+    """(device, source address) from `ip -j route get <addr>`, or None."""
+    try:
+        routes = json.loads(text or "[]")
+    except ValueError:
+        return None
+    if not routes or "dev" not in routes[0] or "prefsrc" not in routes[0]:
+        return None
+    return routes[0]["dev"], routes[0]["prefsrc"]
+
+
+class KernelEnv(Env):
+    """The real Env: asks the kernel with `ip`, hands out labels from a counter."""
+
+    def __init__(self, base):
+        self.next = base
+
+    def is_local(self, addr):
+        return addr in local_addresses(run_ip([IP, "-j", "-4", "addr", "show"]))
+
+    def route_to(self, addr):
+        return route_of(run_ip([IP, "-j", "route", "get", addr]))
+
+    def alloc_label(self):
+        self.next += 1
+        return self.next - 1
+
+
+# not a unit: sockets and the clock
+def open_socket():
+    s = socket.socket(socket.AF_INET, socket.SOCK_RAW, PROTO)
+    # NO Router Alert option (RFC 2113), though RFC 3209 shows one: VPP's
+    # ip4-input drops any IPv4 packet with options ("ip4 options present"),
+    # measured by lab/mpls-rsvp.sh - the Path left the kernel's tap and never
+    # reached the wire. Every message here is addressed to the neighbour it is
+    # for, so the option is not needed to be seen; what it costs is a peer that
+    # sends it, whose messages the box's dataplane will not deliver.
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, 255)
+    return s
+
+
+# not a unit: the daemon's loop
+def main():
+    owned = set()
+    sock = open_socket()
+    # A router with no configuration still answers: a transit or a tail has no
+    # tunnel of its own and holds LSPs other routers set up through it.
+    env = KernelEnv(1000)
+    router = Router(env, say)
+    cfg_stamp = None
+    based = False
+    started = {}
+    ids = {}
+    say("started")
+    # What a previous run left in the kernel is not trusted.
+    run_ip([IP, "route", "flush", "proto", str(RTPROT)])
+    run_ip([IP, "-f", "mpls", "route", "flush", "proto", str(RTPROT)])
+
+    def execute(actions):
+        for act in actions:
+            if act[0] == "send":
+                try:
+                    sock.sendto(act[2], (act[1], 0))
+                    if DEBUG:
+                        say(f"sent {NAMES.get(act[2][1], '?')} to {act[1]}")
+                except OSError as e:
+                    say(f"cannot send to {act[1]}: {e.strerror}")
+                continue
+            argv = argv_of(act)
+            if argv is None:
+                continue
+            if run_ip(argv) is None:
+                say("the kernel refused: " + " ".join(argv[1:]))
+                continue
+            say("kernel: " + " ".join(argv[1:]))
+            owned.add(tuple(argv))
+
+    def save():
+        try:
+            os.makedirs(os.path.dirname(STATE), exist_ok=True)
+            tmp = STATE + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(router.describe(), f)
+            os.replace(tmp, STATE)
+        except OSError as e:
+            say(f"cannot write {STATE} ({e.strerror})")
+
+    while True:
+        try:
+            stamp = os.stat(CONFIG).st_mtime
+        except OSError:
+            stamp = None
+        if stamp != cfg_stamp:
+            cfg_stamp = stamp
+            try:
+                with open(CONFIG) as f:
+                    rid, base, tunnels = parse_config(f.read())
+            except (OSError, ValueError) as e:
+                say(f"configuration not read: {e}")
+                rid, base, tunnels = None, 1000, []
+            if not based and rid is not None:
+                env.next, based = base, True
+            wanted = {t["name"]: t for t in tunnels}
+            for name in list(started):
+                if name not in wanted or started[name] != wanted[name]:
+                    execute(router.teardown(name))
+                    del started[name]
+            for name, t in wanted.items():
+                if name not in started:
+                    execute(router.setup(name, t["destination"],
+                                         ids.setdefault(name, len(ids) + 1), rid,
+                                         t["hops"], t["prefixes"], t["refresh"],
+                                         time.monotonic()))
+                    started[name] = t
+        execute(router.tick(time.monotonic()))
+        save()
+        ready, _, _ = select.select([sock], [], [], 1.0)
+        if ready:
+            try:
+                packet, _addr = sock.recvfrom(65535)
+                src, dst, payload = ip_header(packet)
+            except OSError as e:
+                say(f"cannot read the socket: {e.strerror}")
+                continue
+            except ValueError as e:
+                say(f"ignored a packet: {e}")
+                continue
+            if DEBUG:
+                say(f"received {NAMES.get(payload[1], '?') if len(payload) > 1 else '?'} from {src} for {dst}")
+            execute(router.receive(src, dst, payload, time.monotonic()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
