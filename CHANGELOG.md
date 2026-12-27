@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.162.2 - The MPLS screens: show mpls ldp and show mpls table
+
+### Added
+
 - **The MPLS screens** ([#741](https://github.com/andrediashexa/hexarouting/issues/741), stage 8 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). `show mpls ldp neighbor`, `show mpls ldp binding`, `show mpls ldp discovery` and `show mpls table`, found by `?` and drawn from FRR's JSON; an ldpd that does not answer is said to be silent, not "no neighbour". The typed rpc `OperationalService.GetMpls` (additive) carries the rows, with `ldp_unreadable` and `labels_unreadable` telling silent from empty. `lab/mpls-ldp.sh` asserts each screen.
 
 ### Fixed
