@@ -22,6 +22,7 @@ import policy as policy_mod
 import eventfwd
 import aaa as aaa_mod
 import steering as steering_mod
+import trafficeng as te_mod
 import cardrings
 import pppoe as pppoe_mod
 
@@ -5253,6 +5254,7 @@ class Config:
         # `traffic-steering` block, read back from what the commit wrote
         # (steering.CONF_PATH) while the dataplane holds it.
         self.steering: dict = steering_mod.empty()
+        self.te: dict = te_mod.empty()
         # 0.154.0's `pppoe radius ...` lines a file held, read into `aaa`
         # (#607): (lineno, the line, what it is now). Said at load, like
         # `dropped`, and the next `save` writes the new block.
@@ -5439,7 +5441,8 @@ class Config:
         out += self._sector(SECTOR_SERVICES, policy_mod.nest(self.policy)
                             + aaa_mod.nest(self.aaa)
                             + pppoe_mod.nest(self.pppoe)
-                            + steering_mod.nest(self.steering))
+                            + steering_mod.nest(self.steering)
+                            + te_mod.lines(self.te))
         out += self._sector(SECTOR_ACCESS, self._access_sector())
         out += self._sector(SECTOR_SNMP, self._snmp_sector())
         out.append(ROUTING_HEADER)
@@ -6179,6 +6182,13 @@ class Config:
                     s.startswith(f"no {aaa_mod.AAA_HIERARCHY} "):
                 # The `aaa` block (#607), by the prompt's rule.
                 why = aaa_mod.stage(cfg.aaa, s.split())
+                if why:
+                    cfg.unknown.append((lineno, s, why))
+                continue
+            if s.split()[:2] == te_mod.HIERARCHY.split() or \
+                    s.split()[:3] == ["no"] + te_mod.HIERARCHY.split():
+                # `mpls traffic-eng` (#740), by the prompt's rule.
+                why = te_mod.stage(cfg.te, s.split())
                 if why:
                     cfg.unknown.append((lineno, s, why))
                 continue
@@ -7558,6 +7568,8 @@ class Config:
             "pppoe_changed": self.pppoe != other.pppoe,
             # And RADIUS's (#607): the same files, and aaa.conf.
             "aaa_changed": self.aaa != other.aaa,
+            # RSVP-TE (#740): rsvp.json is written whole.
+            "te_changed": self.te != other.te,
             # Steering (#642), rebuilt whole when the plan moved - the
             # statements, or the box's own prefixes and the tunnels' ends it
             # is made of - or a tunnel it steers over was made again, which

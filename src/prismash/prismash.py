@@ -115,6 +115,7 @@ import pppoe as pppoe_mod
 import pppoetrail
 import quality as quality_mod
 import steering as steering_mod
+import trafficeng as te_mod
 import cardrings
 import prefixsets as prefixsets_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
@@ -2960,6 +2961,10 @@ SHOW = {
     "hardware": ("the box's physical NICs as Linux has them, and which one "
                  "carries the default route", None),
     "version": ("Prisma Routing, VPP and FRR versions", None),
+    "mpls": ("MPLS: what the box holds", {
+        "traffic-eng": ("RSVP-TE", {
+            "tunnel": ("the label switched paths this box is part of, "
+                       "as head, transit or tail", None)})}),
     "license": ("the licence this software is under: free, no key to buy, "
                 "and where to donate if you want to", None),
     "snmp": ("the SNMP agent", {
@@ -4500,6 +4505,8 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "pppoe_changed",
                # RADIUS (#607), its servers' secrets an administrator's too.
                "aaa_changed",
+               # RSVP-TE (#740): rsvp.json, which moves labels, like routing.
+               "te_changed",
                # IPsec (#628): strongSwan's configuration and its keys.
                "ipsec_changed",
                # A measured path (#630): what moves routing, like BGP's.
@@ -5490,6 +5497,14 @@ TREE = {
         # address-family and the interfaces LDP runs on inside it.
         "mpls": ("MPLS: the protocols that give labels", {
             "ldp": ("LDP: the interfaces it runs on and its router ID", None),
+            # #740: RSVP-TE, the box's own daemon. Statements, not a block.
+            "traffic-eng": ("RSVP-TE tunnels: explicit paths signalled hop "
+                            "by hop", {
+                "router-id": ("the address the tunnels are signalled from",
+                              "<address>"),
+                "tunnel": ("a tunnel: destination, path, steer, refresh",
+                           "<name>"),
+            }),
         }),
         "router": ("routing, static and dynamic", {
             "static": ("routes this box is told, rather than taught", None),
@@ -15668,6 +15683,10 @@ class Shell:
                             if d.get("aaa_changed") else ()):
                     self.err_prose(*why)
                     ok = False
+            # A tunnel needs its router-id, a destination and a path that
+            # ends there (#740).
+            if not self.check_te(target):
+                ok = False
             # The management API names its address before it listens (#532).
             why = api_enable_error(target.api)
             if why:
@@ -17872,6 +17891,10 @@ class Shell:
         # tunnels - all of which the steps above made.
         if d.get("steering_changed"):
             if not self.apply_steering(target):
+                return False
+        # RSVP-TE (#740): the file the service re-reads when it changes.
+        if d.get("te_changed"):
+            if not self.apply_te(target):
                 return False
         return True
 
@@ -22238,6 +22261,16 @@ class Shell:
             if why:
                 self.err_prose("pppoe: not taken", why)
             return True
+        # RSVP-TE (#740): `mpls traffic-eng ...`, by the rule a saved file is
+        # read with. An administrator's: it moves labels, as routing does.
+        _ww = w[1:] if w[:1] == ["no"] else w
+        if _ww[:2] == te_mod.HIERARCHY.split():
+            if not self.require(CAP_ALL, te_mod.HIERARCHY):
+                return True
+            why = te_mod.stage(self.candidate.te, w)
+            if why:
+                self.err_prose(f"{te_mod.HIERARCHY}: not taken", why)
+            return True
         # Steering (#642), as steering_rewrite made it of what was typed
         # under `traffic-steering`: checked here by the rule a saved file is
         # read with. An administrator's: it moves traffic, as routing does.
@@ -26219,6 +26252,9 @@ class Shell:
         if line == "show license":
             self.show_license()
             return
+        if line == "show mpls traffic-eng tunnel":
+            self.show_te()
+            return
         _w = line.split()
         if _w[:2] == ["show", "this"]:
             self.show_this()
@@ -29088,6 +29124,35 @@ class Shell:
             self.err_prose(verdict, prose)
             ok = False
         return ok
+
+    def check_te(self, target) -> bool:
+        """`mpls traffic-eng` (#740): False, saying why, when it cannot be committed."""
+        why = te_mod.check(target.te)
+        for sentence in why:
+            self.err(sentence)
+        return not why
+
+    def apply_te(self, target) -> bool:
+        """
+        The `mpls traffic-eng` tunnels into rsvp.json (#740), written whole
+        and atomically: `prisma-routing-rsvp` notices the file changed and
+        signals what it now holds, tearing down what it no longer does.
+        """
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            ok, why = te_mod.write_conf(target.te)
+        finally:
+            os.umask(old_umask)
+        self.record_settings("RSVP-TE", ok, why)
+        if not ok:
+            self.err_prose(f"{te_mod.HIERARCHY}: not applied", why)
+            return False
+        return True
+
+    def show_te(self):
+        """`show mpls traffic-eng tunnel` (#740): the LSPs the service holds."""
+        for line in te_mod.show_lines(te_mod.state()):
+            print(line)
 
     def apply_steering(self, target) -> bool:
         """
