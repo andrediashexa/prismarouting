@@ -132,6 +132,8 @@ def main():
                          ("show mpls table", "16/17")):
         got = said(lambda: sh.feed(line))
         check(f"'{line}' draws its screen", needle in got, got)
+    check("show_mpls: one screen, called directly",
+          "OPERATIONAL" in said(lambda: sh.show_mpls("neighbor")))
     check("mpls_rows: the rows, or None when FRR is silent",
           sh.mpls_rows("neighbor") == n
           and shell({}).mpls_rows("neighbor") is None)

@@ -61,7 +61,7 @@ def rows(kind, data):
         for d in data.get("adjacencies") or []:
             out.append({"family": d.get("addressFamily", ""),
                         "id": d.get("neighborId", ""),
-                        "type": d.get("type", ""),
+                        "kind": d.get("type", ""),
                         "interface": d.get("interface", ""),
                         "holdtime": int(d.get("helloHoldtime") or 0)})
     elif kind == "table":
@@ -69,7 +69,7 @@ def rows(kind, data):
             entry = data[label]
             for nh in (entry or {}).get("nexthops") or [{}]:
                 out.append({"label": int((entry or {}).get("inLabel") or 0),
-                            "type": nh.get("type", ""),
+                            "protocol": nh.get("type", ""),
                             "nexthop": nh.get("nexthop", ""),
                             "interface": nh.get("interface", ""),
                             "out_labels": [int(x) for x in
@@ -99,12 +99,12 @@ def screen(kind, found):
     elif kind == "discovery":
         out = [f"{'family':<6} {'id':<16} {'type':<8} {'interface':<14} "
                "hold"]
-        out += [f"{r['family']:<6} {r['id']:<16} {r['type']:<8} "
+        out += [f"{r['family']:<6} {r['id']:<16} {r['kind']:<8} "
                 f"{r['interface']:<14} {r['holdtime']}s" for r in found]
     else:
         out = [f"{'label':>7} {'type':<6} {'next hop':<16} "
                f"{'interface':<12} out"]
-        out += [f"{r['label']:>7} {r['type']:<6} {r['nexthop']:<16} "
+        out += [f"{r['label']:>7} {r['protocol']:<6} {r['nexthop']:<16} "
                 f"{r['interface']:<12} "
                 f"{'/'.join(str(x) for x in r['out_labels']) or '-'}"
                 + ("" if r["installed"] else "  (not installed)")

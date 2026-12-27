@@ -4402,7 +4402,7 @@ message LdpBinding {
 message LdpDiscovery {
   string family = 1;
   string id = 2;
-  string type = 3;
+  string kind = 3;
   string interface = 4;
   uint32 holdtime = 5;
 }
@@ -4411,7 +4411,7 @@ message LdpDiscovery {
 message MplsLabel {
   uint32 label = 1;
   // The protocol that gave it: "LDP", "BGP", "Static".
-  string type = 2;
+  string protocol = 2;
   string nexthop = 3;
   string interface = 4;
   // The labels pushed on its way out, outermost first; empty for a pop.
