@@ -3690,6 +3690,11 @@ message VersionInfo {
   string hostname = 6;
   // How the VTY reaches the dataplane: "vpp_papi" or "vat2".
   string api_transport = 7;
+  // `show license` (#735): the SPDX identifier, where the source is, and the
+  // link a donation to the maintainer goes to. The software needs no key.
+  string license = 8;
+  string source_url = 9;
+  string donate_url = 10;
 }
 
 message GetSystemRequest {}

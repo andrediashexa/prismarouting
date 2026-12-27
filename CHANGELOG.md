@@ -77,6 +77,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`show license`, and a donation link** ([#735](https://github.com/andrediashexa/hexarouting/issues/735)). The command says the software is free (GPL-3.0-or-later), needs no licence key to run, where the source is, that the components it carries have licences of their own, and that anyone who finds the project useful may donate to the maintainer at one link. Nothing depends on it. The repository gets the Sponsor button (`.github/FUNDING.yml`) and a README section.
+
 ### Fixed
 
 ## 0.161.18 - the SNMP agent no longer stops the dataplane's workers on every poll

@@ -500,6 +500,21 @@ def parse_version(text):
     return out
 
 
+def parse_license(text):
+    """VersionInfo's licence fields out of `show license`'s screen (#735)."""
+    out = {"license": "", "source_url": "", "donate_url": ""}
+    for line in text.splitlines():
+        s = line.strip()
+        m = re.match(r"licence\s+([A-Za-z0-9.+-]+?):", s)
+        if m:
+            out["license"] = m.group(1)
+        elif s.startswith("source "):
+            out["source_url"] = s.split()[-1]
+        elif s.startswith("https://buymeacoffee."):
+            out["donate_url"] = s
+    return out
+
+
 def parse_cpu(text):
     """The `this boot` half of `show system cpu`."""
     out = {"control_plane_cpus": "", "main_thread_cpu": "", "worker_cpus": ""}
@@ -4664,6 +4679,8 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
         # not a unit: an rpc, driven by lab/api-grpc.sh.
         def GetVersion(self, req, context):
             v = parse_version(self._ask(context, "screen", "show version"))
+            v.update(parse_license(self._ask(context, "screen",
+                                             "show license")))
             return pb.VersionInfo(hostname=self._ask(context, "hostname"), **v)
 
         # not a unit: an rpc, driven by lab/api-grpc.sh.

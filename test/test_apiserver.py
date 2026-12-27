@@ -128,6 +128,13 @@ with _tf621.TemporaryDirectory() as _d621:
     check(_pr() is False, "a value the VTY would refuse is the default, refused")
 
 print("=== the readers' parsers ===")
+_L = A.parse_license("Prisma Routing 0.1.0\n\n  licence    GPL-3.0-or-later: the GNU General Public License,\n"
+                     "             version 3 or later, with no warranty\n  key        none\n"
+                     "  source     https://example.org/src\n  full text  https://example.org/gpl\n\n"
+                     "  If you find it useful:\n  https://buymeacoffee.com/someone\n")
+check(_L == {"license": "GPL-3.0-or-later", "source_url": "https://example.org/src",
+             "donate_url": "https://buymeacoffee.com/someone"},
+      f"parse_license reads the SPDX id, the source and the donation link: {_L!r}")
 V = A.parse_version("Prisma Routing 0.149.0 (abcd)\n  dataplane: vpp v26.06-release built\n"
                     "  plugin:    0.149.0 (abcd)\n  routing:   FRRouting 10.7.1 (x)\n"
                     "  api:       one connection (vpp_papi)\n")

@@ -2956,6 +2956,8 @@ SHOW = {
     "hardware": ("the box's physical NICs as Linux has them, and which one "
                  "carries the default route", None),
     "version": ("Prisma Routing, VPP and FRR versions", None),
+    "license": ("the licence this software is under: free, no key to buy, "
+                "and where to donate if you want to", None),
     "snmp": ("the SNMP agent", {
         "mib": ("PRISMA-ROUTING-MIB, rooted at this box's enterprise number, "
                 "to load into the NMS", None),
@@ -26056,6 +26058,9 @@ class Shell:
         if line == "show version":
             self.show_version()
             return
+        if line == "show license":
+            self.show_license()
+            return
         _w = line.split()
         if _w[:2] == ["show", "this"]:
             self.show_this()
@@ -30819,6 +30824,52 @@ class Shell:
             print("  both halves looking healthy on their own.")
         else:
             print("\n  every route FRR holds is in the forwarding table")
+
+    #: Where the full text and the source are, and where a donation goes
+    #: (#735). Constants because the README, `.github/FUNDING.yml` and this
+    #: screen have to agree, and test_show_license.py reads all three.
+    LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
+    SOURCE_URL = "https://github.com/andrediashexa/prismarouting"
+    DONATE_URL = "https://buymeacoffee.com/andrediashexa"
+
+    def show_license(self):
+        """
+        What this software is under, in words an operator can repeat to a
+        purchasing department (#735).
+
+        It says three things and no more: it is free software, it needs no
+        licence key to run, and anyone who finds it useful MAY give the
+        maintainer something at one link. Nothing here changes with the box,
+        except the version, so the screen is the same everywhere and a
+        document can quote it. The components it carries are named without
+        versions: their licences are theirs and this one does not change them.
+        """
+        print(f"Prisma Routing {prisma_routing_version()}")
+        print()
+        for label, text in (
+            ("licence", "GPL-3.0-or-later: the GNU General Public License, "
+                        "version 3 or later, with no warranty"),
+            ("key", "none: this software needs no licence to run, and "
+                    "nothing in it is locked, metered or expiring"),
+        ):
+            rows = console_prose(text, indent=" " * 13)
+            print(f"  {label:<10} {rows[0].strip()}")
+            for row in rows[1:]:
+                print(row)
+        print(f"  {'source':<10} {self.SOURCE_URL}")
+        print(f"  {'full text':<10} {self.LICENSE_URL}")
+        print()
+        for row in console_prose(
+                "It carries components with licences of their own, which this "
+                "one does not change: VPP, DPDK, FRRouting, the Linux kernel "
+                "and accel-ppp.", indent="  "):
+            print(row)
+        print()
+        for row in console_prose(
+                "If you find the project useful you may donate to its "
+                "maintainer. Nothing depends on it:", indent="  "):
+            print(row)
+        print(f"  {self.DONATE_URL}")
 
     def show_version(self):
         """
