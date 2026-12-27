@@ -363,10 +363,23 @@ TABLES = {"30": {4: SVC4, 6: []}, "10": {4: [], 6: RED6},
 asked = []
 
 
+# `ip -j -f mpls route show` on a PE, from lab/mpls-vpn.sh: red's VPN label
+# (zebra's `16 dev red`), a label with a next hop (an LDP one, which linux-nl
+# copies), and one through the box's own VRF.
+MPLS = json.loads("""[
+ {"dst":"16","dev":"red","protocol":"bgp","flags":[]},
+ {"dst":"301","gateway":"10.7.7.2","dev":"vppwan1","protocol":"ldp","flags":[]},
+ {"dst":"17","dev":"prisma-bp","protocol":"bgp","flags":[]},
+ {"dst":"18","dev":"svc","protocol":"bgp","flags":[]}
+]""")
+
+
 def fake_ip(argv):
     asked.append(argv)
     if "link" in argv:
         return json.dumps(LINKS)
+    if "mpls" in argv:
+        return json.dumps(MPLS)
     fam = int(argv[2][1])
     return json.dumps(TABLES.get(argv[-1], {}).get(fam, []))
 
@@ -374,7 +387,7 @@ def fake_ip(argv):
 w, v = lk.wanted(fake_ip)
 check(v == vrfs, "wanted() read other VRFs")
 check(w == lk.leaked(SVC4, vrfs, 30, 4) | lk.leaked(RED6, vrfs, 10, 6)
-      | {(4, 0, "10.10.0.0/24", 10)},
+      | {(4, 0, "10.10.0.0/24", 10), (0, 0, "16", 10), (0, 0, "18", 30)},
       f"wanted() gave {sorted(w)!r}")
 check(not any(a[-1] == "128" for a in asked),
       "prisma-bp's table was read")
@@ -383,6 +396,58 @@ check(lk.wanted(lambda a: None if "link" in a else "[]")[0] is None
       and lk.wanted(lambda a: "not json")[0] is None,
       "an `ip` that failed was read as no leaks - that would remove them all")
 print("  main, red and svc read; prisma-bp not; a failed read is no answer")
+
+# A VPN label that means a VRF (#738)
+L16 = (0, 0, "16", 10)
+check(lk.labels(MPLS, vrfs) == {L16, (0, 0, "18", 30)},
+      f"labels() gave {sorted(lk.labels(MPLS, vrfs))!r}: only the labels that "
+      "mean one of the tenant VRFs")
+check(lk.labels([{"dst": "x", "dev": "red"}], vrfs) == set(),
+      "a destination that is not a number is not a label")
+check(lk.route_command("add", L16) == "mpls local-label add eos 16 via ip4-lookup-in-table 10"
+      and lk.route_command("del", L16) == "mpls local-label del eos 16 via ip4-lookup-in-table 10",
+      "the label's vppctl lines")
+check(lk.show_command(L16) == "show mpls fib 16", "the label's show line")
+MFIB_HAVE = """MPLS-VRF:0, fib_index:0 locks:[interface:2, CLI:1, lcp-rt:1, ]
+16:eos/21 fib:0 index:37 locks:2
+  CLI refs:1 src-flags:added,contributing,active,
+    path-list:[58] locks:2 flags:shared, uPRF-list:42 len:0 itfs:[]
+ forwarding:   mpls-eos-chain
+  [@0]: dpo-load-balance: [proto:mpls index:40 buckets:1 uRPF:42 to:[0:0]]
+    [0] [@6]: mpls-disposition:[0]:[rpf-id:-1 ip4, pipe]
+        [@8]: dst-address,unicast lookup in vrf10
+"""
+check(lk.installed(MFIB_HAVE, L16), "VPP's entry for the label was not seen")
+check(not lk.installed(MFIB_HAVE, (0, 0, "16", 11)),
+      "a label that looks up in ANOTHER table is not this one")
+check(not lk.installed("MPLS-VRF:0, fib_index:0 locks:[interface:2, ]\n", L16),
+      "a table with no entry for the label has none")
+check(not lk.installed(MFIB_HAVE.replace("16:eos/21", "160:eos/21"), L16),
+      "label 160 is not label 16")
+check(lk.describe(L16, vrfs) == "label 16 for red (VPP's MPLS table 0, a lookup in table 10)",
+      f"{lk.describe(L16, vrfs)!r}")
+mpls_ran = []
+
+
+def vpp_mpls(line):
+    mpls_ran.append(line)
+    return MFIB_HAVE if line == "show mpls fib 16" and mpls_ran.count(line) > 1 else ""
+
+
+got_state = lk.reconcile({L16}, set(), vpp_mpls, lambda leak, what: None)
+check(got_state == {L16}
+      and "mpls local-label add eos 16 via ip4-lookup-in-table 10" in mpls_ran,
+      "a label VPP lacks is added and owned")
+check(lk.reconcile(set(), {L16}, vpp_mpls, lambda leak, what: None) == set()
+      and mpls_ran[-1] == "mpls local-label del eos 16 via ip4-lookup-in-table 10",
+      "a label the kernel dropped is removed")
+# No MPLS in the kernel is not "no labels": what the daemon owns stays.
+only_links = lambda a: json.dumps(LINKS) if "link" in a else (None if "mpls" in a else "[]")
+kept_w, _ = lk.wanted(only_links, {L16})
+check(L16 in kept_w, "a kernel that cannot answer for labels dropped an owned one")
+none_w, _ = lk.wanted(only_links)
+check(not any(l[0] == lk.LABEL for l in none_w), "labels were wanted from nothing")
+print("  a VPN label for a VRF: read, told to VPP, read back, kept when the kernel cannot say")
 
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
