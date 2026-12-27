@@ -3897,8 +3897,13 @@ BGP_BLOCK = {
     }),
     "neighbor": ("a BGP session with another router", ARG_NEIGHBOUR),
     "address-family": ("what this box carries with its neighbours", {
-        "ipv4": ("IPv4", {"unicast": ("unicast", None)}),
-        "ipv6": ("IPv6", {"unicast": ("unicast", None)}),
+        "ipv4": ("IPv4", {"unicast": ("unicast", None),
+                          "labeled-unicast": ("unicast with a label for each "
+                                              "prefix (RFC 8277)", None)}),
+        "ipv6": ("IPv6", {"unicast": ("unicast", None),
+                          "labeled-unicast": ("unicast with a label for each "
+                                              "prefix: 6PE when the next hop "
+                                              "is an IPv4 LSP", None)}),
     }),
     "network": ("a prefix this box originates, which MUST be in the FIB",
                 "<A.B.C.D/M> [policy <policy>]"),
