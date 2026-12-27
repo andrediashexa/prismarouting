@@ -4385,7 +4385,7 @@ message FlowspecRule {
   // "ipv4" or "ipv6".
   string family = 2;
   // The components, as the screen words them.
-  string match = 3;
+  string rule = 3;
   // "drop", "rate 9600 B/s", "mark 10", "redirect-vrf RT:65001:10"...
   string action = 4;
   // "received" while nothing installs a rule (stage 1 of #730).

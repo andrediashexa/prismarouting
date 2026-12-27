@@ -126,6 +126,8 @@ def main():
     check("empty is words, unreadable is another sentence",
           f.screen([]) == ["no FlowSpec rule received"]
           and "does not answer" in f.screen([], True)[0])
+    check("_components: only the RFC's keys",
+          f._components({"to": "a", "peerId": "b", "valid": True}) == {"to": "a"})
     check("_wrap: a long line breaks at a word and indents",
           f._wrap("a " * 60, "  ", 20)[1].startswith("  a"))
     check("action_text", f.action_text([("rate", "9"), ("drop", "")])
@@ -141,7 +143,7 @@ def main():
     check("'show flowspec' draws the rules", "10.0.0.2" in got
           and "unsupported" in got, got)
     check("show_flowspec: called directly",
-          "received" in said(sh.show_flowspec))
+          "received" in said(lambda: sh.show_flowspec()))
     check("flowspec_rules: rows, None when bgpd is silent",
           len(sh.flowspec_rules()) == 5 and shell({}).flowspec_rules() is None)
     got = said(lambda: shell({}).feed("show flowspec"))
@@ -152,7 +154,7 @@ def main():
     api = apiserver.flowspec_of(sh)
     check("ListFlowspecRules' reading: strings, readable",
           len(api["rules"]) == 5 and not api["unreadable"]
-          and all(set(r) == {"peer", "family", "match", "action", "state",
+          and all(set(r) == {"peer", "family", "rule", "action", "state",
                              "dataplane"} for r in api["rules"]), str(api)[:200])
     check("silent bgpd is unreadable, not empty",
           apiserver.flowspec_of(shell({})) == {"unreadable": True,

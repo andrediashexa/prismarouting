@@ -1725,7 +1725,7 @@ def flowspec_of(sh):
     found = sh.flowspec_rules()
     return {"unreadable": found is None,
             "rules": [{"peer": r["peer"], "family": r["family"],
-                       "match": r["text"],
+                       "rule": r["text"],
                        "action": flowspec.action_text(r["actions"]),
                        "state": r["state"], "dataplane": r["dataplane"]}
                       for r in found or []]}
