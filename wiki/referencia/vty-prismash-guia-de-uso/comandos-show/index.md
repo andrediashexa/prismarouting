@@ -195,6 +195,19 @@ Zero vizinhos num circuito que está `Up` é o sintoma do IS-IS não estar sendo
 
 `show isis adjacency` é a mesma leitura por vizinho, com a mesma última linha sobre a tabela que encaminha.
 
+## `show mpls ldp` e `show mpls table` — os rótulos que a caixa recebeu e dá
+
+Quatro telas respondem "o MPLS está de pé?" sem sair do `prismash`:
+
+| Comando | Responde |
+|---------|----------|
+| `show mpls ldp neighbor` | as sessões LDP com outros roteadores e o estado de cada uma; `OPERATIONAL` é a sessão de pé |
+| `show mpls ldp binding` | para cada prefixo, o rótulo que a caixa deu (`local`) e o que o vizinho deu (`remote`); `imp-null` é o pedido de que o salto anterior retire o rótulo, e `in use` diz se o rótulo foi para a tabela que encaminha |
+| `show mpls ldp discovery` | os *hellos*: em quais interfaces o LDP achou um vizinho |
+| `show mpls table` | os rótulos que a caixa encaminha, de que protocolo vieram, para onde vão e quais rótulos empilham na saída |
+
+Uma caixa em que o `ldpd` não responde (não há `mpls ldp` configurado) diz que ele **não responde**, e isso é diferente de `no LDP neighbour`: a primeira pergunta de uma é "o LDP está configurado?", a da outra é "por que o vizinho não sobe?".
+
 ## `show mpls traffic-eng tunnel` — os caminhos RSVP-TE de que a caixa faz parte
 
 Lista cada LSP (caminho comutado por rótulo) que o serviço RSVP-TE da caixa tem, como **ingress** (a ponta que o abriu), **transit** (um meio de caminho) ou **egress** (a outra ponta). Os túneis são configurados com `mpls traffic-eng` e saem do `commit` já sinalizados.

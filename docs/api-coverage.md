@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1087 |
+| typed | 1091 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -196,6 +196,10 @@ screen as text, for a console.
 | `show interface <interface>` | typed | OperationalService.ListInterfaces | every account |  |
 | `show hardware` | typed | OperationalService.GetHardware | every account |  |
 | `show version` | typed | OperationalService.GetVersion | every account |  |
+| `show mpls ldp neighbor` | typed | OperationalService.GetMpls | every account | #741 |
+| `show mpls ldp binding` | typed | OperationalService.GetMpls | every account | #741 |
+| `show mpls ldp discovery` | typed | OperationalService.GetMpls | every account | #741 |
+| `show mpls table` | typed | OperationalService.GetMpls | every account | #741 |
 | `show mpls traffic-eng tunnel` | typed | OperationalService.ListRsvpTunnels | every account | #740 |
 | `show license` | typed | OperationalService.GetVersion | every account | license, source_url and donate_url (#735) |
 | `show snmp mib` | typed | OperationalService.GetSnmpFile (KIND_MIB) | every account | the file, with the enterprise number in it |

@@ -188,6 +188,15 @@ wait_for 40 sh -c 'vtysh -c "show mpls ldp neighbor" | grep -q OPERATIONAL'
 expect_in "the box has an LDP neighbour in OPERATIONAL" "OPERATIONAL" "$(nbr)"
 wait_for 40 sh -c 'ip netns exec P vtysh -N P -c "show mpls ldp neighbor" | grep -c OPERATIONAL | grep -q 2'
 expect_in "P is OPERATIONAL with both the box and far" "OPERATIONAL" "$(pnbr)"
+# What the operator types in the VTY, not in FRR's shell (#741).
+VN=$($HX -c "show mpls ldp neighbor" 2>&1); echo "$VN" | sed 's/^/    vty: /'
+expect_in "show mpls ldp neighbor: the session, OPERATIONAL" "OPERATIONAL" "$VN"
+VB=$($HX -c "show mpls ldp binding" 2>&1)
+expect_in "show mpls ldp binding: a prefix of the far router" "10.8.8.8/32" "$VB"
+VD=$($HX -c "show mpls ldp discovery" 2>&1)
+expect_in "show mpls ldp discovery: the interface that found the neighbour" "vppwan0" "$VD"
+VT=$($HX -c "show mpls table" 2>&1); echo "$VT" | sed 's/^/    vty: /'
+expect_in "show mpls table: the label this box swaps" "LDP" "$VT"
 
 if [ "$MODE" = on ]; then
   sleep 6

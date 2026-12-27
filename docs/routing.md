@@ -1101,6 +1101,16 @@ mpls ldp
 
 FRR's own block, kept whole. `address-family` nests in it and `interface` nests in that: an interface LDP runs on, which is not the box's port of the same word (nothing typed under it is `mtu` or `shutdown` of the port, and an empty one is kept, because that IS the statement). LDP advertises a connected prefix only on an interface it runs on, so the interface that faces the subscribers needs its Linux pair and a line here, or the neighbour has no label for the subscribers' network and drops the return traffic (`lab/mpls-ldp.sh`, runs 10 to 14). `ldpd` is started by the routing container's entrypoint, as `bfdd` is.
 
+What the box says about LDP and its labels, in the VTY (#741), read from FRR's
+own JSON and drawn in the box's columns: `show mpls ldp neighbor`, `show mpls
+ldp binding`, `show mpls ldp discovery` and `show mpls table`. `imp-null`
+stays that word (the label a neighbour asks for to have the packet popped one
+hop early, which "3" would read as a label on the wire), a binding's `in use`
+is yes or no, and an ldpd that does not answer is said to be silent rather
+than reported as "no neighbour": the two have different first questions. The
+API's `GetMpls` carries the same rows, and `ldp_unreadable` tells silent from
+empty. `lab/mpls-ldp.sh` asserts each screen against the sessions it set up.
+
 #### BGP labeled-unicast (`address-family ipv4 labeled-unicast`, #736)
 
 ```

@@ -116,6 +116,7 @@ import pppoetrail
 import quality as quality_mod
 import steering as steering_mod
 import trafficeng as te_mod
+import mplsshow
 import cardrings
 import prefixsets as prefixsets_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
@@ -2962,6 +2963,14 @@ SHOW = {
                  "carries the default route", None),
     "version": ("Prisma Routing, VPP and FRR versions", None),
     "mpls": ("MPLS: what the box holds", {
+        "ldp": ("LDP, the protocol that gives labels", {
+            "neighbor": ("the sessions with other routers, and their state",
+                         None),
+            "binding": ("each prefix's label here and at the neighbour", None),
+            "discovery": ("the hellos: which interfaces find neighbours",
+                          None)}),
+        "table": ("the labels the box forwards on, and where each goes",
+                  None),
         "traffic-eng": ("RSVP-TE", {
             "tunnel": ("the label switched paths this box is part of, "
                        "as head, transit or tail", None)})}),
@@ -26257,6 +26266,10 @@ class Shell:
         if line == "show mpls traffic-eng tunnel":
             self.show_te()
             return
+        if line in ("show mpls ldp neighbor", "show mpls ldp binding",
+                    "show mpls ldp discovery", "show mpls table"):
+            self.show_mpls(line.split()[-1])
+            return
         _w = line.split()
         if _w[:2] == ["show", "this"]:
             self.show_this()
@@ -29150,6 +29163,24 @@ class Shell:
             self.err_prose(f"{te_mod.HIERARCHY}: not applied", why)
             return False
         return True
+
+    def mpls_rows(self, kind):
+        """The rows `show mpls ...` draws (#741), or None when FRR is silent."""
+        rc, out = self.frr.show(mplsshow.COMMANDS[kind])
+        data = mplsshow.loads(out) if rc == 0 else None
+        return None if data is None else mplsshow.rows(kind, data)
+
+    def show_mpls(self, kind):
+        """`show mpls ldp neighbor|binding|discovery` and `show mpls table` (#741)."""
+        found = self.mpls_rows(kind)
+        if found is None:
+            word = "the label table" if kind == "table" else "ldpd"
+            self.err_prose(f"show mpls: {word} does not answer",
+                           "'mpls ldp' is not configured, or the routing "
+                           "container is not running")
+            return
+        for line in mplsshow.screen(kind, found):
+            print(line)
 
     def show_te(self):
         """`show mpls traffic-eng tunnel` (#740): the LSPs the service holds."""

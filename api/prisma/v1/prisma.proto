@@ -1778,6 +1778,11 @@ service OperationalService {
   // this box is part of, as head, transit or tail, read from the service's
   // own state. Empty when it holds none or is not running.
   rpc ListRsvpTunnels(ListRsvpTunnelsRequest) returns (ListRsvpTunnelsResponse);
+  // #741: `show mpls ldp neighbor|binding|discovery` and `show mpls table`
+  // as fields. `ldp_unreadable` is true when ldpd does not answer (LDP is not
+  // configured), which is not the same as "no neighbour"; `labels_unreadable`
+  // likewise for the label table.
+  rpc GetMpls(GetMplsRequest) returns (GetMplsResponse);
   // The IPsec certificate store (#628): what is held, and importing and
   // removing a certificate or a CA - the private key never leaves the box.
   rpc ListIpsecPki(ListIpsecPkiRequest) returns (ListIpsecPkiResponse);
@@ -4369,6 +4374,58 @@ message ListSteeringRulesResponse {
   repeated string interfaces = 2;
   // Why the prober's state could not be read; "" when it was.
   string unreadable = 3;
+}
+
+message GetMplsRequest {}
+
+message LdpNeighbor {
+  string family = 1;
+  // The neighbour's LDP ID, "10.0.1.1".
+  string id = 2;
+  // "OPERATIONAL" once the session is up.
+  string state = 3;
+  string address = 4;
+  string uptime = 5;
+}
+
+message LdpBinding {
+  string family = 1;
+  string prefix = 2;
+  // "0.0.0.0" for a prefix this box advertises itself.
+  string neighbor = 3;
+  // A number, "imp-null" (the neighbour pops one hop early) or "-" for none.
+  string local_label = 4;
+  string remote_label = 5;
+  bool in_use = 6;
+}
+
+message LdpDiscovery {
+  string family = 1;
+  string id = 2;
+  string type = 3;
+  string interface = 4;
+  uint32 holdtime = 5;
+}
+
+// One next hop of one label in the kernel's MPLS table, as zebra holds it.
+message MplsLabel {
+  uint32 label = 1;
+  // The protocol that gave it: "LDP", "BGP", "Static".
+  string type = 2;
+  string nexthop = 3;
+  string interface = 4;
+  // The labels pushed on its way out, outermost first; empty for a pop.
+  repeated uint32 out_labels = 5;
+  bool installed = 6;
+}
+
+message GetMplsResponse {
+  repeated LdpNeighbor ldp_neighbors = 1;
+  repeated LdpBinding ldp_bindings = 2;
+  repeated LdpDiscovery ldp_discovery = 3;
+  repeated MplsLabel labels = 4;
+  bool ldp_unreadable = 5;
+  bool labels_unreadable = 6;
 }
 
 message ListRsvpTunnelsRequest {}
