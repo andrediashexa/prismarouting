@@ -1285,24 +1285,47 @@ check([r["name"] for r in _tc] == ["tun3"],
       f"the tunnel is a row and its pair's TUN end is not: {_tc}")
 check(agent.if_type("tun3") == 131 and agent.if_type("tun4096") == 6,
       "a tunnel is ifType tunnel(131); the TUN end of a pair is not one")
-SHOW_HW = """              Name                Idx   Link  Hardware
-ens19                              1     up   ens19
-  Link speed: 10 Gbps
-  Ethernet address bc:24:11:92:67:ab
-    carrier up full duplex max-frame-size 1522
-ens20                              2    down  ens20
-  Link speed: 1.000000 Gbps
-  Ethernet address bc:24:11:99:56:c2
-tap4096                            3     up   tap4096
-  Link speed: unknown
-"""
-hw = agent.parse_show_hardware(SHOW_HW)
+# The dataplane's own `sw_interface_dump` (#728), as vpp_papi names the flags:
+# what it says of link, speed and MAC is what `show hardware-interfaces` said,
+# without stopping the workers. link_speed is in kbps, and 4294967295 is "the
+# driver does not know" (virtio, a tap).
+DUMP = [
+    {"interface_name": "local0", "sw_if_index": 0, "flags": 0, "mtu": [0, 0, 0, 0],
+     "l2_address": "00:00:00:00:00:00", "link_speed": 0},
+    {"interface_name": "ens19", "sw_if_index": 1,
+     "flags": "IF_STATUS_API_FLAG_ADMIN_UP|IF_STATUS_API_FLAG_LINK_UP",
+     "mtu": [1500, 0, 0, 0], "l2_address": "bc:24:11:92:67:ab",
+     "link_speed": 10000000},
+    {"interface_name": "ens20", "sw_if_index": 2,
+     "flags": "IF_STATUS_API_FLAG_ADMIN_UP", "mtu": [9000, 0, 0, 0],
+     "l2_address": "bc:24:11:99:56:c2", "link_speed": 1000000},
+    {"interface_name": "tap4096", "sw_if_index": 3, "flags": 3,
+     "mtu": [1500, 0, 0, 0], "l2_address": "02:fe:00:00:00:01",
+     "link_speed": 4294967295},
+]
+dattrs, hw = agent.parse_interface_dump(DUMP)
 check(hw["ens19"] == {"link": "up", "speed": 10 ** 10, "mac": "bc:24:11:92:67:ab"},
       f"ens19's hardware read as {hw['ens19']}")
 check(hw["ens20"]["speed"] == 10 ** 9 and hw["ens20"]["link"] == "down",
-      f"the e1000e's '1.000000 Gbps' and a link down: {hw['ens20']}")
-check(agent.speed_bps(" unknown") == 0 and agent.speed_bps("100 Mbps") == 10 ** 8,
-      "unknown is 0 and Mbps is scaled")
+      f"a link down with the card admin up, and 1 Gbps from kbps: {hw['ens20']}")
+check(hw["tap4096"]["speed"] == 0 and hw["tap4096"]["link"] == "up",
+      f"the driver not knowing its speed is 0, and a bare number for flags is read: {hw['tap4096']}")
+check(hw["local0"]["mac"] == "" and hw["local0"]["link"] == "down",
+      f"an all-zero MAC is left empty and flags 0 is down: {hw['local0']}")
+check(dattrs["ens19"] == {"admin": "up", "mtu": 1500, "idx": 1}
+      and dattrs["ens20"]["mtu"] == 9000 and dattrs["local0"]["admin"] == "down",
+      f"admin, the L3 MTU and the index come from the same dump: {dattrs['ens19']}")
+check(agent.parse_interface_dump([{"sw_if_index": 4}, {}]) == ({}, {}),
+      "a row with no interface name is left out, not served as an empty one")
+check(agent.api_speed_bps(0) == 0 and agent.api_speed_bps(None) == 0
+      and agent.api_speed_bps("x") == 0 and agent.api_speed_bps(100000) == 10 ** 8
+      and agent.api_speed_bps(0xFFFFFFFF) == 0,
+      "api_speed_bps: kbps scaled to bits, unknown and garbage are 0")
+check("show hardware-interfaces" not in
+      "".join(l for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                           "prisma-routing-snmp-agent"))
+              if "vppctl(" in l),
+      "the agent runs no vppctl call that stops the workers (#728)")
 
 cards = agent.vpp_cards(names, counters, attrs, hw, {"ens19": "uplink"})
 check([r["name"] for r in cards] == ["ens19", "ens19.100"],

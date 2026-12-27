@@ -165,6 +165,34 @@ check("HELD THE WORKERS" in B.answer(rows_of(q))
       and "4000 packets failed to transmit" in B.answer(rows_of(q)),
       "and the answer says how many packets failed to transmit")
 
+print("\n=== the candidates: candidate_rows(), candidates() ===")
+q = run_with(base=10, base2=10, version=10, hw=10, detail=10,
+             detail_calls=(2000,) * 5)
+check(B.candidate_rows(q) == {}, "a run with no candidate phases has no candidate rows")
+for ph, slow, tx in (("base", 2, 0), ("base2", 3, 396), ("version", 4, 33),
+                     ("hw", 80, 4000), ("detail", 90, 3000)):
+    with_pings(q, ph, slow)
+    with_tx(q, ph, tx)
+for ph, slow, tx in (("intf", 90, 5000), ("api", 3, 20)):
+    for n in range(1, 9):
+        with open(os.path.join(q, f"iperf-{ph}-{n}.json"), "w") as f:
+            json.dump({"end": {"sum": {"packets": 10000, "lost_packets": 10}}}, f)
+    with_pings(q, ph, slow)
+    with_tx(q, ph, tx)
+rows = {p: B.summarise(q, p) for p in B.PHASES}
+rows.update(B.candidate_rows(q))
+check(sorted(B.candidate_rows(q)) == ["api", "intf"], "both candidate phases are read when they ran")
+sent = B.candidates(rows)
+check(len(sent) == 2 and "HELD THE WORKERS" in sent[0] and "intf" not in sent[0]
+      and sent[0].startswith("`show interface` HELD"),
+      f"a candidate with many slow echoes and failures is said to hold the workers: {sent[0][:80]}")
+check(sent[1].startswith("the binary API's `sw_interface_dump` did not hold the workers"),
+      f"a candidate as quiet as the baselines is said not to: {sent[1][:90]}")
+check("show interface" in B.table(rows) or "intf" in B.table(rows),
+      "the table carries the candidates")
+check(B.candidates({p: rows[p] for p in B.PHASES}) == [],
+      "no candidates in the rows, no sentences")
+
 print("\n=== noise, excess and costs() ===")
 d = run_with(base=10, base2=14, version=12, hw=13, detail=900)
 r = rows_of(d)

@@ -38,6 +38,10 @@ import sys
 
 PHASES = ("base", "version", "hw", "detail", "base2")
 
+#: Candidates for what the SNMP agent asks instead of `show hardware-interfaces`
+#: (#728). Run after `detail` and before `base2`; a run made before they
+#: existed has no files for them and they are left out, not read as zeros.
+CANDIDATES = ("intf", "api")
 #: Below this many percentage points of difference, nothing is claimed
 #: whatever the two baselines happened to say.
 NOISE_FLOOR = 0.02
@@ -230,12 +234,12 @@ def judge(rows):
 
 
 def table(rows):
-    """The phases as text, one row each."""
+    """The phases as text, one row each, the candidates after the five."""
     lines = [f"  {'phase':8s} {'sent':>10s} {'lost':>8s} {'loss %':>8s} "
              f"{'calls':>6s} {'p50 ms':>8s} {'p99 ms':>8s} {'max ms':>8s}"
              f" | {'echoes':>6s} {'slow':>5s} {'p99 ms':>7s} {'max ms':>7s}"
              f" | {'tx fail':>8s}"]
-    for p in PHASES:
+    for p in [x for x in PHASES + CANDIDATES if x in rows]:
         r = rows[p]
         lines.append(f"  {p:8s} {r['sent']:10d} {r['lost']:8d} "
                      f"{r['loss_pct']:8.3f} {r['calls']:6d} "
@@ -281,6 +285,36 @@ def answer(rows):
             f"{hw['max'] / 1000:.1f} ms. `detail`: {d:+.3f} points.")
 
 
+LABELS = {"intf": "`show interface`", "api": "the binary API's `sw_interface_dump`"}
+
+
+def candidate_rows(run):
+    """{phase: summary} for the candidate phases this run has; none for a run that made none."""
+    return {c: summarise(run, c) for c in CANDIDATES if loss_of(run, c)[2] > 0}
+
+
+def candidates(rows):
+    """
+    One sentence per candidate phase in `rows`: whether it held the workers by
+    the same two readings the plain command is judged by. Said only about a
+    phase that ran; the control having been seen is judge()'s to refuse.
+    """
+    out = []
+    for c in CANDIDATES:
+        if c not in rows:
+            continue
+        r = rows[c]
+        held = stalls(rows, c) or txfails(rows, c)
+        quiet_tx = max(rows[p]["tx_fail"] for p in ("base", "base2", "version"))
+        quiet_slow = max(rows[p]["ping_slow"] for p in ("base", "base2", "version"))
+        out.append(
+            f"{LABELS[c]} {'HELD THE WORKERS' if held else 'did not hold the workers'}: "
+            f"{r['tx_fail']} transmit failures (quiet phases at most {quiet_tx}), "
+            f"{r['ping_slow']} echoes later than {SLOW_MS:.0f} ms (quiet at most "
+            f"{quiet_slow}), a call took {r['p50'] / 1000:.1f} ms at the median.")
+    return out
+
+
 def main(argv):
     """Print the table, what the bench could see, and the answer; 1 on a failed check."""
     if len(argv) != 2:
@@ -288,6 +322,7 @@ def main(argv):
         return 2
     run = argv[1]
     rows = {p: summarise(run, p) for p in PHASES}
+    rows.update(candidate_rows(run))
     print(table(rows))
     print()
     bad = 0
@@ -296,6 +331,8 @@ def main(argv):
         bad += 0 if ok else 1
     print()
     print("  " + answer(rows))
+    for line in candidates(rows):
+        print("  " + line)
     return 1 if bad else 0
 
 

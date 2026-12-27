@@ -37,6 +37,11 @@ install -D -m 0755 /src/appliance/prisma-routing-snmp-agent /usr/lib/prisma-rout
 install -D -m 0755 /src/appliance/prisma-bng /usr/lib/prisma-routing/prisma-bng
 # The module reader beside the agent, where install.sh puts it (#608).
 install -D -m 0644 /src/src/prismash/transceiver.py /usr/lib/prisma-routing/transceiver.py
+# The binary API's client beside the agent, where install.sh puts the whole
+# module directory (#728): the agent reads link, speed and MAC from the
+# dataplane's interface dump, not from `show hardware-interfaces`, which stops
+# every worker while it runs.
+install -D -m 0644 /src/src/prismash/vppapi.py /usr/lib/prisma-routing/vppapi.py
 
 vpp -c "$(startup_conf test)" > /tmp/vpp.log 2>&1 &
 wait_vpp
@@ -130,6 +135,22 @@ pkill snmpd 2>/dev/null; sleep 0.5
 # bench. Here VPP leaves them root:root, and Debian-snmp could not connect to
 # them whatever group it was in - which would test nothing about the box.
 chgrp vpp /run/vpp/cli.sock /run/vpp/api.sock /run/vpp/stats.sock 2>/dev/null
+# EVERY vppctl THE AGENT RUNS, RECORDED (#728). `show hardware-interfaces` stops
+# every worker while it runs and the agent used to ask it every poll; a check
+# that the agent reads link, speed and MAC from the API cannot see the command
+# it no longer sends unless something writes down what was sent. The container
+# is thrown away, so the wrapper is too. snmpd hands the agent a minimal
+# environment, so the wrapper is the vppctl on its PATH and not a variable.
+VPPCTL_REAL=$(command -v vppctl)
+mv "$VPPCTL_REAL" "$VPPCTL_REAL.real"
+cat > "$VPPCTL_REAL" <<'EOF2'
+#!/bin/sh
+echo "$*" >> /tmp/vppctl-calls.log
+exec "$0.real" "$@"
+EOF2
+chmod 0755 "$VPPCTL_REAL"
+: > /tmp/vppctl-calls.log
+chmod 0666 /tmp/vppctl-calls.log
 # Debian's package owns /var/lib/snmp as Debian-snmp; the agent keeps its
 # ifIndex file there (#498).
 chown Debian-snmp:Debian-snmp /var/lib/snmp
@@ -504,6 +525,15 @@ expect "its 64-bit input counter moved with the traffic sent ($PG0IN)" \
 expect "and so did its unicast packets, which pg does not count by type ($PG0UC)" \
   sh -c "case \"$PG0UC\" in ''|*[!0-9]*) exit 1;; 0) exit 1;; *) exit 0;; esac"
 expect "and it reads up ($PG0OPER)" sh -c "case \"$PG0OPER\" in up*|1*) exit 0;; *) exit 1;; esac"
+# THE LINK CAME FROM THE API, NOT FROM THE COMMAND THAT STOPS THE WORKERS (#728):
+# it reads up above, which it can only do with the link in hand, and in all the
+# calls the agent made to vppctl while this was walked there is none to
+# `show hardware-interfaces`.
+VPPCTL_CALLS=$(wc -l < /tmp/vppctl-calls.log | tr -d ' ')
+expect "the agent asked vppctl something while it was walked ($VPPCTL_CALLS calls)" \
+  test "${VPPCTL_CALLS:-0}" -gt 0
+expect "and none of it was show hardware-interfaces, which stops every worker" \
+  sh -c '! grep -q "hardware-interfaces" /tmp/vppctl-calls.log'
 expect_in "sysDescr names the product" "Prisma Routing" "$DESCR"
 expect_not_in "and the same community in SNMPv1 gets nothing ($V1)" "Prisma" "$V1"
 expect "sysUpTime answers" sh -c "case \"$UPTIME\" in *No\ Such*|*Timeout*|'') exit 1;; *) exit 0;; esac"

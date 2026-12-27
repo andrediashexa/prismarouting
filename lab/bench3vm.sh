@@ -431,17 +431,29 @@ if [ "$MODE" = barrier ]; then
   RATE=${BENCH_RATE:-40}                 # Mbit/s of payload, in all: below what the senders hold
   PER=$((RATE / 8))
   put $BOX /src/lab/bench3vm_clilat.sh root@127.0.0.1:/root/
+  put $BOX /src/lab/bench3vm_apiloop.py root@127.0.0.1:/tmp/
   echo
   echo "=========== the barrier: ${SECS} s a phase, ${RATE} Mbit/s of 64-byte UDP ==========="
   echo "barrier_rate_mbit=$RATE" >> "$RUN/meta.txt"
   echo "barrier_seconds=$SECS" >> "$RUN/meta.txt"
   # A phase: [settle] the loop on the box in the background, the eight clients
   # in the foreground, then what each left.
-  phase() {  # <tag> <gap> <vppctl words...>
+  # CAN THE AGENT ASK? snmpd runs the SNMP agent as Debian-snmp, not root, and
+  # everything above ran as root. The same dump, as that user, for two seconds:
+  # a socket it cannot open is a replacement that works in this lab and is
+  # silent on every installed box, which is the defect #571 and #499 were.
+  on $BOX 'su -s /bin/sh Debian-snmp -c "python3 /tmp/bench3vm_apiloop.py snmpprobe 2 0.2" > /tmp/apiloop-snmpprobe.log 2>&1; cat /tmp/apiloop-snmpprobe.log; ls -l /run/vpp/ /tmp/bench3vm_apiloop.py; id Debian-snmp' > "$RUN/snmp-probe.txt" 2>&1
+  on $BOX 'cat /tmp/lat-snmpprobe.txt /tmp/apiloop-snmpprobe.first.json' > "$RUN/snmp-probe-result.txt" 2>&1
+  _probe_n=$(grep -c '^[0-9][0-9]*$' "$RUN/snmp-probe-result.txt" || true)
+  expect "the SNMP agent's user can ask the dataplane's API: ${_probe_n:-0} answers in two seconds" test "${_probe_n:-0}" -ge 3
+  phase() {  # <tag> <gap> [--api | <vppctl words...>]
     _tag=$1; _gap=$2; shift 2
     sleep 5
     on $BOX 'vppctl clear errors' >/dev/null 2>&1
-    if [ $# -gt 0 ]; then
+    if [ "${1:-}" = "--api" ]; then
+      # the binary API, over the VTY's own vpp_papi: sw_interface_dump
+      on $BOX "setsid python3 /tmp/bench3vm_apiloop.py $_tag $((SECS + 2)) $_gap >/tmp/apiloop-$_tag.log 2>&1 </dev/null &"
+    elif [ $# -gt 0 ]; then
       on $BOX "setsid sh /root/bench3vm_clilat.sh $_tag $((SECS + 2)) $_gap $* >/dev/null 2>&1 </dev/null &"
     fi
     # THE STALL, SEEN DIRECTLY: 200 echoes a second through the box. A barrier
@@ -459,6 +471,10 @@ if [ "$MODE" = barrier ]; then
   phase version 0.2 show version
   phase hw 0.2 show hardware-interfaces
   phase detail 0.2 show hardware-interfaces detail
+  # What the SNMP agent could ask instead (#728): the CLI screen it already
+  # reads every cycle, and the binary API's interface dump the VTY uses.
+  phase intf 0.2 show interface
+  phase api 0.2 --api
   phase base2 0.2
   echo
   python3 /src/lab/bench3vm_barrier.py "$RUN" > "$RUN/barrier.txt" 2>&1
