@@ -757,8 +757,12 @@ def open_socket():
 def main():
     owned = set()
     sock = open_socket()
-    env = router = None
+    # A router with no configuration still answers: a transit or a tail has no
+    # tunnel of its own and holds LSPs other routers set up through it.
+    env = KernelEnv(1000)
+    router = Router(env, say)
     cfg_stamp = None
+    based = False
     started = {}
     ids = {}
     say("started")
@@ -790,7 +794,7 @@ def main():
             os.makedirs(os.path.dirname(STATE), exist_ok=True)
             tmp = STATE + ".tmp"
             with open(tmp, "w") as f:
-                json.dump(router.describe() if router else [], f)
+                json.dump(router.describe(), f)
             os.replace(tmp, STATE)
         except OSError as e:
             say(f"cannot write {STATE} ({e.strerror})")
@@ -808,9 +812,8 @@ def main():
             except (OSError, ValueError) as e:
                 say(f"configuration not read: {e}")
                 rid, base, tunnels = None, 1000, []
-            if router is None:
-                env = KernelEnv(base)
-                router = Router(env, say)
+            if not based and rid is not None:
+                env.next, based = base, True
             wanted = {t["name"]: t for t in tunnels}
             for name in list(started):
                 if name not in wanted or started[name] != wanted[name]:
@@ -823,7 +826,7 @@ def main():
                                          t["hops"], t["prefixes"], t["refresh"],
                                          time.monotonic()))
                     started[name] = t
-        execute(router.tick(time.monotonic()) if router else [])
+        execute(router.tick(time.monotonic()))
         save()
         ready, _, _ = select.select([sock], [], [], 1.0)
         if ready:
@@ -838,8 +841,7 @@ def main():
                 continue
             if DEBUG:
                 say(f"received {NAMES.get(payload[1], '?') if len(payload) > 1 else '?'} from {src} for {dst}")
-            if router:
-                execute(router.receive(src, dst, payload, time.monotonic()))
+            execute(router.receive(src, dst, payload, time.monotonic()))
 
 
 if __name__ == "__main__":
