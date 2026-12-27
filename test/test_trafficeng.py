@@ -158,6 +158,16 @@ def main():
             on_disk = json.load(f)
         check("write_conf writes it, creating the directory", ok and on_disk == doc, said)
         check("no temporary file is left", os.listdir(os.path.dirname(path)) == ["rsvp.json"])
+        check("read_conf reads back what write_conf wrote", te.read_conf(path) == h
+              or te.read_conf(path) == {**h, "tunnels": {k: v for k, v in h["tunnels"].items()
+                                                         if v["destination"] and v["path"]}})
+        with open(path, "w") as f:
+            f.write("[1, 2")
+        check("a file that is not JSON is no configuration", te.read_conf(path) == te.empty())
+        with open(path, "w") as f:
+            f.write('{"tunnels": [{"nonsense": 1}]}')
+        check("a file of another shape is no configuration", te.read_conf(path) == te.empty())
+        te.write_conf(h, path)
         ok, said = te.write_conf(te.empty(), path)
         check("an empty model removes the file", ok and not os.path.exists(path), said)
         ok, said = te.write_conf(te.empty(), path)

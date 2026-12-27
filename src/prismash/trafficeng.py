@@ -250,6 +250,30 @@ def write_conf(held, path=None):
     return True, "written"
 
 
+def read_conf(path=None):
+    """
+    The model rsvp.json holds: what the running configuration is made of,
+    since the file is the only place the commit left it. A file that is not
+    there, not JSON or not the shape written here is no configuration.
+    """
+    held = empty()
+    try:
+        with open(path or PATH) as f:
+            doc = json.load(f)
+        held["router-id"] = _addr4(doc.get("router-id", "")) or ""
+        for t in doc.get("tunnels", []):
+            name = t["name"]
+            if _NAME.match(name):
+                held["tunnels"][name] = {
+                    "destination": _addr4(t.get("destination", "")) or "",
+                    "path": [a for a in map(_addr4, t.get("hops", [])) if a],
+                    "steer": [p for p in map(_prefix4, t.get("prefixes", [])) if p],
+                    "refresh": int(t.get("refresh", REFRESH))}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return empty()
+    return held
+
+
 def state(path=None):
     """The LSPs the service holds, from its state file; [] when it has none."""
     try:

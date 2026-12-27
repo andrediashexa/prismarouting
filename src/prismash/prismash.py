@@ -11232,6 +11232,8 @@ class Shell:
         # RADIUS (#607): from aaa.conf - or, on a box upgraded from 0.154.0
         # and not committed since, from what pppoe.conf held under `radius`.
         cfg.aaa = aaa_mod.read_conf(legacy=pppoe_mod.CONF_PATH)
+        # RSVP-TE (#740): the tunnels, from the file the service reads.
+        cfg.te = te_mod.read_conf()
         (cfg.snmp, cfg.snmp_communities, cfg.snmp_users,
          cfg.snmp_trap_hosts) = self.snmp.read()
         cfg.api = self.apisvc.read()

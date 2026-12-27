@@ -1192,8 +1192,26 @@ proved reaches VPP: the daemon never touches the dataplane.
 | transit | `ip -f mpls route replace <in> as <out> via inet <next hop> dev <port>`; label 3 (implicit null, the tail's own request) is a pop and has no `as` |
 | tail | nothing: it asks for implicit null, so the hop before it pops |
 
-It is configured by `/etc/prisma-routing/rsvp.json`, read again whenever it
-changes (a VTY statement for it is the next stage):
+It is configured in the VTY, under `mpls traffic-eng`, and a commit writes
+`/etc/prisma-routing/rsvp.json`, which the service reads again whenever it
+changes:
+
+```
+mpls traffic-eng router-id 10.0.0.1
+mpls traffic-eng tunnel to-tail destination 10.0.1.2
+mpls traffic-eng tunnel to-tail path 10.0.0.2 10.0.1.2
+mpls traffic-eng tunnel to-tail steer 10.8.8.8/32
+mpls traffic-eng tunnel to-tail refresh 30
+```
+
+`path` is the explicit route, each address the next router on its link, ending
+at the destination; `steer` is a prefix sent into the tunnel (any number of
+them); `refresh` is the seconds between Paths, 30 when unsaid. `commit` refuses
+a tunnel with no router-id, no destination, no path, or a path that ends
+anywhere but the destination, so the statements may be typed in any order.
+`show mpls traffic-eng tunnel` lists the LSPs this box is part of - at the
+head, the transit or the tail - from the service's own state. The file the
+service reads is:
 
 ```
 {"router-id": "10.0.0.1",
