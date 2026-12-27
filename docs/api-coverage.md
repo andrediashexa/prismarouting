@@ -21,8 +21,8 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1086 |
-| text | 5 |
+| typed | 1087 |
+| text | 4 |
 | none | 0 |
 | n/a | 61 |
 
@@ -196,7 +196,7 @@ screen as text, for a console.
 | `show interface <interface>` | typed | OperationalService.ListInterfaces | every account |  |
 | `show hardware` | typed | OperationalService.GetHardware | every account |  |
 | `show version` | typed | OperationalService.GetVersion | every account |  |
-| `show mpls traffic-eng tunnel` | text | OperationalService.Show | every account |  |
+| `show mpls traffic-eng tunnel` | typed | OperationalService.ListRsvpTunnels | every account | #740 |
 | `show license` | typed | OperationalService.GetVersion | every account | license, source_url and donate_url (#735) |
 | `show snmp mib` | typed | OperationalService.GetSnmpFile (KIND_MIB) | every account | the file, with the enterprise number in it |
 | `show snmp zabbix-template` | typed | OperationalService.GetSnmpFile (KIND_ZABBIX_TEMPLATE) | every account | the JSON Zabbix 7.0 imports |

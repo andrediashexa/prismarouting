@@ -195,6 +195,21 @@ Zero vizinhos num circuito que está `Up` é o sintoma do IS-IS não estar sendo
 
 `show isis adjacency` é a mesma leitura por vizinho, com a mesma última linha sobre a tabela que encaminha.
 
+## `show mpls traffic-eng tunnel` — os caminhos RSVP-TE de que a caixa faz parte
+
+Lista cada LSP (caminho comutado por rótulo) que o serviço RSVP-TE da caixa tem, como **ingress** (a ponta que o abriu), **transit** (um meio de caminho) ou **egress** (a outra ponta). Os túneis são configurados com `mpls traffic-eng` e saem do `commit` já sinalizados.
+
+| Coluna | O que diz |
+|--------|-----------|
+| `name` | o nome do túnel; só a ponta que o abriu o conhece |
+| `role` | `ingress`, `transit` ou `egress` |
+| `state` | `up` quando o Resv chegou e o caminho tem rótulos; `down` antes |
+| `to` | o destino do túnel |
+| `in`, `out` | o rótulo anunciado a montante e o recebido a jusante; `pop` é o rótulo implícito nulo, em que o salto anterior ao fim retira o rótulo, e `-` é a ponta que não tem aquele lado |
+| `next` | o vizinho para onde a Path segue |
+
+Sem nenhum caminho, a caixa diz `no label switched path`. A tela vem do estado do próprio serviço: um túnel que o `commit` aceitou mas que ainda não subiu aparece como `down`, e um que não aparece é um que o serviço não recebeu.
+
 ## Filtrando a saída com `|`
 
 Qualquer `show` aceita filtros depois de uma barra vertical, e eles podem ser encadeados:

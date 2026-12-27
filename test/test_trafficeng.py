@@ -282,6 +282,18 @@ def main():
         check("a file that cannot be written refuses the commit", failed is False
               and "not applied" in out.getvalue(), out.getvalue())
 
+    print("the API's reading")
+    import apiserver  # noqa: E402
+    with tempfile.TemporaryDirectory() as tdir:
+        te.STATE_PATH = os.path.join(tdir, "state.json")
+        with open(te.STATE_PATH, "w") as f:
+            json.dump(rows, f)
+        got = apiserver.rsvp_of(None)
+    check("rsvp_of: labels as numbers, 0 for none, the hops as strings",
+          got[0]["label_out"] == 1000 and got[0]["label_in"] == 0
+          and got[1]["label_out"] == 3 and got[1]["next_hop"] == ""
+          and got[0]["next_hop"] == "10.0.0.2", str(got))
+
     print()
     if FAILED:
         print(f"{len(FAILED)} FAILED")
