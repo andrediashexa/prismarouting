@@ -68,7 +68,7 @@ sleep 2
 ip netns exec M ping -c 1 -W 1 10.0.0.1 >/dev/null 2>&1
 
 RSVP=/src/appliance/prisma-routing-rsvp
-export PRISMA_RSVP_CONFIG PRISMA_RSVP_STATE PRISMA_RSVP_DEBUG=1
+export PRISMA_RSVP_CONFIG PRISMA_RSVP_STATE
 printf '{"router-id": "10.0.0.2", "label-base": 1000}\n' > /tmp/m.json
 printf '{"router-id": "10.0.1.2"}\n' > /tmp/t.json
 if [ "$MODE" = off ]; then
@@ -84,19 +84,6 @@ env PRISMA_RSVP_CONFIG=/tmp/h.json PRISMA_RSVP_STATE=/tmp/h-state.json python3 $
 wait_for() { _t=$1; shift; _i=0; until "$@" >/dev/null 2>&1; do _i=$((_i+1)); [ "$_i" -ge "$_t" ] && return 1; sleep 1; done; }
 state_of() { python3 -c "import json,sys; d=json.load(open('$1')); print(' '.join(f\"{x['name']}:{x['role']}:{x['state']}:in={x['in']}:out={x['out']}\" for x in d))" 2>/dev/null; }
 
-vppctl clear trace >/dev/null 2>&1; vppctl trace add virtio-input 10 >/dev/null 2>&1
-ip netns exec M timeout 8 tcpdump -l -nn -e -i veth-m0 -c 6 'ip proto 46' > /tmp/rsvpM.txt 2>&1 &
-timeout 8 tcpdump -l -nn -e -i veth-vpp -c 6 'ip proto 46' > /tmp/rsvpV.txt 2>&1 &
-timeout 8 tcpdump -l -nn -e -i vppwan0 -c 6 'ip proto 46' > /tmp/rsvpK.txt 2>&1 &
-sleep 5
-echo "  DIAG rsvp at M's port:"; cat /tmp/rsvpM.txt | cut -c1-200 | sed 's/^/    /'
-echo "  DIAG rsvp at the box's port:"; cat /tmp/rsvpV.txt | cut -c1-200 | sed 's/^/    /'
-echo "  DIAG rsvp at the kernel's tap vppwan0:"; cat /tmp/rsvpK.txt | cut -c1-200 | sed 's/^/    /'
-echo "  DIAG head route: $(ip route get 10.0.0.2 2>&1 | head -1)"
-echo "  DIAG trace:"; vppctl show trace 2>&1 | grep -vE "^\s*$" | head -40 | cut -c1-180 | sed 's/^/    /'
-echo "  DIAG interfaces:"; vppctl show interface 2>&1 | grep -E "^[a-z]|rx packets|tx packets|drops|punt" | head -30 | sed 's/^/    /'
-echo "  DIAG nodes:"; vppctl show node virtio-input 2>&1 | head -3 | sed 's/^/    /'
-echo "  DIAG vpp errors:"; vppctl show errors 2>&1 | head -40 | sed 's/^/    /'
 echo "=== the tunnel ==="
 wait_for 20 sh -c 'grep -q ":up:" /tmp/h-state.json 2>/dev/null || python3 -c "import json,sys; sys.exit(0 if any(x[\"state\"]==\"up\" for x in json.load(open(\"/tmp/h-state.json\"))) else 1)"'
 echo "    head: $(state_of /tmp/h-state.json)"
