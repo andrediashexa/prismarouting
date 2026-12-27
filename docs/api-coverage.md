@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1091 |
+| typed | 1092 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -196,6 +196,7 @@ screen as text, for a console.
 | `show interface <interface>` | typed | OperationalService.ListInterfaces | every account |  |
 | `show hardware` | typed | OperationalService.GetHardware | every account |  |
 | `show version` | typed | OperationalService.GetVersion | every account |  |
+| `show flowspec` | typed | OperationalService.ListFlowspecRules | every account | #730 |
 | `show mpls ldp neighbor` | typed | OperationalService.GetMpls | every account | #741 |
 | `show mpls ldp binding` | typed | OperationalService.GetMpls | every account | #741 |
 | `show mpls ldp discovery` | typed | OperationalService.GetMpls | every account | #741 |

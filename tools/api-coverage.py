@@ -251,6 +251,9 @@ OPERATIONAL_RULES = [
     (["show", "mpls", "table"], "typed", "OperationalService.GetMpls", "#741"),
     (["show", "mpls", "traffic-eng"], "typed",
      "OperationalService.ListRsvpTunnels", "#740"),
+    # #730: the FlowSpec rules bgpd holds, and what the dataplane could do.
+    (["show", "flowspec"], "typed", "OperationalService.ListFlowspecRules",
+     "#730"),
     # #628: the IPsec tunnels' IKE and CHILD SAs are ListTunnels' fields;
     # the certificate store has its own three.
     (["show", "ipsec", "pki"], "typed", "OperationalService.ListIpsecPki",

@@ -1,0 +1,14 @@
+{
+ "vrfId": 0,
+ "vrfName": "default",
+ "tableVersion": 5,
+ "routerId": "10.0.0.1",
+ "defaultLocPrf": 100,
+ "localAS": 65001,
+ "routes": { "to 10.7.7.0/24 proto = 17  port = 123  srcp = 123 /14": [{"valid":true,"bestpath":true,"selectionReason":"First path received","pathFrom":"external","to":"10.7.7.0/24","proto":"= 17 ","port":"= 123 ","srcp":"= 123 ","weight":0,"peerId":"10.0.0.2","path":"65002","origin":"IGP"}]
+,"to 10.7.7.0/24 proto = 1  type = 8  code = 0 /14": [{"valid":true,"bestpath":true,"selectionReason":"First path received","pathFrom":"external","to":"10.7.7.0/24","proto":"= 1 ","type":"= 8 ","code":"= 0 ","weight":0,"peerId":"10.0.0.2","path":"65002","origin":"IGP"}]
+,"to 10.7.7.0/24 proto = 6  tcp ∋ 2 pktfrag ∋ 2/14": [{"valid":true,"bestpath":true,"selectionReason":"First path received","pathFrom":"external","to":"10.7.7.0/24","proto":"= 6 ","tcp":"∋ 2","pktfrag":"∋ 2","weight":0,"peerId":"10.0.0.2","path":"65002","origin":"IGP"}]
+,"to 10.7.7.9/32 pktlen >= 200 , <= 1500  dscp = 46 /15": [{"valid":true,"bestpath":true,"selectionReason":"First path received","pathFrom":"external","to":"10.7.7.9/32","pktlen":">= 200 , <= 1500 ","dscp":"= 46 ","weight":0,"peerId":"10.0.0.2","path":"65002","origin":"IGP"}]
+,"to 10.7.7.0/24 from 192.0.2.0/24 proto = 17  dstp = 53 /16": [{"valid":true,"bestpath":true,"selectionReason":"First path received","pathFrom":"external","to":"10.7.7.0/24","from":"192.0.2.0/24","proto":"= 17 ","dstp":"= 53 ","weight":0,"peerId":"10.0.0.2","path":"65002","origin":"IGP"}]
+ } , "totalRoutes": 5, "totalPaths": 5,"numRoutes":5
+ }

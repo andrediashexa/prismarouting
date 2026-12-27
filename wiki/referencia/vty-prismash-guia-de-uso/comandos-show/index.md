@@ -208,6 +208,12 @@ Quatro telas respondem "o MPLS está de pé?" sem sair do `prismash`:
 
 Uma caixa em que o `ldpd` não responde (não há `mpls ldp` configurado) diz que ele **não responde**, e isso é diferente de `no LDP neighbour`: a primeira pergunta de uma é "o LDP está configurado?", a da outra é "por que o vizinho não sobe?".
 
+## `show flowspec` — as regras FlowSpec que os vizinhos mandaram
+
+Lista cada regra BGP FlowSpec (RFC 8955 e 8956) que o `bgpd` guarda, de qual vizinho veio, o que ela manda fazer (`drop`, `rate 9600 B/s`, `mark 10`, `redirect-vrf ...`) e o que ela casa. A família só existe para um vizinho que a operadora ativou: `address-family ipv4 flowspec` e `neighbor <endereço> activate`.
+
+**Nenhuma regra é aplicada ainda.** O estado é sempre `received`, e a última linha da tela diz isso. O FRR instala FlowSpec no Linux, e o tráfego dos assinantes passa pelo VPP, que não olha as tabelas do Linux: dizer "instalada" seria a caixa afirmar uma coisa que não é verdade. Por regra, a linha `dataplane` diz `enforceable` quando o dataplane saberia dizer tudo o que ela casa e faz, ou `unsupported: <o quê>` com o nome do componente ou da ação que não sabe (tamanho de pacote, DSCP, fragmento, taxa, marcação, redirecionamento para VRF). Uma caixa em que o `bgpd` não responde diz que **não responde**, e isso é diferente de `no FlowSpec rule received`.
+
 ## `show mpls traffic-eng tunnel` — os caminhos RSVP-TE de que a caixa faz parte
 
 Lista cada LSP (caminho comutado por rótulo) que o serviço RSVP-TE da caixa tem, como **ingress** (a ponta que o abriu), **transit** (um meio de caminho) ou **egress** (a outra ponta). Os túneis são configurados com `mpls traffic-eng` e saem do `commit` já sinalizados.

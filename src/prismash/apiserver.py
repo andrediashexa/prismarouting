@@ -1719,6 +1719,18 @@ def mpls_of(sh):
     return out
 
 
+def flowspec_of(sh):
+    import flowspec
+    """ListFlowspecRules (#730): what `show flowspec` reads."""
+    found = sh.flowspec_rules()
+    return {"unreadable": found is None,
+            "rules": [{"peer": r["peer"], "family": r["family"],
+                       "match": r["text"],
+                       "action": flowspec.action_text(r["actions"]),
+                       "state": r["state"], "dataplane": r["dataplane"]}
+                      for r in found or []]}
+
+
 READERS = {
     "interfaces": lambda sh, a: interfaces_of(sh, a or ()),
     "pools": lambda sh, a: pools_of(sh),
@@ -1737,6 +1749,8 @@ READERS = {
     "rsvp": lambda sh, a: rsvp_of(sh),
     # #741: the LDP and label-table screens' reading.
     "mpls": lambda sh, a: mpls_of(sh),
+    # #730: `show flowspec`'s reading.
+    "flowspec": lambda sh, a: flowspec_of(sh),
     # #628: the IPsec certificate store, never a key; and its two changes,
     # which ipsec_pki_change() holds to the account's role.
     "ipsec_pki": lambda sh, a: ipsec_pki_items(),
@@ -4894,6 +4908,13 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                 labels=[pb.MplsLabel(**r) for r in got["table"]],
                 ldp_unreadable=got["unreadable_neighbor"],
                 labels_unreadable=got["unreadable_table"])
+
+        # not a unit: an rpc, driven by test/test_flowspec.py (the reading) and lab/api-grpc.sh.
+        def ListFlowspecRules(self, req, context):
+            got = self._ask(context, "flowspec")
+            return pb.ListFlowspecRulesResponse(
+                rules=[pb.FlowspecRule(**r) for r in got["rules"]],
+                unreadable=got["unreadable"])
 
         # not a unit: an rpc, driven by lab/api-grpc.sh and lab/mpls-rsvp.sh.
         def ListRsvpTunnels(self, req, context):

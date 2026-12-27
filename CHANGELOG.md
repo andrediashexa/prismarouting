@@ -77,6 +77,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`show flowspec`** ([#730](https://github.com/andrediashexa/hexarouting/issues/730), stage 1). The BGP FlowSpec rules bgpd holds, each with its peer, actions and components, and what the dataplane could do with it (`enforceable`, or `unsupported:` naming the component or action it cannot say). Nothing is enforced yet and the screen says so; the state is `received`, never "installed". Typed in the API as `ListFlowspecRules`. What FRR 10.7.1 and VPP 26.06 give for each component is in the issue.
+
 ### Fixed
 
 ## 0.162.3 - VPNv6 and 6PE: what a real FRR PE showed, written down

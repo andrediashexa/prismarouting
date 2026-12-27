@@ -1783,6 +1783,7 @@ service OperationalService {
   // configured), which is not the same as "no neighbour"; `labels_unreadable`
   // likewise for the label table.
   rpc GetMpls(GetMplsRequest) returns (GetMplsResponse);
+  rpc ListFlowspecRules(ListFlowspecRulesRequest) returns (ListFlowspecRulesResponse);
   // The IPsec certificate store (#628): what is held, and importing and
   // removing a certificate or a CA - the private key never leaves the box.
   rpc ListIpsecPki(ListIpsecPkiRequest) returns (ListIpsecPkiResponse);
@@ -4374,6 +4375,28 @@ message ListSteeringRulesResponse {
   repeated string interfaces = 2;
   // Why the prober's state could not be read; "" when it was.
   string unreadable = 3;
+}
+
+message ListFlowspecRulesRequest {}
+
+message FlowspecRule {
+  // The neighbour that announced it, "10.0.0.2".
+  string peer = 1;
+  // "ipv4" or "ipv6".
+  string family = 2;
+  // The components, as the screen words them.
+  string match = 3;
+  // "drop", "rate 9600 B/s", "mark 10", "redirect-vrf RT:65001:10"...
+  string action = 4;
+  // "received" while nothing installs a rule (stage 1 of #730).
+  string state = 5;
+  // "enforceable", or "unsupported: <what the dataplane cannot say>".
+  string dataplane = 6;
+}
+
+message ListFlowspecRulesResponse {
+  repeated FlowspecRule rules = 1;
+  bool unreadable = 2;
 }
 
 message GetMplsRequest {}
