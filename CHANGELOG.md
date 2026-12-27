@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.161.21 - IPv6 labels: VPP pushes them, and what the kernel cannot hold is written down
+
+### Added
+
 - **`lab/mpls-ipv6-label.sh`: VPP puts a label on an IPv6 packet** ([#737](https://github.com/andrediashexa/hexarouting/issues/737), stage 4 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). The kernel's `encap mpls` route with an IPv6 next hop reaches VPP and the capture reads the label on an IPv6 packet (3 checks red without it). Written down with it, in `docs/routing.md`: Linux refuses an IPv4 next hop on an IPv6 route, so 6PE and VPNv6 over an IPv4 core do not go through this path, and FRR 10.7.1 cannot originate an IPv6 labeled-unicast prefix.
 
 ### Fixed
