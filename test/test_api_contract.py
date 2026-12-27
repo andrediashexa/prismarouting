@@ -91,7 +91,8 @@ want = {
                            # #626: `show tunnel`.
                            "ListTunnels",
                            # #642: `show traffic-steering`.
-                           "ListSteeringRules", "ListIpsecPki",
+                           "ListSteeringRules", "ListRsvpTunnels",
+                           "ListIpsecPki",
                            "ImportIpsecPki", "DeleteIpsecPki",
                            "ListPolicies", "GetPolicyCounters",
                            "TestPolicy",

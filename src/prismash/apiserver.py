@@ -1693,6 +1693,22 @@ def steering_of(sh):
             "unreadable": why}
 
 
+def rsvp_of(sh):
+    """ListRsvpTunnels (#740): the LSPs `show mpls traffic-eng tunnel` reads,
+    as fields; a label that is not held is 0."""
+    import trafficeng
+    return [{"name": r.get("name") or "", "role": r.get("role") or "",
+             "state": r.get("state") or "",
+             "destination": r.get("destination") or "",
+             "head": r.get("head") or "",
+             "label_in": int(r.get("in") or 0),
+             "label_out": int(r.get("out") or 0),
+             "previous_hop": r.get("previous") or "",
+             "next_hop": r.get("next") or "",
+             "device": r.get("device") or ""}
+            for r in trafficeng.state()]
+
+
 READERS = {
     "interfaces": lambda sh, a: interfaces_of(sh, a or ()),
     "pools": lambda sh, a: pools_of(sh),
@@ -1707,6 +1723,8 @@ READERS = {
                               for r in sh.tunnels_data(a or "")],
     # #642: `show traffic-steering`'s reading.
     "steering": lambda sh, a: steering_of(sh),
+    # #740: `show mpls traffic-eng tunnel`'s reading.
+    "rsvp": lambda sh, a: rsvp_of(sh),
     # #628: the IPsec certificate store, never a key; and its two changes,
     # which ipsec_pki_change() holds to the account's role.
     "ipsec_pki": lambda sh, a: ipsec_pki_items(),
@@ -4853,6 +4871,11 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
             return pb.ListSteeringRulesResponse(
                 rules=[pb.SteeringRule(**r) for r in got["rules"]],
                 interfaces=got["interfaces"], unreadable=got["unreadable"])
+
+        # not a unit: an rpc, driven by lab/api-grpc.sh and lab/mpls-rsvp.sh.
+        def ListRsvpTunnels(self, req, context):
+            return pb.ListRsvpTunnelsResponse(lsps=[
+                pb.RsvpLsp(**r) for r in self._ask(context, "rsvp")])
 
         # not a unit: an rpc, driven by lab/api-grpc.sh and lab/ipsec.sh.
         def ListIpsecPki(self, req, context):

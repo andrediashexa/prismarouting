@@ -71,10 +71,18 @@ RSVP=/src/appliance/prisma-routing-rsvp
 export PRISMA_RSVP_CONFIG PRISMA_RSVP_STATE
 printf '{"router-id": "10.0.0.2", "label-base": 1000}\n' > /tmp/m.json
 printf '{"router-id": "10.0.1.2"}\n' > /tmp/t.json
-if [ "$MODE" = off ]; then
-  printf '{"router-id": "10.0.0.1"}\n' > /tmp/h.json
-else
-  printf '{"router-id": "10.0.0.1", "tunnels": [{"name": "to-tail", "destination": "10.0.1.2", "hops": ["10.0.0.2", "10.0.1.2"], "prefixes": ["10.8.8.8/32"], "refresh": 3}]}\n' > /tmp/h.json
+# The head's tunnel is configured the way an operator does it, in the VTY, which
+# writes the file the daemon reads (#740). Off mode leaves the VTY out.
+printf '{"router-id": "10.0.0.1"}\n' > /tmp/h.json
+if [ "$MODE" != off ]; then
+  PRISMA_RSVP_CONFIG=/tmp/h.json $HX -c configure \
+    -c "mpls traffic-eng router-id 10.0.0.1" \
+    -c "mpls traffic-eng tunnel to-tail destination 10.0.1.2" \
+    -c "mpls traffic-eng tunnel to-tail path 10.0.0.2 10.0.1.2" \
+    -c "mpls traffic-eng tunnel to-tail steer 10.8.8.8/32" \
+    -c "mpls traffic-eng tunnel to-tail refresh 3" \
+    -c commit 2>&1 | tail -3 | sed 's/^/  vty: /'
+  echo "  rsvp.json: $(tr -d '\n ' < /tmp/h.json | cut -c1-200)"
 fi
 ip netns exec M env PRISMA_RSVP_CONFIG=/tmp/m.json PRISMA_RSVP_STATE=/tmp/m-state.json python3 $RSVP > /tmp/m.log 2>&1 &
 ip netns exec T env PRISMA_RSVP_CONFIG=/tmp/t.json PRISMA_RSVP_STATE=/tmp/t-state.json python3 $RSVP > /tmp/t.log 2>&1 &
@@ -92,6 +100,10 @@ echo "    T   : $(state_of /tmp/t-state.json)"
 expect_in "the head's tunnel is up with a label from M" ":ingress:up:" "$(state_of /tmp/h-state.json)"
 expect_in "M holds the LSP as a transit" ":transit:up:" "$(state_of /tmp/m-state.json)"
 expect_in "T holds it as the egress" ":egress:up:" "$(state_of /tmp/t-state.json)"
+SCREEN=$(PRISMA_RSVP_STATE=/tmp/h-state.json $HX -c "show mpls traffic-eng tunnel" 2>&1)
+echo "$SCREEN" | sed 's/^/    screen: /'
+expect_in "the VTY shows the tunnel at its head, with the next hop" "ingress" "$SCREEN"
+expect_in "and the next hop it signals through" "10.0.0.2" "$SCREEN"
 LBL=$(state_of /tmp/h-state.json | sed -n 's/.*out=\([0-9]*\).*/\1/p')
 KR=$(ip route show 10.8.8.8/32 2>&1)
 echo "    kernel: $KR"
@@ -124,8 +136,10 @@ if [ "$MODE" = on ]; then
   sleep 12
   expect_in "after four refreshes the tunnel is still up" ":ingress:up:" "$(state_of /tmp/h-state.json)"
   expect_in "and M still holds it" ":transit:up:" "$(state_of /tmp/m-state.json)"
-  echo "=== the tunnel removed ==="
-  printf '{"router-id": "10.0.0.1"}\n' > /tmp/h.json
+  echo "=== the tunnel removed, in the VTY ==="
+  PRISMA_RSVP_CONFIG=/tmp/h.json $HX -c configure \
+    -c "no mpls traffic-eng tunnel to-tail" -c commit 2>&1 | tail -3 | sed 's/^/  vty: /'
+  echo "  rsvp.json: $(tr -d '\n ' < /tmp/h.json | cut -c1-200)"
   wait_for 15 sh -c '! ip route show 10.8.8.8/32 | grep -q encap'
   expect_not_in "the head's route is gone" "encap" "$(ip route show 10.8.8.8/32 2>&1)"
   wait_for 15 sh -c "! ip netns exec M ip -f mpls route show | grep -q 'via inet 10.0.1.2'"

@@ -77,6 +77,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **RSVP-TE in the VTY** ([#740](https://github.com/andrediashexa/hexarouting/issues/740), stage 7 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). `mpls traffic-eng router-id` and `mpls traffic-eng tunnel <name> destination | path | steer | refresh`, staged and committed like the box's other statements: a commit writes `/etc/prisma-routing/rsvp.json`, which `prisma-routing-rsvp` re-reads, and refuses a tunnel with no router-id, destination or path, or whose path ends elsewhere than at its destination. `show mpls traffic-eng tunnel` lists the LSPs the box is part of, as head, transit or tail. `lab/mpls-rsvp.sh` now configures and removes the tunnel through the VTY.
+
 ### Fixed
 
 ## 0.162.0 - RSVP-TE: a service of the box's own, FRR having none

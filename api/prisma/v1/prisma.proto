@@ -1774,6 +1774,10 @@ service OperationalService {
   // the tunnel it steers over, and whether it steers or has fallen back to
   // the routing table and why.
   rpc ListSteeringRules(ListSteeringRulesRequest) returns (ListSteeringRulesResponse);
+  // #740: `show mpls traffic-eng tunnel` - the RSVP-TE label switched paths
+  // this box is part of, as head, transit or tail, read from the service's
+  // own state. Empty when it holds none or is not running.
+  rpc ListRsvpTunnels(ListRsvpTunnelsRequest) returns (ListRsvpTunnelsResponse);
   // The IPsec certificate store (#628): what is held, and importing and
   // removing a certificate or a CA - the private key never leaves the box.
   rpc ListIpsecPki(ListIpsecPkiRequest) returns (ListIpsecPkiResponse);
@@ -4365,6 +4369,37 @@ message ListSteeringRulesResponse {
   repeated string interfaces = 2;
   // Why the prober's state could not be read; "" when it was.
   string unreadable = 3;
+}
+
+message ListRsvpTunnelsRequest {}
+
+// One RSVP-TE label switched path (#740) as this box holds it.
+message RsvpLsp {
+  // The tunnel's name at its head; "" at a transit or tail, which are not
+  // told it.
+  string name = 1;
+  // "ingress" (the head), "transit" or "egress" (the tail).
+  string role = 2;
+  // "up" once the Resv has made it, "down" before.
+  string state = 3;
+  // The tunnel's destination.
+  string destination = 4;
+  // The head's address, the sender of the Path.
+  string head = 5;
+  // The label this box advertised upstream; 0 at the head, which has none.
+  uint32 label_in = 6;
+  // The label it was given downstream, 3 meaning implicit null (pop); 0 at
+  // the tail, which has no downstream.
+  uint32 label_out = 7;
+  // The neighbour upstream and downstream, "" at the end that has none.
+  string previous_hop = 8;
+  string next_hop = 9;
+  // The interface the LSP leaves by (at the tail, arrives on).
+  string device = 10;
+}
+
+message ListRsvpTunnelsResponse {
+  repeated RsvpLsp lsps = 1;
 }
 
 message ListPoliciesRequest {}

@@ -226,3 +226,4 @@ python3 test/test_vty_session.py
 python3 test/test_mgmt_reads_host.py
 python3 test/test_no_customer_values.py
 sh test/test_make_vectors_under_j.sh
+python3 test/test_trafficeng.py

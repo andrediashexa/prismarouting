@@ -245,6 +245,9 @@ OPERATIONAL_RULES = [
     # #642: each steering rule and whether it steers or fell back.
     (["show", "traffic-steering"], "typed",
      "OperationalService.ListSteeringRules", "#642"),
+    # #740: each RSVP-TE LSP the box is head, transit or tail of.
+    (["show", "mpls", "traffic-eng"], "typed",
+     "OperationalService.ListRsvpTunnels", "#740"),
     # #628: the IPsec tunnels' IKE and CHILD SAs are ListTunnels' fields;
     # the certificate store has its own three.
     (["show", "ipsec", "pki"], "typed", "OperationalService.ListIpsecPki",
