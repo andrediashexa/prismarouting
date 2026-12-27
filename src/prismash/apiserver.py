@@ -1709,6 +1709,16 @@ def rsvp_of(sh):
             for r in trafficeng.state()]
 
 
+def mpls_of(sh):
+    """GetMpls (#741): what `show mpls ldp ...` and `show mpls table` read."""
+    out = {}
+    for kind in ("neighbor", "binding", "discovery", "table"):
+        found = sh.mpls_rows(kind)
+        out[kind] = found or []
+        out["unreadable_" + kind] = found is None
+    return out
+
+
 READERS = {
     "interfaces": lambda sh, a: interfaces_of(sh, a or ()),
     "pools": lambda sh, a: pools_of(sh),
@@ -1725,6 +1735,8 @@ READERS = {
     "steering": lambda sh, a: steering_of(sh),
     # #740: `show mpls traffic-eng tunnel`'s reading.
     "rsvp": lambda sh, a: rsvp_of(sh),
+    # #741: the LDP and label-table screens' reading.
+    "mpls": lambda sh, a: mpls_of(sh),
     # #628: the IPsec certificate store, never a key; and its two changes,
     # which ipsec_pki_change() holds to the account's role.
     "ipsec_pki": lambda sh, a: ipsec_pki_items(),
@@ -4871,6 +4883,17 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
             return pb.ListSteeringRulesResponse(
                 rules=[pb.SteeringRule(**r) for r in got["rules"]],
                 interfaces=got["interfaces"], unreadable=got["unreadable"])
+
+        # not a unit: an rpc, driven by lab/mpls-ldp.sh.
+        def GetMpls(self, req, context):
+            got = self._ask(context, "mpls")
+            return pb.GetMplsResponse(
+                ldp_neighbors=[pb.LdpNeighbor(**r) for r in got["neighbor"]],
+                ldp_bindings=[pb.LdpBinding(**r) for r in got["binding"]],
+                ldp_discovery=[pb.LdpDiscovery(**r) for r in got["discovery"]],
+                labels=[pb.MplsLabel(**r) for r in got["table"]],
+                ldp_unreadable=got["unreadable_neighbor"],
+                labels_unreadable=got["unreadable_table"])
 
         # not a unit: an rpc, driven by lab/api-grpc.sh and lab/mpls-rsvp.sh.
         def ListRsvpTunnels(self, req, context):

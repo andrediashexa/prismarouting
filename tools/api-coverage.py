@@ -246,6 +246,9 @@ OPERATIONAL_RULES = [
     (["show", "traffic-steering"], "typed",
      "OperationalService.ListSteeringRules", "#642"),
     # #740: each RSVP-TE LSP the box is head, transit or tail of.
+    # #741: LDP's neighbours, bindings and hellos, and the label table.
+    (["show", "mpls", "ldp"], "typed", "OperationalService.GetMpls", "#741"),
+    (["show", "mpls", "table"], "typed", "OperationalService.GetMpls", "#741"),
     (["show", "mpls", "traffic-eng"], "typed",
      "OperationalService.ListRsvpTunnels", "#740"),
     # #628: the IPsec tunnels' IKE and CHILD SAs are ListTunnels' fields;

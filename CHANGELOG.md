@@ -77,6 +77,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **The MPLS screens** ([#741](https://github.com/andrediashexa/hexarouting/issues/741), stage 8 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). `show mpls ldp neighbor`, `show mpls ldp binding`, `show mpls ldp discovery` and `show mpls table`, found by `?` and drawn from FRR's JSON; an ldpd that does not answer is said to be silent, not "no neighbour". The typed rpc `OperationalService.GetMpls` (additive) carries the rows, with `ldp_unreadable` and `labels_unreadable` telling silent from empty. `lab/mpls-ldp.sh` asserts each screen.
+
 ### Fixed
 
 ## 0.162.1 - RSVP-TE in the VTY: tunnels, commit, show and a typed rpc
