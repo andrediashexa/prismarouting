@@ -371,6 +371,7 @@ is committed until the maintainer says so.
 | **The SNMP agent calls `show hardware-interfaces` on every poll, and VPP does not run it without stopping the workers** - *closed, [#728](https://github.com/andrediashexa/hexarouting/issues/728)* | Measured in the lab (`lab/bench3vm.sh barrier`, virtio, 5 calls a second): the plain command held the workers about 8 ms a call and the dataplane failed to transmit 5,654 to 13,776 packets in 20 s, against 0 to 591 without it; `show interface` and the binary API's interface dump did not. The agent now reads link, speed, MAC, admin state and MTU from the dump, as its own user, and never falls back to the command. Not measured on an ixgbe card.
 | **The rings are one figure for every card: a box with mixed or unknown cards is held to the strictest** - *open, [#729](https://github.com/andrediashexa/hexarouting/issues/729)* | A ring per card, with the global figure as the default for every card that sets none. The design may assume no particular mix, number or family of cards: one the table does not know is held to the figure every family takes, and a figure a card does not accept must not leave the box without a dataplane. A box that sets nothing per card must boot as it does today. |
 | **BGP FlowSpec: receive, validate and enforce RFC 8955 and 8956 rules in the dataplane** - *open, [#730](https://github.com/andrediashexa/hexarouting/issues/730)* | Nothing speaks FlowSpec today. FRR's own installation goes through Linux's PBR, which VPP-forwarded traffic never meets, so a rule accepted that way would show as installed and filter nothing. Every component and action of the RFCs, validated, enforced in the dataplane and counted without stopping the workers, or the rule refused by name and never widened to fit. Off by default, per peer, bounded.
+| **MPLS: label switching in the dataplane, LDP and RSVP-TE, and the BGP VPN address families (vpnv4, vpnv6, labelled unicast, EVPN)** - *open, [#731](https://github.com/andrediashexa/hexarouting/issues/731)* | Reverses this document's earlier decision that MPLS, VPNv4/L3VPN and EVPN were a different product: an ISP's core and its customers' VPNs are MPLS. Today a labelled frame is dropped as "MPLS not enabled" and `ldpd` is not enabled. Static labels first, then LDP, labelled unicast, L3VPN and EVPN; RSVP-TE only if it needs no daemon this project would have to write, otherwise segment routing. What the box says it forwards is what VPP forwards, or the label is refused by name.
 | **Wiki phase 4: English and Spanish equivalents of the restructured wiki** - *delivered, [#721](https://github.com/andrediashexa/hexarouting/issues/721)* | The split pages, the entry path and the configuration-examples category in both languages, with a test that the configuration blocks match the Portuguese ones. Closes the wiki restructuring of #716. |
 | **Restructure the wiki around complete scenarios: it is too complex for the ISP that evaluates and the operator that installs** - *in progress, [#716](https://github.com/andrediashexa/hexarouting/issues/716)* | The maintainer's verdict on 2026-12-23. Phase 0, `tools/wiki-create.sh`, delivered in v0.161.7; then the entry path, the scenario section, the trims, and English and Spanish. |
 | **The README opens with a TL;DR and a 5W2H table: it is the landing page, not an internal document** - *delivered, v0.161.6, [#715](https://github.com/andrediashexa/hexarouting/issues/715)* | The README opens with the product and a *Where to go* table, developer material moves to its end, and `CONTRIBUTING.md` makes the README the one document that does not follow the TL;DR and 5W2H template. The first step of a rewrite of the README and the wiki. |
@@ -1037,10 +1038,11 @@ FIB**, never on the text of the configuration. Each filter test also asserts
 what it must **not** affect, because a policy that applies to everything
 passes every test that only checks the routes it was meant to change.
 
-Out of scope, said here so it is a decision: EVPN, VPNv4/L3VPN and MPLS are a
-different product; confederations are rare enough that passthrough is right;
-route damping is deprecated in practice; and `vtysh` stays reachable, because
-this VTY answering some questions does not mean it should answer all of them.
+Out of scope, said here so it is a decision: confederations are rare enough
+that passthrough is right; route damping is deprecated in practice; and
+`vtysh` stays reachable, because this VTY answering some questions does not
+mean it should answer all of them. EVPN, VPNv4/L3VPN and MPLS were on this list
+until 2026-12-27 and are not now: [#731](https://github.com/andrediashexa/hexarouting/issues/731).
 
 #### What using the appliance turned up, and the order to fix it
 
