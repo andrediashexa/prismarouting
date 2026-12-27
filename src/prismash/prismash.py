@@ -36,6 +36,7 @@ import textwrap
 import time
 
 from config import startup_default_mtu  # noqa: E402  (#560)
+from config import LDP_BLOCK, in_ldp  # noqa: E402  (#731)
 from config import startup_claimed_cards  # noqa: E402  (#605)
 from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
                     VRF_RESERVED_PREFIX, vrf_device_error, vrf_table_taken,
@@ -1515,6 +1516,9 @@ def configurable_daemons():
     # same tree for the same reason.
     if BFD_BLOCK_WORD in TREE["config"]:
         offered.add(BFD_DAEMON)
+    # LDP is `mpls ldp`, a level of its own like `bfd` (#731).
+    if "ldp" in (TREE["config"].get("mpls") or ("", {}))[1]:
+        offered.add("ldpd")
     return sorted(offered | set(ALWAYS_STARTED) | set(POLICY_DAEMONS)
                   | set(STATIC_DAEMONS))
 
@@ -2956,6 +2960,8 @@ SHOW = {
     "hardware": ("the box's physical NICs as Linux has them, and which one "
                  "carries the default route", None),
     "version": ("Prisma Routing, VPP and FRR versions", None),
+    "license": ("the licence this software is under: free, no key to buy, "
+                "and where to donate if you want to", None),
     "snmp": ("the SNMP agent", {
         "mib": ("PRISMA-ROUTING-MIB, rooted at this box's enterprise number, "
                 "to load into the NMS", None),
@@ -3493,6 +3499,11 @@ INTERFACE_BLOCK = {
         }),
     }),
     "shutdown": ("take the interface administratively down", None),
+    # #733: both halves, and the hint says so because `no mpls` has to undo
+    # both. The dataplane forwards labels arriving on the port and the kernel
+    # accepts them on its pair, which is where LDP and BGP learn them.
+    "mpls": ("forward MPLS labels on this interface (dataplane and its pair)",
+             None),
     # The range comes from config.py, which is also what refuses one outside
     # it - at the prompt AND in a saved file, since #417. A hint that spells
     # the numbers out is a second copy of them, which is what `vlan` above
@@ -3561,6 +3572,7 @@ INTERFACE_DATAPLANE = (
     ("linux-name",),
     ("mac-address",),
     ("shutdown",),
+    ("mpls",),
     ("mtu",),
     ("urpf",),
     ("vlan",),
@@ -4492,6 +4504,7 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "steering_changed",
                "mtu_set", "mtu_del", "urpf_set", "urpf_del",
                "desc_set", "desc_del", "admin_down", "admin_up",
+               "mpls_on", "mpls_off",
                "addr_add", "addr_del", "subif_add", "subif_del", "vrf_set",
                "loopback_add", "loopback_del", "lcp_set", "lcp_del",
                "bundle_add", "bundle_del", "member_add", "member_del",
@@ -5468,6 +5481,11 @@ TREE = {
         # #559: sessions and profiles. What uses them - a BGP neighbour, a
         # static route - says `bfd` in its own statement.
         "bfd": ("sub-second failure detection: sessions and profiles", None),
+        # #731: label distribution. A block of FRR's own, with an
+        # address-family and the interfaces LDP runs on inside it.
+        "mpls": ("MPLS: the protocols that give labels", {
+            "ldp": ("LDP: the interfaces it runs on and its router ID", None),
+        }),
         "router": ("routing, static and dynamic", {
             "static": ("routes this box is told, rather than taught", None),
             "bgp": ("BGP", "<AS>"),
@@ -11143,6 +11161,7 @@ class Shell:
         # block back anyway would leave the reapply nothing to put back.
         cfg.steering = self.device_steering()
         cfg.admin_down = self.device_admin_down()
+        cfg.mpls = self.device_mpls()
         cfg.ra_enabled = self.device_ra_enabled()
         cfg.vrrp = self.device_vrrp()
         # A WAN's PPPoE session interface again (#643), once the readings
@@ -12971,6 +12990,83 @@ class Shell:
             if len(w) == 2 and w[1] in ("strict", "loose"):
                 modes[w[0]] = w[1]
         return modes
+
+    def device_mpls(self) -> set:
+        """
+        The interfaces that carry labels, read from the box.
+
+        An interface is in the set when the dataplane has MPLS on it AND, if
+        it has a pair, the kernel accepts labels on that pair. Either half
+        alone is not "on": it is a port that forwards a label and drops the
+        reply, which is how a half-applied commit looks to an operator, and
+        the running configuration must not claim more than the box does.
+        """
+        names = self.api.dump("sw_interface_dump",
+                              {"sw_if_index": 0xFFFFFFFF,
+                               "name_filter_valid": False, "name_filter": ""})
+        mine = self.api.dump("mpls_interface_dump", {"sw_if_index": 0xFFFFFFFF})
+        if names.state != vppapi.OK or mine.state != vppapi.OK:
+            return set()
+        by_index = {r.get("sw_if_index"): r.get("interface_name")
+                    for r in names.fields.get("rows", [])}
+        on = {by_index[r.get("sw_if_index")]
+              for r in mine.fields.get("rows", [])
+              if r.get("sw_if_index") in by_index}
+        pairs = self.device_linux_names() if on else {}
+        _, ports = self.kernel_mpls()
+        return {n for n in on
+                if n not in pairs or ports.get(pairs[n], False)}
+
+    def kernel_mpls(self):
+        """
+        (label table size or None, {netdev: takes labels}) of the HOST's
+        kernel, asked through its doors: the container this runs in has no
+        network of its own, and /proc/sys/net answers for the namespace of
+        whoever reads it (doors.MPLS_READ). (None, {}) when it cannot be read.
+        """
+        rc, out = self.host_run(list(doors.MPLS_READ))
+        return doors.mpls_state(out) if rc == 0 else (None, {})
+
+    def set_mpls(self, ifname, on):
+        """
+        MPLS on or off on an interface, in the dataplane and on its pair (#733).
+
+        The kernel half is refused BY NAME when the kernel has no MPLS or no
+        label table, because that is what the operator would otherwise find
+        out from a session that never comes up: zebra writes a label route,
+        the kernel answers "invalid argument", and nothing says why.
+        """
+        idx = self.api.interface_index(ifname)
+        if idx is None:
+            self.missing_interface(ifname)
+            return False
+        linux = self.device_linux_names().get(ifname)
+        if on and linux:
+            # The table first: a refusal here leaves the dataplane as it was.
+            labels, _ = self.kernel_mpls()
+            if labels is None:
+                self.err_prose(f"interface {ifname}: no MPLS in the kernel",
+                               "mpls_router is not loaded, so the kernel "
+                               "cannot hold a label route")
+                return False
+            if labels == 0:
+                self.err_prose(f"interface {ifname}: the label table is empty",
+                               "net.mpls.platform_labels is 0, so the kernel "
+                               "refuses every label route")
+                return False
+        r = self.api_call("sw_interface_set_mpls_enable",
+                          {"sw_if_index": idx, "enable": bool(on)})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"interface {ifname}: mpls "
+                               f"{'on' if on else 'off'}: {r.reason}")
+            return False
+        if linux:
+            rc, out = self.host_run(list(doors.mpls_input_argv(linux, on)))
+            if rc != 0:
+                self.err_prose(f"interface {ifname}: the kernel did not take "
+                               "mpls", f"{linux}: {(out or '').strip()}")
+                return False
+        return True
 
     def device_mtus(self) -> dict:
         """
@@ -15842,6 +15938,7 @@ class Shell:
                 named |= set(target.pppoe_client)
                 named |= set(target.descriptions)
                 named |= set(target.admin_down)
+                named |= set(target.mpls)
                 # And the interface a virtual router sits on, which was the
                 # one name in this list that `commit check` did not read.
                 named |= set(target.vrrp)
@@ -17519,6 +17616,26 @@ class Shell:
                 if ifname in have:
                     self.err(f"interface {ifname}: uRPF is still on after "
                              "being removed")
+                    return False
+
+        # MPLS after the pairs exist (it needs the pair's name for the kernel's
+        # half) and read back, as uRPF is: an exit status says the message was
+        # sent, and the box carrying labels is a different statement (#733).
+        for ifname in d["mpls_on"]:
+            if not self.set_mpls(ifname, True):
+                return False
+        for ifname in d["mpls_off"]:
+            if not self.set_mpls(ifname, False):
+                return False
+        if d["mpls_on"] or d["mpls_off"]:
+            have = self.device_mpls()
+            for ifname in d["mpls_on"]:
+                if ifname not in have:
+                    self.err(f"interface {ifname}: the box did not take mpls")
+                    return False
+            for ifname in d["mpls_off"]:
+                if ifname in have:
+                    self.err(f"interface {ifname}: mpls is still on")
                     return False
 
         # Virtual routers after the addresses and before the interfaces are
@@ -21819,7 +21936,11 @@ class Shell:
                 # `exit` said "uncommitted changes were discarded" about a
                 # commit that had applied everything (#475's bench, #477).
                 # Only an interface: an empty `router ospf` is a statement.
+                # NOT LDP's: there an `interface` with nothing in it is the
+                # statement (LDP runs on that interface), and taking it back
+                # out was the whole configuration of a box's LDP interfaces.
                 if (self.frr_ctx[-1].startswith("interface ")
+                        and not in_ldp(self.frr_ctx)
                         and self.candidate.routing
                         and self.candidate.routing[-1] == self.frr_ctx[-1]):
                     self.candidate.routing.pop()
@@ -22029,6 +22150,7 @@ class Shell:
         # a CGNAT setting called `inside` and refuse it.
         _in_if = (self.frr_ctx[-1].split()[1]
                   if self.frr_ctx and self.frr_ctx[-1].startswith("interface ")
+                  and not in_ldp(self.frr_ctx)
                   else None)
         if _in_if and (w[:1] == ["cgnat"] or w[:2] == ["no", "cgnat"]):
             if w[0] == "no":
@@ -22102,7 +22224,8 @@ class Shell:
         # Not inside an interface: there `pppoe ...` is the WAN's own PPPoE
         # client (#643), read with the interface's statements below.
         _in_iface = bool(self.frr_ctx
-                         and self.frr_ctx[-1].startswith("interface "))
+                         and self.frr_ctx[-1].startswith("interface ")
+                         and not in_ldp(self.frr_ctx))
         if _lvl == pppoe_mod.PPPOE_HIERARCHY and not _in_iface:
             if not self.require(CAP_ALL, "pppoe"):
                 return True
@@ -22241,8 +22364,12 @@ class Shell:
         # is. Both asked once, because every branch below asks the same two
         # questions and the second one IS the boundary between what this box
         # applies and what FRR is handed.
+        # Not inside LDP's block: there `interface <name>` is an interface LDP
+        # runs on, FRR's statement, and `mtu` or `shutdown` typed under it are
+        # not this box's port statements.
         iface = (self.frr_ctx[-1].split()[1]
                  if self.frr_ctx and self.frr_ctx[-1].startswith("interface ")
+                 and not in_ldp(self.frr_ctx)
                  else None)
         neg = w[0] == "no"
         dp = dataplane_statement(w[1:] if neg else w)
@@ -22574,6 +22701,18 @@ class Shell:
             self.candidate.admin_down.discard(iface)
             return True
 
+        # `mpls` is the device's: the dataplane and the kernel both have to
+        # take labels on the port, and FRR owns neither (#733).
+        if iface and dp == "mpls":
+            # `w` still carries the `no`, which is not a word of the statement.
+            if len(w) != (2 if neg else 1):
+                self.err("usage: mpls")
+            elif neg:
+                self.candidate.mpls.discard(iface)
+            else:
+                self.candidate.mpls.add(iface)
+            return True
+
         # `urpf` is the device's too, for the same reason as `mtu`: the check
         # has to run on the packet path, and FRR does not own that.
         if iface and not neg and dp == "urpf":
@@ -22855,14 +22994,18 @@ class Shell:
             # sub-interface is - there is nothing else on the box to create it
             # from. Recorded on the way into the block, because the statements
             # typed inside it are about an interface that does not exist yet.
-            if line.startswith("interface ") and _is_loopback(line.split()[1]):
+            _ldp = in_ldp(self.frr_ctx)
+            if line.startswith("interface ") and not _ldp \
+                    and _is_loopback(line.split()[1]):
                 self.candidate.loopbacks.add(line.split()[1])
             # A bundle is created by being named too (#455), and a tunnel
             # (#626).
-            if line.startswith("interface ") and _is_bundle(line.split()[1]):
+            if line.startswith("interface ") and not _ldp \
+                    and _is_bundle(line.split()[1]):
                 self.candidate.bundles.setdefault(line.split()[1],
                                                   new_bundle())
-            if line.startswith("interface ") and _is_tunnel(line.split()[1]):
+            if line.startswith("interface ") and not _ldp \
+                    and _is_tunnel(line.split()[1]):
                 self.candidate.tunnels.setdefault(line.split()[1],
                                                   new_tunnel())
             # What NESTS is FRR's grammar, not this VTY's stack discipline.
@@ -22872,10 +23015,22 @@ class Shell:
             # bgp` actually lands. Letting the prompt claim a nesting FRR does
             # not have leaves `show this` looking for a block nothing holds -
             # and `block_paths` reads the very same rule (#180).
-            if line.startswith("address-family "):
+            if _ldp and line.startswith(("address-family ", "interface ")):
+                # LDP's own nesting (#731): `address-family` in `mpls ldp`,
+                # and `interface` in that; a second of either replaces the
+                # first rather than nesting in it.
+                _at = self.frr_ctx.index(LDP_BLOCK) + 1
+                if line.startswith("interface "):
+                    _af = [i for i, c in enumerate(self.frr_ctx)
+                           if c.startswith("address-family ")]
+                    _at = _af[0] + 1 if _af else _at
+                del self.frr_ctx[_at:]
+            elif line.startswith("address-family "):
                 while (self.frr_ctx
                        and self.frr_ctx[-1].startswith("address-family ")):
                     self.frr_ctx.pop()
+            elif line == LDP_BLOCK:
+                self.frr_ctx = []
             elif line.startswith(BFD_SUBBLOCK_OPENERS):
                 # A session or a profile nests in `bfd` (#559), the reading
                 # block_paths gives it.
@@ -26055,6 +26210,9 @@ class Shell:
             return
         if line == "show version":
             self.show_version()
+            return
+        if line == "show license":
+            self.show_license()
             return
         _w = line.split()
         if _w[:2] == ["show", "this"]:
@@ -30819,6 +30977,52 @@ class Shell:
             print("  both halves looking healthy on their own.")
         else:
             print("\n  every route FRR holds is in the forwarding table")
+
+    #: Where the full text and the source are, and where a donation goes
+    #: (#735). Constants because the README, `.github/FUNDING.yml` and this
+    #: screen have to agree, and test_show_license.py reads all three.
+    LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
+    SOURCE_URL = "https://github.com/andrediashexa/prismarouting"
+    DONATE_URL = "https://buymeacoffee.com/andrediashexa"
+
+    def show_license(self):
+        """
+        What this software is under, in words an operator can repeat to a
+        purchasing department (#735).
+
+        It says three things and no more: it is free software, it needs no
+        licence key to run, and anyone who finds it useful MAY give the
+        maintainer something at one link. Nothing here changes with the box,
+        except the version, so the screen is the same everywhere and a
+        document can quote it. The components it carries are named without
+        versions: their licences are theirs and this one does not change them.
+        """
+        print(f"Prisma Routing {prisma_routing_version()}")
+        print()
+        for label, text in (
+            ("licence", "GPL-3.0-or-later: the GNU General Public License, "
+                        "version 3 or later, with no warranty"),
+            ("key", "none: this software needs no licence to run, and "
+                    "nothing in it is locked, metered or expiring"),
+        ):
+            rows = console_prose(text, indent=" " * 13)
+            print("  " + label.ljust(10) + " " + rows[0].strip())
+            for row in rows[1:]:
+                print(row)
+        print(f"  {'source':<10} {self.SOURCE_URL}")
+        print(f"  {'full text':<10} {self.LICENSE_URL}")
+        print()
+        for row in console_prose(
+                "It carries components with licences of their own, which this "
+                "one does not change: VPP, DPDK, FRRouting, the Linux kernel "
+                "and accel-ppp.", indent="  "):
+            print(row)
+        print()
+        for row in console_prose(
+                "If you find the project useful you may donate to its "
+                "maintainer. Nothing depends on it:", indent="  "):
+            print(row)
+        print(f"  {self.DONATE_URL}")
 
     def show_version(self):
         """

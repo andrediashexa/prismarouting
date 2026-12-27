@@ -1060,6 +1060,8 @@ VTY_MESSAGES = frozenset({
     "create_vlan_subif", "delete_loopback", "delete_subif",
     "gre_tunnel_add_del", "gre_tunnel_dump", "ip_table_add_del",
     "ipip_add_tunnel", "ipip_del_tunnel", "ipip_tunnel_dump",
+    # MPLS on an interface (#733), and which ones have it.
+    "sw_interface_set_mpls_enable", "mpls_interface_dump",
     "mss_clamp_enable_disable",
     "ip_table_dump", "ipfix_exporter_dump", "lcp_itf_pair_add_del",
     "lcp_osi_proto_enable", "lcp_osi_proto_get", "set_ipfix_exporter",

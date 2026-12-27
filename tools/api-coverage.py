@@ -124,6 +124,8 @@ OPERATIONAL_RULES = [
     (["exit"], "n/a", "-", "the session's"),
     # The reads with a typed rpc. Everything else under `show` is text.
     (["show", "version"], "typed", "OperationalService.GetVersion", ""),
+    (["show", "license"], "typed", "OperationalService.GetVersion",
+     "license, source_url and donate_url (#735)"),
     (["show", "system", "uptime"], "typed", "OperationalService.GetSystem",
      "boot, dataplane, control-plane and VTY start times, and why each "
      "started (#588)"),
@@ -319,7 +321,7 @@ TYPED_READS = {
 TYPED_CONFIG = {
     "interface (port)": ("description", "vlan", "vrf", "linux-name",
                          "mac-address", "cgnat", "ipv4", "ipv6 address",
-                         "ipv6 nd", "shutdown", "mtu", "urpf",
+                         "ipv6 nd", "shutdown", "mpls", "mtu", "urpf",
                          # #626: InterfaceConfig.tcp_mss.
                          "tcp-mss",
                          # #631: InterfaceConfig.ipv4_dhcp, dhcp_distance.
@@ -329,12 +331,12 @@ TYPED_CONFIG = {
     "interface (bundle)": ("description", "vlan", "vrf", "linux-name",
                            "mac-address",
                            "cgnat", "ipv4", "ipv6 address", "ipv6 nd",
-                           "shutdown", "mtu", "urpf", "tcp-mss", "dhcp",
+                           "shutdown", "mpls", "mtu", "urpf", "tcp-mss", "dhcp",
                            "pppoe"),
     "interface (tunnel)": ("description", "vlan", "vrf", "linux-name",
                            "mac-address",
                            "cgnat", "ipv4", "ipv6 address", "ipv6 nd",
-                           "shutdown", "mtu", "urpf", "tcp-mss"),
+                           "shutdown", "mpls", "mtu", "urpf", "tcp-mss"),
     "pool": ("prefix-inside", "prefix-outside", "block-size", "ports",
              "policy", "timeout", "max-blocks", "initial-allocation",
              "block-stride", "reserve", "bypass", "utilisation-alarm",
@@ -524,7 +526,7 @@ PHASE4_LINES_WHY = {
 #: The words that ENTER a block rather than state anything (#558 phase 4):
 #: a client reaches each through EditRequest.path, and what is inside is
 #: classified line by line under the block's own level.
-BLOCK_ENTRIES = {"config": ("nat", "rpki", "bfd", "router", "interface",
+BLOCK_ENTRIES = {"config": ("nat", "rpki", "bfd", "router", "interface", "mpls",
                             "system",
                             "policy-options", "user", "snmp-user",
                             "route-map", "pppoe", "aaa",

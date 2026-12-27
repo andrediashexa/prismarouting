@@ -136,19 +136,24 @@ sync_agentx
 # a missing line is added; a box whose daemons file says anything else about
 # bfdd is left as it is. Written in place, for the owner and mode the file
 # has.
-enable_bfdd() {
+enable_daemon() {
+  d=$1
   f=$ETCFRR/daemons
   [ -f "$f" ] || return 0
-  if grep -q "^bfdd=" "$f"; then
-    grep -qx "bfdd=no" "$f" || return 0
-    sed "s/^bfdd=no$/bfdd=yes/" "$f" > "$f.bfdd" && cat "$f.bfdd" > "$f"
+  if grep -q "^$d=" "$f"; then
+    grep -qx "$d=no" "$f" || return 0
+    sed "s/^$d=no$/$d=yes/" "$f" > "$f.$d" && cat "$f.$d" > "$f"
   else
-    { cat "$f"; echo "bfdd=yes"; } > "$f.bfdd" && cat "$f.bfdd" > "$f"
+    { cat "$f"; echo "$d=yes"; } > "$f.$d" && cat "$f.$d" > "$f"
   fi
-  rm -f "$f.bfdd"
-  echo "frr-entrypoint: bfdd enabled in $f" >&2
+  rm -f "$f.$d"
+  echo "frr-entrypoint: $d enabled in $f" >&2
 }
-enable_bfdd
+enable_daemon bfdd
+# LDPD THE SAME WAY (#731): the VTY takes `mpls ldp` and a box without ldpd
+# keeps it as a statement nothing reads. Here and not in the installer for the
+# reason above.
+enable_daemon ldpd
 
 "$FRRINIT" start 2>&1 | sed 's/^/frr-entrypoint: /'
 

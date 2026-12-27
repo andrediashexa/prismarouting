@@ -115,7 +115,7 @@ _up=$(grep -n '^ExecStart=/usr/bin/docker-compose .* up -d$' "$U" | cut -d: -f1)
   && ok "the containers unit loads both, waits for their links, then starts the containers" \
   || bad "modprobe ($_mod), settle ($_settle) and compose up ($_up) are not in that order"
 grep -q 'prisma-routing-dataplane.modules' "$INSTALL" \
-  && [ "$(grep -v '^#' "$REPO/appliance/prisma-routing-dataplane.modules" | tr '\n' ' ')" = "tun vhost_net " ] \
+  && [ "$(grep -v '^#' "$REPO/appliance/prisma-routing-dataplane.modules" | tr '\n' ' ')" = "tun vhost_net mpls_router mpls_iptunnel " ] \
   && ok "and the installer loads them at every boot" \
   || bad "the installer writes no modules-load.d file for tun and vhost_net"
 

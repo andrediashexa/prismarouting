@@ -194,6 +194,7 @@ prisma# [edit interface GigabitEthernet0/12/0] ?
   isis         IS-IS settings on this interface
   linux-name   another name for FRR and 'ip' to see this interface by; without one it is its own
   mac-address  the MAC this interface answers to
+  mpls         forward MPLS labels on this interface (dataplane and its pair)
   mtr          ping every hop of the path, as a report
   mtu          MTU, on both the dataplane interface and its TAP; unset is 1500
   no           remove a statement from this interface
@@ -1039,6 +1040,7 @@ prisma# [edit interface GigabitEthernet0/12/0] ?
   isis         IS-IS settings on this interface
   linux-name   another name for FRR and 'ip' to see this interface by; without one it is its own
   mac-address  the MAC this interface answers to
+  mpls         forward MPLS labels on this interface (dataplane and its pair)
   mtr          ping every hop of the path, as a report
   mtu          MTU, on both the dataplane interface and its TAP; unset is 1500
   no           remove a statement from this interface
@@ -1075,6 +1077,29 @@ this project has now shipped it twice.
 Applied **down first, up last**, with everything else in between: an interface
 being taken down should stop carrying traffic before its configuration changes
 underneath it, and one being brought up should come up already configured.
+
+### MPLS (#733)
+
+`mpls`, inside an interface, lets labelled packets in on it. Both halves, because a port with one of them forwards a label and drops the reply: the dataplane's MPLS on the interface, and `net.mpls.conf.<pair>.input` on its Linux pair, where LDP and BGP learn their labels. `no mpls` takes both away.
+
+What the box says is read from both: an interface is in `show running-config` with `mpls` when the dataplane has it **and** the kernel accepts labels on the pair. The kernel needs `mpls_router` loaded and a label table (`net.mpls.platform_labels` above zero); without them the statement is refused and says which. A label stack of more than 10 is not something this statement allows: VPP takes it on the CLI and sends nothing (measured on `lab/mpls-spike.sh`).
+
+The kernel's half is read and set on the **host**, through the doors (`doors.MPLS_READ`, and `sysctl -q -w net/mpls/conf/<pair>/input=0|1`): the VTY runs in a container with no network of its own, and `/proc/sys/net` answers for the namespace of whoever reads it, so the container's own is not the box's. The first version of this statement read the container's, and `lab/mpls-interface.sh` could not see it because the lab runs the VTY on the box.
+
+#### LDP (`mpls ldp`, #731 stage 2)
+
+```
+mpls ldp
+  router-id 10.0.0.1
+  address-family ipv4
+    discovery transport-address 10.0.0.1
+    interface vppwan0
+    exit
+  exit-address-family
+  exit
+```
+
+FRR's own block, kept whole. `address-family` nests in it and `interface` nests in that: an interface LDP runs on, which is not the box's port of the same word (nothing typed under it is `mtu` or `shutdown` of the port, and an empty one is kept, because that IS the statement). LDP advertises a connected prefix only on an interface it runs on, so the interface that faces the subscribers needs its Linux pair and a line here, or the neighbour has no label for the subscribers' network and drops the return traffic (`lab/mpls-ldp.sh`, runs 10 to 14). `ldpd` is started by the routing container's entrypoint, as `bfdd` is.
 
 ### Addresses
 

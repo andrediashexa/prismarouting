@@ -150,6 +150,13 @@ Linux kernel and accel-ppp (GPL). `src/plugins/bpa/bpa_seq.h` keeps its
 Apache-2.0 header. A medium that ships those components has to offer their
 source as their licences require.
 
+## Supporting the project
+
+Prisma Routing is free software and needs **no licence key**: `show license` on
+the box says so. If it is useful to you and you want to give something back, you
+can buy the maintainer a coffee at <https://buymeacoffee.com/andrediashexa>.
+Nothing in the product depends on it or asks for it.
+
 ## Working on this repository
 
 [CLAUDE.md](CLAUDE.md) is the entry point: the rules, where each one is written

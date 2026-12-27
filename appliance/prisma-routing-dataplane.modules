@@ -2,3 +2,7 @@
 # container starts (#510).
 tun
 vhost_net
+# MPLS (#733): the kernel half of `mpls` on an interface. Loaded at boot so
+# net.mpls.platform_labels in sysctl.d finds its key.
+mpls_router
+mpls_iptunnel

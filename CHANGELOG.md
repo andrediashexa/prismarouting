@@ -77,7 +77,15 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`mpls` on an interface** ([#733](https://github.com/andrediashexa/hexarouting/issues/733), stage 1 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). The statement turns label forwarding on in the dataplane and sets the kernel's `net.mpls.conf.<pair>.input` on the interface's pair, and `no mpls` undoes both. It is read back from the box as both halves, not remembered, and a commit that did not get both is refused. A kernel with no `mpls_router`, or a label table of zero, is refused by name. It is in the typed API (`InterfaceConfig.mpls`) and in `show running-config`.
+- **`lab/mpls-ldp.sh`: a real `ldpd` gives the box a label and VPP puts it on the wire** ([#731](https://github.com/andrediashexa/hexarouting/issues/731)). The box learns label 16 for a far loopback, zebra writes `encap mpls`, the echo leaves with label 16 and the reply returns, and when LDP goes no label is left on the wire. Its `off` run turns 6 checks red. `lab/mpls-spike.sh` holds the measurements behind the design (10-label silent limit, recursion, 6PE).
+- **`show license`, and a donation link** ([#735](https://github.com/andrediashexa/hexarouting/issues/735)). The command says the software is free (GPL-3.0-or-later), needs no licence key to run, where the source is, that the components it carries have licences of their own, and that anyone who finds the project useful may donate to the maintainer at one link. Nothing depends on it. The repository gets the Sponsor button (`.github/FUNDING.yml`) and a README section.
+- **`mpls ldp` is a block the VTY keeps** ([#731](https://github.com/andrediashexa/hexarouting/issues/731), stage 2). `router-id`, `address-family ipv4`, `discovery transport-address` and the interfaces LDP runs on are staged, committed and read back whole; an LDP interface with nothing under it is the statement and is not taken back out. `ldpd` is enabled by the routing container's entrypoint, and the self-test looks for it. `lab/mpls-ldp.sh` now configures the box through the VTY instead of a file and passes 9/9.
+
 ### Fixed
+
+- **`mpls` read and set the container's kernel, not the box's** ([#733](https://github.com/andrediashexa/hexarouting/issues/733)). The VTY's container has no network of its own, and `/proc/sys/net` answers for the namespace of whoever reads it; the lab ran the VTY on the box and could not see it. The kernel's MPLS is now one read (`sysctl -a --pattern ^net.mpls.`) and one write door (`sysctl -q -w net/mpls/conf/<dev>/input=0|1`) through the host's doors.
+- The self-test's `routing daemons up` line leaves out the three daemons `frrinit.sh` always starts, so it still fits a 79-column console with `ldpd` on it.
 
 ## 0.161.18 - the SNMP agent no longer stops the dataplane's workers on every poll
 

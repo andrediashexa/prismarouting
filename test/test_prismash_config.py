@@ -2972,5 +2972,32 @@ check(_c663._interface_sector()[:1] == ["interface ens16"]
       and _c663._snmp_sector()[0].startswith("snmp "),
       "#663: each sector helper returns its own statements")
 
+print("\n=== LDP's block: what it holds and what is not the box's port (#731) ===")
+# Mutations shown red: in_ldp always False (the second row); "mpls ldp" dropped
+# from the openers (the first).
+check(config.opens_frr_block("mpls ldp") and config.LDP_BLOCK == "mpls ldp",
+      "`mpls ldp` opens a block")
+check(config.in_ldp(["mpls ldp", "address-family ipv4", "interface vppwan0"])
+      and config.in_ldp(["mpls ldp"])
+      and not config.in_ldp(["interface vppwan0"])
+      and not config.in_ldp(["router bgp 65000", "address-family ipv4 unicast"])
+      and not config.in_ldp([]),
+      "in_ldp: inside the block however deep, and nowhere else")
+_ldp = config.Config.parse("""! routing
+mpls ldp
+ router-id 10.0.0.1
+ address-family ipv4
+  discovery transport-address 10.0.0.1
+  interface vppwan0
+  exit
+ exit-address-family
+exit
+""")
+check(_ldp.unknown == [] and len(_ldp.routing) == 8
+      and config.block_paths(_ldp.routing)[4]
+      == ["mpls ldp", "address-family ipv4"],
+      "a saved LDP block is read whole, its interface in the address-family "
+      f"and not at the top: {_ldp.unknown!r}")
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)

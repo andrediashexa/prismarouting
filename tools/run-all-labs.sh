@@ -337,7 +337,7 @@ OFF_MODES="audit:off backplane:off policy:off policy-a:off policy-b:off policy-c
            system-logging:off mgmt-vrf:off vty-ssh:off tuning-advice:off
            pppoe:off tunnel:off wireguard:off ipsec:off sdwan-hubs:off
            branch-wan:off sdwan-quality:off sdwan-steer:off
-           pppoe-client:off"
+           pppoe-client:off mpls-ldp:off mpls-interface:off"
 
 # What a lab is given for its off run, or nothing when it has none.
 #
@@ -365,6 +365,7 @@ off_arg() {
 # whoever adds it a sentence.
 NOT_LABS="
 lib:sourced by the labs, not run as one
+mpls-spike:a measuring lab that asserts nothing, what it found is on issue 731 and mpls-ldp is the lab that asserts
 verdict:sourced by the labs, not run as one
 hw-lab:needs a real NIC bound to vfio-pci
 hw-vpp:needs a real NIC, and uses host networking
