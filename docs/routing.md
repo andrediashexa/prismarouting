@@ -1183,10 +1183,12 @@ in a `bgpd.conf` read at start came out as the RD, so the PE side is configured
 by `vtysh` like the box; `label vpn export allocation-mode per-nexthop` does
 not help a connected route, which has no next hop to label.
 
-**Not offered yet:** `ipv6 vpn` (VPNv6). The kernel's label route does not say
-which family the label serves, and a VPP label entry has one payload; and a
-VPNv6 route over an IPv4 core is the 6PE shape that Linux cannot hold (#737).
-Neither the `show` tree nor the wiki has the VPN tables yet.
+**Not offered yet:** `ipv6 vpn` (VPNv6), and 6PE ([#742](https://github.com/andrediashexa/hexarouting/issues/742)). Measured, so the next attempt starts from here:
+
+* **The dataplane can.** VPP takes an IPv6 prefix with an IPv4 next hop and an out-label (`ip route add 2001:db8:8::8/128 via 10.0.0.2 host-veth-vpp out-labels 100`) and a ping through it passes with the label on the wire. What cannot is the kernel path that feeds it: Linux refuses `via inet <v4>` on an IPv6 route.
+* **FRR cannot, over an IPv4 core.** `address-family ipv6 vpn` on a session whose update-source has no IPv6 address makes bgpd send Cease/Unspecific straight after the OPEN, forever ("No local IPv6 address, and zebra does not support V6 routing with v4 nexthops"). Both PEs need an IPv6 address on the update-source, and then the next hop is that IPv6 address.
+* **Over an IPv6 core the ingress half works with no new code.** With IPv6 on the links and on the PEs' loopbacks and an IPv6 labeled transport, FRR hands the box a VPNv6 route and zebra writes it through the kernel to VPP with two labels (`2001:db8:9::/64  mpls-label[102][17] via 2001:db8:a::2` in VPP's ip6 table 10).
+* **Open.** The box's own VRF never exported its connected IPv6 route to the VPN (the other PE, configured the same, did: "waiting for a valid per-label nexthop"), so the return path was not reached; and the box's per-VRF label would need `ip6-lookup-in-table`, which `prisma-routing-leaks` cannot know from the kernel's `16 dev red`. No lab is added for the half that works: it would read as VPNv6 support.
 
 #### RSVP-TE (#739)
 

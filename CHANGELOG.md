@@ -77,6 +77,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **VPNv6 and 6PE: what was measured** ([#742](https://github.com/andrediashexa/hexarouting/issues/742), stage 9 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). Nothing is offered; `docs/routing.md` says what a lab with a real FRR PE showed: VPP carries an IPv6 prefix over an IPv4 next hop with labels, FRR refuses `ipv6 vpn` on a session with no IPv6 address on the update-source, over an IPv6 core the ingress half reaches VPP with two labels, and the box's own IPv6 export and the per-VRF label's family are open.
+
 ### Fixed
 
 ## 0.162.2 - The MPLS screens: show mpls ldp and show mpls table
