@@ -1101,6 +1101,27 @@ mpls ldp
 
 FRR's own block, kept whole. `address-family` nests in it and `interface` nests in that: an interface LDP runs on, which is not the box's port of the same word (nothing typed under it is `mtu` or `shutdown` of the port, and an empty one is kept, because that IS the statement). LDP advertises a connected prefix only on an interface it runs on, so the interface that faces the subscribers needs its Linux pair and a line here, or the neighbour has no label for the subscribers' network and drops the return traffic (`lab/mpls-ldp.sh`, runs 10 to 14). `ldpd` is started by the routing container's entrypoint, as `bfdd` is.
 
+#### BGP labeled-unicast (`address-family ipv4 labeled-unicast`, #736)
+
+```
+router bgp 65001
+  no bgp default ipv4-unicast
+  neighbor 10.0.0.2 remote-as 65002
+  address-family ipv4 labeled-unicast
+    neighbor 10.0.0.2 activate
+    redistribute connected
+    exit
+  exit
+```
+
+The neighbour carries a label for each prefix (RFC 8277); the labels reach the kernel as `encap mpls` routes and VPP pushes them (`lab/mpls-bgp-lu.sh`). Three things measured on FRR 10.7.1 that the obvious configuration gets wrong:
+
+* **`no bgp default ipv4-unicast` first.** FRR activates a neighbour in IPv4 unicast on its own and then refuses labeled-unicast too ("Cannot activate peer for both").
+* **`redistribute connected`, not `network`.** A `network` statement in this family is accepted and stored and puts nothing in the table.
+* **Leave the block with `exit`.** vtysh's validation pass refuses `exit-address-family` right after a `redistribute` in a labeled-unicast block and takes `exit`.
+
+A prefix a router originates itself goes out with implicit-null, which is no label: the label a box pushes is one a transit neighbour allocated.
+
 ### Addresses
 
 ```

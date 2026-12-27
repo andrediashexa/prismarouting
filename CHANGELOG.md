@@ -77,6 +77,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **BGP labeled-unicast** ([#736](https://github.com/andrediashexa/hexarouting/issues/736), stage 3 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). `address-family ipv4|ipv6 labeled-unicast` is offered, and `lab/mpls-bgp-lu.sh` shows the labels reach VPP: the box learns a prefix with a transit neighbour's label, zebra writes `encap mpls` into the kernel, the capture on the neighbour's port reads that label, and when the prefix is withdrawn the label goes with it (6 checks red with the family off). Three things FRR 10.7.1 does that the first configuration gets wrong are in `docs/routing.md`.
+
 ### Fixed
 
 ## 0.161.19 - mpls on an interface, LDP in the VTY, and show license

@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1082 |
+| typed | 1084 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -1273,7 +1273,9 @@ Entered with `router bgp <asn>`; `EditRequest.path` = `["router bgp <asn>"]`; ch
 | `bgp listen limit <1-65535>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
 | `neighbor <neighbour>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
 | `address-family ipv4 unicast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `address-family ipv4 labeled-unicast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
 | `address-family ipv6 unicast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
+| `address-family ipv6 labeled-unicast` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
 | `network <A.B.C.D/M> [policy <policy>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
 | `aggregate-address <A.B.C.D/M> [summary-only] [policy <policy>] [suppress-policy <policy>]` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as fields since 0.149.22; written as lines |
 | `table-policy <policy>` | typed | ConfigService.GetConfig (fields) / Edit (lines) | read as a key/value in the block's `settings` since 0.149.24; written as lines |
