@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.162.0 - RSVP-TE: a service of the box's own, FRR having none
+
+### Added
+
 - **RSVP-TE** ([#739](https://github.com/andrediashexa/hexarouting/issues/739), stage 6 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). FRR 10.7.1 has none, so `prisma-routing-rsvp` is a service of the box's own: RFC 3209 over raw IP protocol 46 (Path, Resv, the tears, refresh and soft state, explicit paths, labels downstream on demand), writing the kernel's MPLS table, which reaches VPP as stages 1-5 showed. `lab/mpls-rsvp.sh` signals an LSP between three copies of it, sends a ping through it with the label on the wire and the penultimate hop popping, keeps it through four refreshes and takes everything out when the tunnel is removed (8 checks red without the tunnel). Configured by `/etc/prisma-routing/rsvp.json` for now; the VTY statements are the next stage. Not done, and written down: CSPF, bandwidth, fast reroute, make-before-break, IPv6, Router Alert (VPP drops IPv4 options).
 
 ### Fixed
