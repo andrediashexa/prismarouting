@@ -3948,7 +3948,8 @@ def dict_from_msg(m):
             out[f.name] = v
     return out
 
-INTERFACE_KEYS = ("name", "kind", "description", "mtu", "shutdown", "ipv4",
+INTERFACE_KEYS = ("name", "kind", "description", "mtu", "shutdown", "mpls",
+                  "ipv4",
                   "ipv6", "cgnat_role", "vrf", "linux_name", "vlan_outer",
                   "vlan_inner", "mac_address", "urpf", "router_advertisements",
                   "pref64",

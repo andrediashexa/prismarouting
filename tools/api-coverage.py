@@ -319,7 +319,7 @@ TYPED_READS = {
 TYPED_CONFIG = {
     "interface (port)": ("description", "vlan", "vrf", "linux-name",
                          "mac-address", "cgnat", "ipv4", "ipv6 address",
-                         "ipv6 nd", "shutdown", "mtu", "urpf",
+                         "ipv6 nd", "shutdown", "mpls", "mtu", "urpf",
                          # #626: InterfaceConfig.tcp_mss.
                          "tcp-mss",
                          # #631: InterfaceConfig.ipv4_dhcp, dhcp_distance.
@@ -329,12 +329,12 @@ TYPED_CONFIG = {
     "interface (bundle)": ("description", "vlan", "vrf", "linux-name",
                            "mac-address",
                            "cgnat", "ipv4", "ipv6 address", "ipv6 nd",
-                           "shutdown", "mtu", "urpf", "tcp-mss", "dhcp",
+                           "shutdown", "mpls", "mtu", "urpf", "tcp-mss", "dhcp",
                            "pppoe"),
     "interface (tunnel)": ("description", "vlan", "vrf", "linux-name",
                            "mac-address",
                            "cgnat", "ipv4", "ipv6 address", "ipv6 nd",
-                           "shutdown", "mtu", "urpf", "tcp-mss"),
+                           "shutdown", "mpls", "mtu", "urpf", "tcp-mss"),
     "pool": ("prefix-inside", "prefix-outside", "block-size", "ports",
              "policy", "timeout", "max-blocks", "initial-allocation",
              "block-stride", "reserve", "bypass", "utilisation-alarm",

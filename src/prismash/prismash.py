@@ -3493,6 +3493,11 @@ INTERFACE_BLOCK = {
         }),
     }),
     "shutdown": ("take the interface administratively down", None),
+    # #733: both halves, and the hint says so because `no mpls` has to undo
+    # both. The dataplane forwards labels arriving on the port and the kernel
+    # accepts them on its pair, which is where LDP and BGP learn them.
+    "mpls": ("forward MPLS labels on this interface (dataplane and its pair)",
+             None),
     # The range comes from config.py, which is also what refuses one outside
     # it - at the prompt AND in a saved file, since #417. A hint that spells
     # the numbers out is a second copy of them, which is what `vlan` above
@@ -3561,6 +3566,7 @@ INTERFACE_DATAPLANE = (
     ("linux-name",),
     ("mac-address",),
     ("shutdown",),
+    ("mpls",),
     ("mtu",),
     ("urpf",),
     ("vlan",),
@@ -4492,6 +4498,7 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "steering_changed",
                "mtu_set", "mtu_del", "urpf_set", "urpf_del",
                "desc_set", "desc_del", "admin_down", "admin_up",
+               "mpls_on", "mpls_off",
                "addr_add", "addr_del", "subif_add", "subif_del", "vrf_set",
                "loopback_add", "loopback_del", "lcp_set", "lcp_del",
                "bundle_add", "bundle_del", "member_add", "member_del",
@@ -11143,6 +11150,7 @@ class Shell:
         # block back anyway would leave the reapply nothing to put back.
         cfg.steering = self.device_steering()
         cfg.admin_down = self.device_admin_down()
+        cfg.mpls = self.device_mpls()
         cfg.ra_enabled = self.device_ra_enabled()
         cfg.vrrp = self.device_vrrp()
         # A WAN's PPPoE session interface again (#643), once the readings
@@ -12971,6 +12979,92 @@ class Shell:
             if len(w) == 2 and w[1] in ("strict", "loose"):
                 modes[w[0]] = w[1]
         return modes
+
+    #: The kernel's switch for labelled packets arriving on a pair, and its
+    #: table size. Both are zero until something sets them, and a table of
+    #: zero labels refuses every route zebra writes, silently.
+    MPLS_KERNEL = "/proc/sys/net/mpls"
+
+    def device_mpls(self) -> set:
+        """
+        The interfaces that carry labels, read from the box.
+
+        An interface is in the set when the dataplane has MPLS on it AND, if
+        it has a pair, the kernel accepts labels on that pair. Either half
+        alone is not "on": it is a port that forwards a label and drops the
+        reply, which is how a half-applied commit looks to an operator, and
+        the running configuration must not claim more than the box does.
+        """
+        names = self.api.dump("sw_interface_dump",
+                              {"sw_if_index": 0xFFFFFFFF,
+                               "name_filter_valid": False, "name_filter": ""})
+        mine = self.api.dump("mpls_interface_dump", {"sw_if_index": 0xFFFFFFFF})
+        if names.state != vppapi.OK or mine.state != vppapi.OK:
+            return set()
+        by_index = {r.get("sw_if_index"): r.get("interface_name")
+                    for r in names.fields.get("rows", [])}
+        on = {by_index[r.get("sw_if_index")]
+              for r in mine.fields.get("rows", [])
+              if r.get("sw_if_index") in by_index}
+        pairs = self.device_linux_names() if on else {}
+        return {n for n in on
+                if n not in pairs or self.kernel_mpls_input(pairs[n])}
+
+    def kernel_mpls_input(self, linux) -> bool:
+        """Does the kernel accept labelled packets on this netdev? False when
+        it has no MPLS at all."""
+        try:
+            with open(f"{self.MPLS_KERNEL}/conf/{linux}/input") as f:
+                return f.read().strip() == "1"
+        except OSError:
+            return False
+
+    def set_mpls(self, ifname, on):
+        """
+        MPLS on or off on an interface, in the dataplane and on its pair (#733).
+
+        The kernel half is refused BY NAME when the kernel has no MPLS or no
+        label table, because that is what the operator would otherwise find
+        out from a session that never comes up: zebra writes a label route,
+        the kernel answers "invalid argument", and nothing says why.
+        """
+        idx = self.api.interface_index(ifname)
+        if idx is None:
+            self.missing_interface(ifname)
+            return False
+        linux = self.device_linux_names().get(ifname)
+        if on and linux:
+            # The table first: a refusal here leaves the dataplane as it was.
+            try:
+                with open(f"{self.MPLS_KERNEL}/platform_labels") as f:
+                    labels = int(f.read().strip() or 0)
+            except (OSError, ValueError):
+                labels = None
+            if labels is None:
+                self.err_prose(f"interface {ifname}: no MPLS in the kernel",
+                               "mpls_router is not loaded, so the kernel "
+                               "cannot hold a label route")
+                return False
+            if labels == 0:
+                self.err_prose(f"interface {ifname}: the label table is empty",
+                               "net.mpls.platform_labels is 0, so the kernel "
+                               "refuses every label route")
+                return False
+        r = self.api_call("sw_interface_set_mpls_enable",
+                          {"sw_if_index": idx, "enable": bool(on)})
+        if r.state != vppapi.OK:
+            self.err_dataplane(f"interface {ifname}: mpls "
+                               f"{'on' if on else 'off'}: {r.reason}")
+            return False
+        if linux:
+            try:
+                with open(f"{self.MPLS_KERNEL}/conf/{linux}/input", "w") as f:
+                    f.write("1" if on else "0")
+            except OSError as e:
+                self.err_prose(f"interface {ifname}: the kernel did not take "
+                               "mpls", f"{linux}: {e.strerror}")
+                return False
+        return True
 
     def device_mtus(self) -> dict:
         """
@@ -15842,6 +15936,7 @@ class Shell:
                 named |= set(target.pppoe_client)
                 named |= set(target.descriptions)
                 named |= set(target.admin_down)
+                named |= set(target.mpls)
                 # And the interface a virtual router sits on, which was the
                 # one name in this list that `commit check` did not read.
                 named |= set(target.vrrp)
@@ -17519,6 +17614,26 @@ class Shell:
                 if ifname in have:
                     self.err(f"interface {ifname}: uRPF is still on after "
                              "being removed")
+                    return False
+
+        # MPLS after the pairs exist (it needs the pair's name for the kernel's
+        # half) and read back, as uRPF is: an exit status says the message was
+        # sent, and the box carrying labels is a different statement (#733).
+        for ifname in d["mpls_on"]:
+            if not self.set_mpls(ifname, True):
+                return False
+        for ifname in d["mpls_off"]:
+            if not self.set_mpls(ifname, False):
+                return False
+        if d["mpls_on"] or d["mpls_off"]:
+            have = self.device_mpls()
+            for ifname in d["mpls_on"]:
+                if ifname not in have:
+                    self.err(f"interface {ifname}: the box did not take mpls")
+                    return False
+            for ifname in d["mpls_off"]:
+                if ifname in have:
+                    self.err(f"interface {ifname}: mpls is still on")
                     return False
 
         # Virtual routers after the addresses and before the interfaces are
@@ -22572,6 +22687,18 @@ class Shell:
             return True
         if iface and neg and dp == "shutdown":
             self.candidate.admin_down.discard(iface)
+            return True
+
+        # `mpls` is the device's: the dataplane and the kernel both have to
+        # take labels on the port, and FRR owns neither (#733).
+        if iface and dp == "mpls":
+            # `w` still carries the `no`, which is not a word of the statement.
+            if len(w) != (2 if neg else 1):
+                self.err("usage: mpls")
+            elif neg:
+                self.candidate.mpls.discard(iface)
+            else:
+                self.candidate.mpls.add(iface)
             return True
 
         # `urpf` is the device's too, for the same reason as `mtu`: the check

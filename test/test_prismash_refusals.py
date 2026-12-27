@@ -82,6 +82,7 @@ import os
 import re
 import subprocess
 import sys
+import shutil
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -382,6 +383,7 @@ _absent = [
     ("address", lambda sh: sh.set_address(MISSING, "10.0.0.1/24", True)),
     ("description", lambda sh: sh.set_description(MISSING, "uplink")),
     ("urpf", lambda sh: sh.set_urpf(MISSING, "strict")),
+    ("mpls", lambda sh: sh.set_mpls(MISSING, True)),
 ]
 for label, verb in _absent:
     rv, text = driven(verb, shell(Api(have={"pg0": 1})))
@@ -434,6 +436,9 @@ _refused = [
     ("urpf", "urpf_update",
      lambda sh: sh.set_urpf("pg0", "strict"),
      f"error: interface pg0: urpf strict: {REASON}"),
+    ("mpls", "sw_interface_set_mpls_enable",
+     lambda sh: sh.set_mpls("pg0", False),
+     f"error: interface pg0: mpls off: {REASON}"),
     ("create loopback", "create_loopback_instance",
      lambda sh: sh.create_loopback("loop3"),
      f"error: could not create loop3: {REASON}"),
@@ -868,6 +873,84 @@ _rv, _text = driven(_sh.apply, _target)
 says("urpf still on", _text,
      "error: interface pg0: uRPF is still on after being removed", _rv)
 print("  the dataplane disagreeing in either direction refuses the commit")
+
+print("\n=== MPLS asked for and not taken, and taken off and still on (#733) ===")
+# THE BOXES, one per way the box can be wrong about labels. The read-back is
+# the same one uRPF has, in both directions; the two before it are the kernel
+# half, which has no counterpart there: a kernel that has no MPLS or no label
+# table, and one that takes the dataplane's half and refuses its own.
+import tempfile as _tf
+_kd = _tf.mkdtemp(prefix="mpls-k-")
+_PAIR = "itf-pair: [0] pg0 tap1 wan0 5 type tap\n"
+
+
+def _kern(labels, conf=None):
+    """A kernel with this label table and these netdevs, input on or off."""
+    shutil.rmtree(_kd, ignore_errors=True)
+    os.makedirs(_kd)
+    if labels is not None:
+        with open(os.path.join(_kd, "platform_labels"), "w") as f:
+            f.write(f"{labels}\n")
+    for dev, v in (conf or {}).items():
+        os.makedirs(os.path.join(_kd, "conf", dev))
+        with open(os.path.join(_kd, "conf", dev, "input"), "w") as f:
+            f.write(f"{v}\n")
+
+
+_old = prismash.Shell.MPLS_KERNEL
+prismash.Shell.MPLS_KERNEL = _kd
+try:
+    _kern(None)
+    _rv, _text = driven(shell(Api(have={"pg0": 1}),
+                              dp=Dp({"show lcp": (0, _PAIR)})).set_mpls,
+                        "pg0", True)
+    says("no mpls in the kernel", _text,
+         "error: interface pg0: no MPLS in the kernel", _rv)
+    _kern(0, {"wan0": 0})
+    _rv, _text = driven(shell(Api(have={"pg0": 1}),
+                              dp=Dp({"show lcp": (0, _PAIR)})).set_mpls,
+                        "pg0", True)
+    says("empty label table", _text,
+         "error: interface pg0: the label table is empty", _rv)
+    # input is a file the kernel may refuse to write: a netdev that is not
+    # there is the same refusal from open(), and says the netdev.
+    _kern(1000, {})
+    _rv, _text = driven(shell(Api(have={"pg0": 1}),
+                              dp=Dp({"show lcp": (0, _PAIR)})).set_mpls,
+                        "pg0", True)
+    check(not _rv and "wan0: " in _text,
+          f"a pair the kernel has no entry for: {_text!r}")
+    check("the kernel did not take mpls" in _text.splitlines()[0],
+          f"and the verdict is the first row: {_text!r}")
+
+    _kern(1000, {"wan0": 0})
+    _running = config.Config()
+    _target = config.Config()
+    _target.mpls.add("pg0")
+    _sh = shell(Api(have={"pg0": 1}), dp=Dp({"show lcp": (0, _PAIR)}))
+    _sh.running_config = lambda: _running
+    _rv, _text = driven(_sh.apply, _target)
+    says("mpls not taken", _text,
+         "error: interface pg0: the box did not take mpls", _rv)
+
+    _kern(1000, {"wan0": 1})
+    _running = config.Config()
+    _running.mpls.add("pg0")
+    _target = config.Config()
+    _sh = shell(Api(have={"pg0": 1},
+                    rows={"sw_interface_dump": [{"sw_if_index": 1,
+                                                 "interface_name": "pg0"}],
+                          "mpls_interface_dump": [{"sw_if_index": 1}]}),
+                dp=Dp())
+    _sh.running_config = lambda: _running
+    _rv, _text = driven(_sh.apply, _target)
+    says("mpls still on", _text,
+         "error: interface pg0: mpls is still on", _rv)
+finally:
+    prismash.Shell.MPLS_KERNEL = _old
+    shutil.rmtree(_kd, ignore_errors=True)
+print("  the kernel half refused by name, and the read-back in both "
+      "directions")
 
 print("\n=== routing, and a box with nothing to apply it with ===")
 # TWO BOXES, not one. FRR answering and refusing the configuration is a

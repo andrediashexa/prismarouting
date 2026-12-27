@@ -12467,5 +12467,86 @@ check(prismash.bgp_instance_findings(["router bgp 5", "exit"]) == []
       "one instance, or none, is not a finding")
 ok("a second default-VRF BGP instance is refused, naming the one that runs")
 
+print("\n=== MPLS on an interface (#733): the box, read; the box, set ===")
+# Mutations shown red: device_mpls returning the dataplane's set alone (the
+# `kernel half` row); set_mpls not writing the kernel (the `1` and `0` rows);
+# the platform_labels refusal removed (the empty-table row).
+_k = tempfile.mkdtemp(prefix="mpls-kernel-", dir=_root)
+
+
+def _kernel(labels, conf):
+    """A /proc/sys/net/mpls with the table size and each netdev's input."""
+    shutil.rmtree(_k, ignore_errors=True)
+    os.makedirs(_k)
+    if labels is not None:
+        with open(os.path.join(_k, "platform_labels"), "w") as f:
+            f.write(f"{labels}\n")
+    for dev, v in conf.items():
+        os.makedirs(os.path.join(_k, "conf", dev))
+        with open(os.path.join(_k, "conf", dev, "input"), "w") as f:
+            f.write(f"{v}\n")
+
+
+_LCP = ("itf-pair: [0] pg0 tap1 wan0 5 type tap\n"
+        "itf-pair: [1] pg1 tap2 wan1 6 type tap\n")
+_IFS = [{"sw_if_index": 1, "interface_name": "pg0"},
+        {"sw_if_index": 2, "interface_name": "pg1"},
+        {"sw_if_index": 3, "interface_name": "pg2"}]
+prismash.Shell.MPLS_KERNEL = _k
+
+_kernel(1000, {"wan0": 1, "wan1": 0})
+sh = shell(dp=Dp({"show lcp": _LCP}),
+           api=Api(rows={"sw_interface_dump": _IFS,
+                         "mpls_interface_dump": [{"sw_if_index": 1},
+                                                 {"sw_if_index": 2},
+                                                 {"sw_if_index": 3}]}))
+check(sh.device_mpls() == {"pg0", "pg2"},
+      f"pg0 both halves, pg1 the dataplane's only, pg2 with no pair: "
+      f"{sh.device_mpls()!r}")
+ok("on is both halves; a port with no pair has the one it can have")
+check(shell(dp=Dp({"show lcp": _LCP}),
+            api=Api(rows={"sw_interface_dump": _IFS},
+                    refuse_dump={"mpls_interface_dump"})).device_mpls()
+      == set()
+      and shell(api=Api(refuse_dump={"sw_interface_dump"})).device_mpls()
+      == set(),
+      "a dataplane that cannot be asked is no port with labels")
+ok("a refused dump is nothing on, in both of the two it takes")
+check(sh.kernel_mpls_input("wan0") and not sh.kernel_mpls_input("wan1")
+      and not sh.kernel_mpls_input("nothere"),
+      "kernel_mpls_input: 1 is on, 0 is off, no such netdev is off")
+ok("the kernel's switch, read as it is")
+
+api = Api(have={"pg0": 1, "pg2": 3})
+sh = shell(dp=Dp({"show lcp": _LCP}), api=api)
+_kernel(1000, {"wan0": 0})
+check(sh.set_mpls("pg0", True) and sh.kernel_mpls_input("wan0")
+      and ("sw_interface_set_mpls_enable",
+           {"sw_if_index": 1, "enable": True}) in api.calls,
+      "on: the dataplane is asked and the kernel's input is 1")
+check(sh.set_mpls("pg0", False) and not sh.kernel_mpls_input("wan0")
+      and ("sw_interface_set_mpls_enable",
+           {"sw_if_index": 1, "enable": False}) in api.calls,
+      "off: the dataplane is asked and the kernel's input is 0")
+check(sh.set_mpls("pg2", True)
+      and ("sw_interface_set_mpls_enable",
+           {"sw_if_index": 3, "enable": True}) in api.calls,
+      "a port with no pair takes the dataplane's half and needs no kernel")
+ok("set_mpls does both halves, and only the ones the port has")
+_kernel(None, {})
+with spoken() as out:
+    r = sh.set_mpls("pg0", True)
+check(not r and "no MPLS" in out.getvalue()
+      and not any(c[1].get("enable") for c in api.calls[3:]),
+      f"a kernel without MPLS is refused by name, before the dataplane: "
+      f"{out.getvalue()!r}")
+_kernel(0, {"wan0": 0})
+with spoken() as out:
+    r = sh.set_mpls("pg0", True)
+check(not r and "platform_labels is 0" in out.getvalue(),
+      f"an empty label table is refused by name: {out.getvalue()!r}")
+ok("the two ways the kernel cannot carry labels are said as such")
+shutil.rmtree(_k, ignore_errors=True)
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)

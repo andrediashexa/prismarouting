@@ -5148,6 +5148,12 @@ class Config:
         # the state of every interface nobody has touched, so recording the
         # absence would make every box look configured.
         self.admin_down: set = set()
+        # MPLS on an interface (#733). Present means the dataplane forwards
+        # labelled packets arriving on it AND the kernel accepts them on its
+        # pair (net.mpls.conf.<tap>.input): one without the other is a port
+        # that passes half of a test and drops the rest. Absent is off, the
+        # state of every interface nobody touched.
+        self.mpls: set = set()
         # The box's own configuration: the SSH daemon and the accounts that
         # may log in. Not CGNAT and not routing, but committed and rolled back
         # with both - it used to be the only configuration on the appliance
@@ -5354,6 +5360,8 @@ class Config:
         out += pppoe_client_lines(self.pppoe_client, ifname)
         if ifname in self.admin_down:
             out.append(" shutdown")
+        if ifname in self.mpls:
+            out.append(" mpls")
         if ifname in self.mtus:
             out.append(f" mtu {self.mtus[ifname]}")
         if ifname in self.tcp_mss:
@@ -5546,7 +5554,8 @@ class Config:
         which interfaces a file names.
         """
         return (set(self.mtus) | set(self.urpf) | set(self.descriptions)
-                | set(self.admin_down) | set(self.addresses) | set(self.vlans)
+                | set(self.admin_down) | set(self.mpls) | set(self.addresses)
+                | set(self.vlans)
                 | set(self.vrfs) | set(self.macs) | set(self.linux_names)
                 | set(self.loopbacks) | set(self.bundles)
                 | set(self.tunnels) | set(self.tcp_mss) | set(self.dhcp) | set(self.quality)
@@ -5788,6 +5797,7 @@ class Config:
             for name in [n for n in d if n in dep]:
                 del d[name]
         out.admin_down -= dep
+        out.mpls -= dep
         out.ra_enabled -= dep
         out.declared -= dep
         out.loopbacks -= dep
@@ -5885,6 +5895,7 @@ class Config:
             for name in [n for n in d if n in taps]:
                 del d[name]
         self.admin_down -= taps
+        self.mpls -= taps
         self.ra_enabled -= taps
         for name in [n for n in self.pref64 if n in taps]:
             del self.pref64[name]
@@ -6538,6 +6549,10 @@ class Config:
                     cfg.admin_down.add(iface)
                 elif s == "no shutdown":
                     cfg.admin_down.discard(iface)
+                elif s == "mpls":
+                    cfg.mpls.add(iface)
+                elif s == "no mpls":
+                    cfg.mpls.discard(iface)
                 elif w[0] == "vrrp":
                     why = vrrp_statement(cfg.vrrp, iface, w)
                     if why:
@@ -7252,7 +7267,7 @@ class Config:
                   self.vrfs, self.pref64, self.vrrp, self.dhcp,
                   self.quality, self.pppoe_client):
             d.pop(name, None)
-        for st in (self.admin_down, self.ra_enabled, self.declared,
+        for st in (self.admin_down, self.mpls, self.ra_enabled, self.declared,
                    self.soft_pairs):
             st.discard(name)
 
@@ -7468,6 +7483,11 @@ class Config:
         # them.
         admin_down = sorted(other.admin_down - self.admin_down)
         admin_up = sorted(self.admin_down - other.admin_down)
+        # Both directions, for the reason admin_down has: a delta that could
+        # turn MPLS on and not off would make a rollback leave labels flowing
+        # through a port the operator had just taken them off.
+        mpls_on = sorted(other.mpls - self.mpls)
+        mpls_off = sorted(self.mpls - other.mpls)
         mtu_set = {k: v for k, v in other.mtus.items() if self.mtus.get(k) != v}
         urpf_set = {k: v for k, v in other.urpf.items()
                     if self.urpf.get(k) != v}
@@ -7620,6 +7640,8 @@ class Config:
             "admin_up": admin_up,
             "mtu_set": mtu_set,
             "mtu_del": mtu_del,
+            "mpls_on": mpls_on,
+            "mpls_off": mpls_off,
             "urpf_set": urpf_set,
             "urpf_del": urpf_del,
             "vrrp_set": vrrp_set,

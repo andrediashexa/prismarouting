@@ -77,6 +77,9 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`mpls` on an interface** ([#733](https://github.com/andrediashexa/hexarouting/issues/733), stage 1 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). The statement turns label forwarding on in the dataplane and sets the kernel's `net.mpls.conf.<pair>.input` on the interface's pair, and `no mpls` undoes both. It is read back from the box as both halves, not remembered, and a commit that did not get both is refused. A kernel with no `mpls_router`, or a label table of zero, is refused by name. It is in the typed API (`InterfaceConfig.mpls`) and in `show running-config`.
+- **`lab/mpls-ldp.sh`: a real `ldpd` gives the box a label and VPP puts it on the wire** ([#731](https://github.com/andrediashexa/hexarouting/issues/731)). The box learns label 16 for a far loopback, zebra writes `encap mpls`, the echo leaves with label 16 and the reply returns, and when LDP goes no label is left on the wire. Its `off` run turns 6 checks red. `lab/mpls-spike.sh` holds the measurements behind the design (10-label silent limit, recursion, 6PE).
+
 ### Fixed
 
 ## 0.161.18 - the SNMP agent no longer stops the dataplane's workers on every poll

@@ -152,6 +152,7 @@ prisma# [edit interface enp1s0] ?
   isis         IS-IS settings on this interface
   linux-name   another name for FRR and 'ip' to see this interface by; without one it is its own
   mac-address  the MAC this interface answers to
+  mpls         forward MPLS labels on this interface (dataplane and its pair)
   mtr          ping every hop of the path, as a report
   mtu          MTU, on both the dataplane interface and its TAP; unset is 1500
   no           remove a statement from this interface

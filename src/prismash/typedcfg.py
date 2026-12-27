@@ -75,6 +75,7 @@ def interface_typed(cfg, name):
         "description": cfg.descriptions.get(name, ""),
         "mtu": int(cfg.mtus.get(name, 0)),
         "shutdown": name in cfg.admin_down,
+        "mpls": name in cfg.mpls,
         "ipv4": [a for a in addrs if ":" not in a],
         "ipv6": [a for a in addrs if ":" in a],
         "cgnat_role": cfg.interfaces.get(name, ""),
@@ -2332,7 +2333,7 @@ INTERFACE_FIELDS = ("linux_name", "mac_address", "router_advertisements",
                     "vrf", "vlan", "description", "ipv4", "ipv4_dhcp",
                     "dhcp_distance", "ipv4_pppoe", "pppoe_username",
                     "pppoe_password", "pppoe_service_name", "pppoe_distance",
-                    "ipv6", "shutdown",
+                    "ipv6", "shutdown", "mpls",
                     "mtu", "tcp_mss", "urpf", "cgnat_role")
 
 #: Pool fields a typed edit may set, in the order their lines go.
@@ -2411,6 +2412,8 @@ def interface_lines(current, desired, fields=()):
             continue
         if f == "shutdown":
             out.append("shutdown" if want else "no shutdown")
+        elif f == "mpls":
+            out.append("mpls" if want else "no mpls")
         elif f == "router_advertisements":
             out.append("no ipv6 nd suppress-ra" if want
                        else "ipv6 nd suppress-ra")
@@ -2447,8 +2450,8 @@ def interface_lines(current, desired, fields=()):
 def interface_typed_blank(name):
     """An interface with nothing configured: what a new block starts as."""
     return {"name": name, "kind": "port", "description": "", "mtu": 0,
-            "shutdown": False, "ipv4": [], "ipv6": [], "cgnat_role": "",
-            "vrf": 0, "linux_name": "", "vlan_outer": 0, "vlan_inner": 0,
+            "shutdown": False, "mpls": False, "ipv4": [], "ipv6": [],
+            "cgnat_role": "", "vrf": 0, "linux_name": "", "vlan_outer": 0, "vlan_inner": 0,
             "mac_address": "", "urpf": "", "router_advertisements": False,
             "pref64": [], "tcp_mss": 0, "ipv4_dhcp": False,
             "dhcp_distance": 0, **pppoe_client_typed(None)}

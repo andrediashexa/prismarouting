@@ -477,6 +477,9 @@ message InterfaceConfig {
   // `pppoe default-route distance <1-255>`: as dhcp_distance, for the
   // session's default route. 0 is no statement, which is 254.
   uint32 pppoe_distance = 25;
+  // `mpls` (#733): labels are forwarded on this interface, in the dataplane
+  // and on its pair.
+  bool mpls = 26;
 }
 
 message PortForwardConfig {

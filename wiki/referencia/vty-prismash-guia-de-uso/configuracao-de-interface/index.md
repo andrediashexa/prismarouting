@@ -37,6 +37,7 @@ Mudar uma interface exige a capacidade de **administrador**. A exceção é o la
 | `ipv6 nd suppress-ra` |           | volta ao padrão: não anuncia |
 | `ipv6 nd nat64` | `[<X:X::X:X/M>]` | põe o prefixo NAT64 nos anúncios (PREF64, RFC 8781), para o CLAT do assinante; sem prefixo, `64:ff9b::/96`; pode repetir. Ver *O prefixo NAT64 nos anúncios* abaixo |
 | `no ipv6 nd nat64` | `[<X:X::X:X/M>]` | tira aquele prefixo dos anúncios, ou todos |
+| `mpls`  |           | encaminha rótulos MPLS nesta interface, no plano de dados e no par do kernel; `no mpls` desliga os dois. O kernel precisa ter `mpls_router` carregado e `net.mpls.platform_labels` diferente de zero, senão a caixa recusa dizendo qual |
 | `urpf`  | `strict\|loose\|off` | descarta pacotes cuja origem não volta por aqui |
 | `vrrp`  | `<1-255> address <A.B.C.D\|X:X::X:X>` | um endereço de serviço que esta caixa disputa com o par (RFC 5798); IPv4 ou IPv6, sem máscara; pode repetir. Ver *Um par de caixas* abaixo |
 | `vrrp`  | `<1-255> priority <1-254>` | quem fica com o endereço quando as duas estão boas; maior ganha |
