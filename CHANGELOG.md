@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.161.18 - the SNMP agent no longer stops the dataplane's workers on every poll
+
+### Added
+
 - **`bench3vm barrier` also measures what the SNMP agent could ask instead** ([#728](https://github.com/andrediashexa/hexarouting/issues/728)). Two more phases, `show interface` and the binary API's `sw_interface_dump`, and a probe that makes the same call as the agent's own user (Debian-snmp, not root). On three runs the dump cost no more than the runs with nothing asked (178 to 387 transmit failures in 20 s against up to 301 quiet), and `show hardware-interfaces` cost 6,763 to 13,776.
 
 ### Fixed
