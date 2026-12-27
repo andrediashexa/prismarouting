@@ -204,7 +204,7 @@ Lista cada LSP (caminho comutado por rótulo) que o serviço RSVP-TE da caixa te
 | `name` | o nome do túnel; só a ponta que o abriu o conhece |
 | `role` | `ingress`, `transit` ou `egress` |
 | `state` | `up` quando o Resv chegou e o caminho tem rótulos; `down` antes |
-| `to` | o destino do túnel |
+| `to`   | o destino do túnel |
 | `in`, `out` | o rótulo anunciado a montante e o recebido a jusante; `pop` é o rótulo implícito nulo, em que o salto anterior ao fim retira o rótulo, e `-` é a ponta que não tem aquele lado |
 | `next` | o vizinho para onde a Path segue |
 
