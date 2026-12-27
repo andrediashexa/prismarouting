@@ -124,6 +124,8 @@ OPERATIONAL_RULES = [
     (["exit"], "n/a", "-", "the session's"),
     # The reads with a typed rpc. Everything else under `show` is text.
     (["show", "version"], "typed", "OperationalService.GetVersion", ""),
+    (["show", "license"], "typed", "OperationalService.GetVersion",
+     "license, source_url and donate_url (#735)"),
     (["show", "system", "uptime"], "typed", "OperationalService.GetSystem",
      "boot, dataplane, control-plane and VTY start times, and why each "
      "started (#588)"),

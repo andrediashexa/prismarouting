@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1080 |
+| typed | 1081 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -196,6 +196,7 @@ screen as text, for a console.
 | `show interface <interface>` | typed | OperationalService.ListInterfaces | every account |  |
 | `show hardware` | typed | OperationalService.GetHardware | every account |  |
 | `show version` | typed | OperationalService.GetVersion | every account |  |
+| `show license` | typed | OperationalService.GetVersion | every account | license, source_url and donate_url (#735) |
 | `show snmp mib` | typed | OperationalService.GetSnmpFile (KIND_MIB) | every account | the file, with the enterprise number in it |
 | `show snmp zabbix-template` | typed | OperationalService.GetSnmpFile (KIND_ZABBIX_TEMPLATE) | every account | the JSON Zabbix 7.0 imports |
 | `show lacp` | typed | OperationalService.ListBundles | every account |  |

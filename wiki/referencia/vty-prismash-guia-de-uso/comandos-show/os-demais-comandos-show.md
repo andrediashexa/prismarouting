@@ -31,6 +31,7 @@ Os comandos `show` que não têm página própria, em ordem alfabética de assun
 | `show system logging` | para onde vai o registro de eventos da caixa: cada destino syslog configurado em `system` > `logging` e se o vigia está conseguindo entregar (`sending`, `not reached: <motivo>`), com quantos eventos já mandou |
 | `show system uptime` | desde quando a caixa, o dataplane (VPP) e o roteamento (FRR) estão no ar, o motivo do último boot quando foi registrado (`system reboot by <conta>`; senão `not recorded`) e quando a versão foi instalada. Um dataplane mais novo que a caixa aparece como `restarted after the boot`, e desde a 0.151.14 a linha `started by:` diz **por quê**, como a caixa registrou: o boot, um `system dataplane restart`, uma atualização, ou `nothing recorded: unexpected` quando nada na caixa pediu |
 | `show version` | versões do Prisma Routing, do VPP e do FRR, **qual build o dataplane carregado é**, **quais daemons de roteamento estão rodando** e uma linha `uptime` com o tempo da caixa e do dataplane |
+| `show license` | a licença do software: livre (GPL-3.0-or-later), sem chave a comprar nem licença para rodar, onde está o código e o link para quem quiser fazer uma doação ao mantenedor |
 | `show route [verbose] [<prefixo>]` | a tabela que encaminha (acima) |
 | `show bgp summary` | uma linha por sessão BGP, com o que chegou à tabela que encaminha |
 | `show bgp neighbor <vizinho>` | uma sessão em detalhe; com `received-routes`, o que o vizinho mandou antes da política de entrada |

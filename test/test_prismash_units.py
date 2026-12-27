@@ -12547,6 +12547,29 @@ check(not r and "platform_labels is 0" in out.getvalue(),
       f"an empty label table is refused by name: {out.getvalue()!r}")
 ok("the two ways the kernel cannot carry labels are said as such")
 shutil.rmtree(_k, ignore_errors=True)
+print("\n=== Shell.show_license: free, no key, and where a donation goes (#735) ===")
+# Mutations shown red: the key row saying a licence is needed; the donation
+# URL changed in one of the three places that must agree.
+sh = shell()
+with spoken() as out:
+    sh.show_license()
+_lic = out.getvalue()
+check("GPL-3.0-or-later" in _lic and "needs no licence" in _lic,
+      f"it says free software and that no licence is needed: {_lic!r}")
+check(all(len(r) <= 79 for r in _lic.splitlines()),
+      "and every row fits a 79-column console")
+check(prismash.Shell.DONATE_URL in _lic and prismash.Shell.SOURCE_URL in _lic
+      and prismash.Shell.LICENSE_URL in _lic,
+      "and it names the source, the licence text and the donation link")
+_slug = prismash.Shell.DONATE_URL.rsplit("/", 1)[1]
+with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md")) as _f:
+    _readme = _f.read()
+with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github", "FUNDING.yml")) as _f:
+    _funding = _f.read()
+check(prismash.Shell.DONATE_URL in _readme
+      and f"buy_me_a_coffee: {_slug}" in _funding,
+      "the README and the Sponsor button name the same maintainer link")
+ok("the screen, and the three places that name the link, agree")
 
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
