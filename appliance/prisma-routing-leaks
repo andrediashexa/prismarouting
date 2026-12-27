@@ -54,6 +54,20 @@ reconciliation adds it, as `ip route add <prefix> table <t> via drop`, when the
 kernel holds it and VPP does not, and removes it again when the kernel's goes.
 A route linux-nl did copy is left as it is: its entry is already a drop.
 
+A VPN LABEL THAT MEANS "THIS VRF" (#738). The same hole, one layer down. For an
+L3VPN route a PE exports with `label vpn export auto`, zebra writes the label to
+the kernel as
+
+    16 dev red proto bgp                                  (ip -f mpls route)
+
+- a label whose way out is the VRF device, so linux-nl has no interface to give
+VPP and VPP never learns that label 16 is red's: a packet that arrives with it
+is dropped (measured by lab/mpls-vpn.sh; the egress half of an L3VPN). The same
+reconciliation puts it in VPP as `mpls local-label add eos 16 via
+ip4-lookup-in-table 10` and removes it when the kernel's goes. It is IPv4 only:
+the kernel's route does not say which family the label serves, and VPP's entry
+has one payload.
+
 THE BOX'S OWN VRFS ARE LEFT ALONE: a VRF whose name starts with prisma-
 (prisma-bp, the containers' backplane) is neither read nor written - no
 route leaks into or out of it, which the VTY already refuses.
@@ -76,6 +90,9 @@ SETTLE = 0.3
 
 MAIN = 254          # the kernel's main table: VPP's table 0
 OWN = "prisma-"     # the box's own VRFs
+# The family of a leak that is a VPN label, not a route (#738): its "table" is
+# VPP's MPLS table 0, its "prefix" the label, its source the VRF's VPP table.
+LABEL = 0
 # The "source table" of a leak that is not a lookup but a drop: a blackhole
 # the kernel holds (#667). A table number is never negative.
 DROP = -1
@@ -158,9 +175,39 @@ def leaked(routes, vrfs, table, family):
     return out
 
 
+def labels(routes, vrfs):
+    """
+    The VPN labels of `ip -j -f mpls route show` whose way out is a VRF
+    device and nothing else: {(LABEL, 0, label, VPP table of the VRF)}. A
+    label with a next hop (`via`) or several paths is an ordinary one that
+    linux-nl copies; the box's own VRFs are not in `vrfs`.
+    """
+    out = set()
+    for r in routes:
+        if r.get("dev") not in vrfs or "via" in r or "nexthops" in r:
+            continue
+        label = str(r.get("dst", ""))
+        if not is_number(label):
+            continue
+        out.add((LABEL, 0, label, vpp_table(vrfs[r["dev"]])))
+    return out
+
+
+def is_number(text):
+    """Whether `text` is a whole number, which `.isdigit()` is not a test of."""
+    try:
+        int(text)
+    except ValueError:
+        return False
+    return True
+
+
 def route_command(op, leak):
     """The vppctl line that adds or deletes one leak's route."""
     family, table, prefix, source = leak
+    if family == LABEL:
+        return (f"mpls local-label {op} eos {prefix} "
+                f"via ip4-lookup-in-table {source}")
     if source == DROP:
         return f"ip route {op} {prefix} table {table} via drop"
     return (f"ip route {op} {prefix} table {table} "
@@ -170,6 +217,8 @@ def route_command(op, leak):
 def show_command(leak):
     """The vppctl line that shows one leak's entry in its table."""
     family, table, prefix, _ = leak
+    if family == LABEL:
+        return f"show mpls fib {prefix}"
     return f"show ip{'6' if family == 6 else ''} fib table {table} {prefix}"
 
 
@@ -184,6 +233,20 @@ def installed(text, leak):
     family, _, prefix, source = leak
     # vppctl's lines can end in spaces and a carriage return.
     lines = [line.rstrip() for line in text.splitlines()]
+    if family == LABEL:
+        # `16:eos/21 fib:0 ...`, then a forwarding chain that ends in
+        # `dst-address,unicast lookup in vrf10`.
+        for i, line in enumerate(lines):
+            if not line.startswith(prefix + ":eos/"):
+                continue
+            entry = []
+            for more in lines[i + 1:]:
+                if more and not more[0].isspace():
+                    break
+                entry.append(more)
+            return any(more.endswith(f"lookup in vrf{source}")
+                       for more in entry)
+        return False
     for i, line in enumerate(lines):
         if not line.startswith(prefix + " ") and line != prefix:
             continue
@@ -209,7 +272,7 @@ def load_state(path):
         with open(path) as f:
             for line in f:
                 w = line.split()
-                if len(w) == 4 and w[0] in ("4", "6"):
+                if len(w) == 4 and w[0] in ("0", "4", "6"):
                     out.add((int(w[0]), int(w[1]), w[2], int(w[3])))
     except OSError:
         pass
@@ -271,6 +334,9 @@ def describe(leak, vrfs):
     family, table, prefix, source = leak
     names = {vpp_table(t): n for n, t in vrfs.items()}
     names.setdefault(0, "default")
+    if family == LABEL:
+        return (f"label {prefix} for {names.get(source, 'table %d' % source)}"
+                f" (VPP's MPLS table 0, a lookup in table {source})")
     if source == DROP:
         return (f"{prefix} in {names.get(table, 'table %d' % table)}, "
                 f"a blackhole the kernel holds (VPP table {table}, a drop)")
@@ -292,10 +358,13 @@ def report_once(said, leak, what, vrfs, out):
     return True
 
 
-def wanted(run):
+def wanted(run, owned=()):
     """
     Every leak the kernel holds now, and the VRFs it was read with. `run`
     takes an argument list and returns the command's stdout, or None.
+    `owned` is what this daemon put in VPP: when the kernel cannot be asked
+    about labels (no MPLS in it) their answer is not "none", so the labels
+    already owned stay wanted rather than being removed under traffic.
     """
     text = run([IP, "-d", "-j", "link", "show", "type", "vrf"])
     # No answer is not "no VRFs": read as none, every route owned would be
@@ -318,6 +387,14 @@ def wanted(run):
             except ValueError:
                 return None, vrfs
             want |= leaked(routes, vrfs, table, family)
+    text = run([IP, "-j", "-f", "mpls", "route", "show"])
+    if text is None:
+        want |= {leak for leak in owned if leak[0] == LABEL}
+    else:
+        try:
+            want |= labels(json.loads(text or "[]"), vrfs)
+        except ValueError:
+            want |= {leak for leak in owned if leak[0] == LABEL}
     return want, vrfs
 
 
@@ -346,7 +423,7 @@ def main():
 
     monitor = None
     while True:
-        want, vrfs = wanted(run_command)
+        want, vrfs = wanted(run_command, state)
         if want is not None:
             new = reconcile(want, state, run_vppctl,
                             lambda leak, what: report_once(said, leak, what,

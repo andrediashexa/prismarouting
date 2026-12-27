@@ -1122,6 +1122,62 @@ The neighbour carries a label for each prefix (RFC 8277); the labels reach the k
 
 A prefix a router originates itself goes out with implicit-null, which is no label: the label a box pushes is one a transit neighbour allocated.
 
+#### L3VPN: BGP VPNv4 in a VRF (#738)
+
+```
+vrf red table 10
+interface GigabitEthernet0/12/0
+  vrf 10
+  ipv4 address 10.7.7.1/24
+  exit
+router bgp 65001
+  no bgp default ipv4-unicast
+  neighbor 10.255.0.2 remote-as 65001
+  neighbor 10.255.0.2 update-source vppwan0
+  address-family ipv4 vpn
+    neighbor 10.255.0.2 activate
+    exit
+router bgp 65001 vrf red
+  address-family ipv4 unicast
+    redistribute connected
+    rt vpn export 65001:10
+    rt vpn import 65001:20
+    label vpn export auto
+    rd vpn export 65001:1
+    export vpn
+    import vpn
+    exit-address-family
+```
+
+`lab/mpls-vpn.sh` runs it against a real FRR PE through a P that swaps nothing
+but the transport label: the PE's `ipv4 vpn` route reaches the box's VRF, a
+host in `red` pings the PE's customer and the reply comes back, and the capture
+reads what VPP put on the wire - the transport label and, under it, the VPN
+label (`label 100 / label 16`). Both halves of the VPN go through the kernel:
+
+| | What zebra writes | What VPP needs |
+|---|---|---|
+| **Ingress**: a route learned over `ipv4 vpn` | `10.9.9.0/24 encap mpls 100/16 via 10.0.0.2 dev vppwan0`, in the VRF's table 10 | arrives by linux-nl: the VRF's FIB holds both labels |
+| **Egress**: the box's own VPN label | `16 dev red` | **does not arrive**: the way out is the VRF device, and linux-nl gives VPP no interface for one |
+
+The second row is the same hole [#541](https://github.com/andrediashexa/hexarouting/issues/541)
+found for a route leaked between VRFs, one layer down, so it is closed in the
+same place: `prisma-routing-leaks` reads `ip -j -f mpls route show`, and for
+each label whose way out is a tenant VRF puts `mpls local-label add eos 16 via
+ip4-lookup-in-table 10` in VPP, and takes it out again when the kernel's goes.
+Without it the reply died at the box (measured: label 16 not in VPP's MPLS FIB,
+the request seen at the customer and no reply on the wire).
+
+Measured and written here because each one cost a lab run: a route target set
+in a `bgpd.conf` read at start came out as the RD, so the PE side is configured
+by `vtysh` like the box; `label vpn export allocation-mode per-nexthop` does
+not help a connected route, which has no next hop to label.
+
+**Not offered yet:** `ipv6 vpn` (VPNv6). The kernel's label route does not say
+which family the label serves, and a VPP label entry has one payload; and a
+VPNv6 route over an IPv4 core is the 6PE shape that Linux cannot hold (#737).
+Neither the `show` tree nor the wiki has the VPN tables yet.
+
 #### IPv6 over labels (#737)
 
 VPP pushes a label onto an IPv6 packet when the kernel's route says so and has an IPv6 next hop (`lab/mpls-ipv6-label.sh`). What does not exist yet is the other shape, 6PE and VPNv6 over an IPv4 core: Linux refuses an IPv4 next hop on an IPv6 route (`IPv6 does not support RTA_VIA attribute`), and the path the box uses (zebra, the kernel, linux_nl, VPP) goes through exactly that. FRR 10.7.1 also cannot originate an IPv6 labeled-unicast prefix: that family has no `redistribute`, and a `network` statement is stored and puts nothing in the table. Both are the reasons these are not offered as working features.

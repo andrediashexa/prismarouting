@@ -77,6 +77,9 @@ version has a chance of seeing it.
 
 ### Added
 
+- **L3VPN: BGP VPNv4 in a VRF carries traffic** ([#738](https://github.com/andrediashexa/hexarouting/issues/738), stage 5 of [#731](https://github.com/andrediashexa/hexarouting/issues/731)). `lab/mpls-vpn.sh` runs the box as a PE against a real FRR PE: the `ipv4 vpn` session, the route in the VRF with two labels in the kernel and in VPP, a host pinging the other PE's customer and the reply coming back, and the withdrawal leaving no stale label (7 checks red with the family not activated). Configured through the VTY as it is; `docs/routing.md` has the statements and what was measured on the way.
+- **`prisma-routing-leaks` gives VPP the box's own VPN label.** zebra writes it to the kernel as `16 dev red`, a way out VPP has no interface for, so the reply to a VPN packet died at the box. The daemon now puts it in VPP as a lookup in the VRF's table and takes it out when the kernel's goes. IPv4 only: VPNv6 is not offered.
+
 ### Fixed
 
 ## 0.161.21 - IPv6 labels: VPP pushes them, and what the kernel cannot hold is written down
