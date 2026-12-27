@@ -682,7 +682,19 @@ def denest_pppoe(numbered):
 #: naming the block an operator stands in and `show this` naming what that
 #: block holds cannot disagree about what a block is.
 FRR_BLOCK_OPENERS = ("router ", "interface ", "vrf ", "route-map ",
-                     "address-family ")
+                     "address-family ", "mpls ldp")
+
+#: LDP's own block (#731, stage 2). What it holds is FRR's grammar and not a
+#: dataplane statement: `address-family ipv4` nests in it, and `interface
+#: <name>` nests in THAT - an interface LDP runs on, closed by its own `exit`,
+#: which is not the `interface` block of the same word at the top of the
+#: configuration (that one is the box's port). Told apart by what encloses it.
+LDP_BLOCK = "mpls ldp"
+
+
+def in_ldp(ctx) -> bool:
+    """Is a statement typed here inside LDP's block, however deep?"""
+    return LDP_BLOCK in ctx
 
 #: What ends one. `exit-address-family` is FRR's word for leaving an
 #: address-family and `exit-vrf` for leaving a VRF; each closes one level.

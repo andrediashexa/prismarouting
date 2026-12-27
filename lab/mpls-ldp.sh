@@ -106,20 +106,17 @@ EOF2
 # at P. Which prefixes get a label is an operator's choice and the VTY has to
 # offer it (`label local allocate`); the lab picks the simple one.
 LDPIF=vppwan0; [ "$MODE" = off ] && LDPIF=""
-cat > /etc/frr/ldpd.conf <<EOF2
-hostname prisma-routing
-mpls ldp
- router-id 10.0.0.1
- address-family ipv4
-  discovery transport-address 10.0.0.1
-  ${LDPIF:+interface $LDPIF}
-  ${LDPIF:+interface vppwan1}
- exit-address-family
-exit
-EOF2
+printf 'hostname prisma-routing\n' > /etc/frr/ldpd.conf
 # The daemons run as frr and cannot write /var/run/frr as root's: without this none of them starts, and nothing says so.
 chown -R frr:frr /var/run/frr /etc/frr
 start_frr ldpd
+# The box's LDP is configured the way an operator does it: through the VTY, as
+# statements, and committed (#731 stage 2).
+LDPCFG=$($HX -c configure -c "mpls ldp" -c "router-id 10.0.0.1" -c "address-family ipv4" \
+  -c "discovery transport-address 10.0.0.1" ${LDPIF:+-c "interface $LDPIF" -c "exit" -c "interface vppwan1" -c "exit"} \
+  -c "exit-address-family" -c "exit" -c commit 2>&1)
+echo "$LDPCFG" | sed 's/^/  vty: /'
+echo "  ldpd running config:"; vtysh -c "show running-config" 2>&1 | sed -n '/mpls ldp/,/^exit/p' | sed 's/^/    /'
 # 10.0.1.1 is P's TRANSPORT address (its other port): the session is a TCP
 # connection to it, so the box has to be able to reach it.
 vtysh -c "configure terminal" -c "ip route 10.8.8.8/32 10.0.0.2" -c "ip route 10.0.1.1/32 10.0.0.2" 2>&1 | head -2

@@ -36,6 +36,7 @@ import textwrap
 import time
 
 from config import startup_default_mtu  # noqa: E402  (#560)
+from config import LDP_BLOCK, in_ldp  # noqa: E402  (#731)
 from config import startup_claimed_cards  # noqa: E402  (#605)
 from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
                     VRF_RESERVED_PREFIX, vrf_device_error, vrf_table_taken,
@@ -12982,11 +12983,6 @@ class Shell:
                 modes[w[0]] = w[1]
         return modes
 
-    #: The kernel's switch for labelled packets arriving on a pair, and its
-    #: table size. Both are zero until something sets them, and a table of
-    #: zero labels refuses every route zebra writes, silently.
-    MPLS_KERNEL = "/proc/sys/net/mpls"
-
     def device_mpls(self) -> set:
         """
         The interfaces that carry labels, read from the box.
@@ -13009,17 +13005,19 @@ class Shell:
               for r in mine.fields.get("rows", [])
               if r.get("sw_if_index") in by_index}
         pairs = self.device_linux_names() if on else {}
+        _, ports = self.kernel_mpls()
         return {n for n in on
-                if n not in pairs or self.kernel_mpls_input(pairs[n])}
+                if n not in pairs or ports.get(pairs[n], False)}
 
-    def kernel_mpls_input(self, linux) -> bool:
-        """Does the kernel accept labelled packets on this netdev? False when
-        it has no MPLS at all."""
-        try:
-            with open(f"{self.MPLS_KERNEL}/conf/{linux}/input") as f:
-                return f.read().strip() == "1"
-        except OSError:
-            return False
+    def kernel_mpls(self):
+        """
+        (label table size or None, {netdev: takes labels}) of the HOST's
+        kernel, asked through its doors: the container this runs in has no
+        network of its own, and /proc/sys/net answers for the namespace of
+        whoever reads it (doors.MPLS_READ). (None, {}) when it cannot be read.
+        """
+        rc, out = self.host_run(list(doors.MPLS_READ))
+        return doors.mpls_state(out) if rc == 0 else (None, {})
 
     def set_mpls(self, ifname, on):
         """
@@ -13037,11 +13035,7 @@ class Shell:
         linux = self.device_linux_names().get(ifname)
         if on and linux:
             # The table first: a refusal here leaves the dataplane as it was.
-            try:
-                with open(f"{self.MPLS_KERNEL}/platform_labels") as f:
-                    labels = int(f.read().strip() or 0)
-            except (OSError, ValueError):
-                labels = None
+            labels, _ = self.kernel_mpls()
             if labels is None:
                 self.err_prose(f"interface {ifname}: no MPLS in the kernel",
                                "mpls_router is not loaded, so the kernel "
@@ -13059,12 +13053,10 @@ class Shell:
                                f"{'on' if on else 'off'}: {r.reason}")
             return False
         if linux:
-            try:
-                with open(f"{self.MPLS_KERNEL}/conf/{linux}/input", "w") as f:
-                    f.write("1" if on else "0")
-            except OSError as e:
+            rc, out = self.host_run(list(doors.mpls_input_argv(linux, on)))
+            if rc != 0:
                 self.err_prose(f"interface {ifname}: the kernel did not take "
-                               "mpls", f"{linux}: {e.strerror}")
+                               "mpls", f"{linux}: {(out or '').strip()}")
                 return False
         return True
 
@@ -21936,7 +21928,11 @@ class Shell:
                 # `exit` said "uncommitted changes were discarded" about a
                 # commit that had applied everything (#475's bench, #477).
                 # Only an interface: an empty `router ospf` is a statement.
+                # NOT LDP's: there an `interface` with nothing in it is the
+                # statement (LDP runs on that interface), and taking it back
+                # out was the whole configuration of a box's LDP interfaces.
                 if (self.frr_ctx[-1].startswith("interface ")
+                        and not in_ldp(self.frr_ctx)
                         and self.candidate.routing
                         and self.candidate.routing[-1] == self.frr_ctx[-1]):
                     self.candidate.routing.pop()
@@ -22146,6 +22142,7 @@ class Shell:
         # a CGNAT setting called `inside` and refuse it.
         _in_if = (self.frr_ctx[-1].split()[1]
                   if self.frr_ctx and self.frr_ctx[-1].startswith("interface ")
+                  and not in_ldp(self.frr_ctx)
                   else None)
         if _in_if and (w[:1] == ["cgnat"] or w[:2] == ["no", "cgnat"]):
             if w[0] == "no":
@@ -22219,7 +22216,8 @@ class Shell:
         # Not inside an interface: there `pppoe ...` is the WAN's own PPPoE
         # client (#643), read with the interface's statements below.
         _in_iface = bool(self.frr_ctx
-                         and self.frr_ctx[-1].startswith("interface "))
+                         and self.frr_ctx[-1].startswith("interface ")
+                         and not in_ldp(self.frr_ctx))
         if _lvl == pppoe_mod.PPPOE_HIERARCHY and not _in_iface:
             if not self.require(CAP_ALL, "pppoe"):
                 return True
@@ -22358,8 +22356,12 @@ class Shell:
         # is. Both asked once, because every branch below asks the same two
         # questions and the second one IS the boundary between what this box
         # applies and what FRR is handed.
+        # Not inside LDP's block: there `interface <name>` is an interface LDP
+        # runs on, FRR's statement, and `mtu` or `shutdown` typed under it are
+        # not this box's port statements.
         iface = (self.frr_ctx[-1].split()[1]
                  if self.frr_ctx and self.frr_ctx[-1].startswith("interface ")
+                 and not in_ldp(self.frr_ctx)
                  else None)
         neg = w[0] == "no"
         dp = dataplane_statement(w[1:] if neg else w)
@@ -22984,14 +22986,18 @@ class Shell:
             # sub-interface is - there is nothing else on the box to create it
             # from. Recorded on the way into the block, because the statements
             # typed inside it are about an interface that does not exist yet.
-            if line.startswith("interface ") and _is_loopback(line.split()[1]):
+            _ldp = in_ldp(self.frr_ctx)
+            if line.startswith("interface ") and not _ldp \
+                    and _is_loopback(line.split()[1]):
                 self.candidate.loopbacks.add(line.split()[1])
             # A bundle is created by being named too (#455), and a tunnel
             # (#626).
-            if line.startswith("interface ") and _is_bundle(line.split()[1]):
+            if line.startswith("interface ") and not _ldp \
+                    and _is_bundle(line.split()[1]):
                 self.candidate.bundles.setdefault(line.split()[1],
                                                   new_bundle())
-            if line.startswith("interface ") and _is_tunnel(line.split()[1]):
+            if line.startswith("interface ") and not _ldp \
+                    and _is_tunnel(line.split()[1]):
                 self.candidate.tunnels.setdefault(line.split()[1],
                                                   new_tunnel())
             # What NESTS is FRR's grammar, not this VTY's stack discipline.
@@ -23001,10 +23007,22 @@ class Shell:
             # bgp` actually lands. Letting the prompt claim a nesting FRR does
             # not have leaves `show this` looking for a block nothing holds -
             # and `block_paths` reads the very same rule (#180).
-            if line.startswith("address-family "):
+            if _ldp and line.startswith(("address-family ", "interface ")):
+                # LDP's own nesting (#731): `address-family` in `mpls ldp`,
+                # and `interface` in that; a second of either replaces the
+                # first rather than nesting in it.
+                _at = self.frr_ctx.index(LDP_BLOCK) + 1
+                if line.startswith("interface "):
+                    _af = [i for i, c in enumerate(self.frr_ctx)
+                           if c.startswith("address-family ")]
+                    _at = _af[0] + 1 if _af else _at
+                del self.frr_ctx[_at:]
+            elif line.startswith("address-family "):
                 while (self.frr_ctx
                        and self.frr_ctx[-1].startswith("address-family ")):
                     self.frr_ctx.pop()
+            elif line == LDP_BLOCK:
+                self.frr_ctx = []
             elif line.startswith(BFD_SUBBLOCK_OPENERS):
                 # A session or a profile nests in `bfd` (#559), the reading
                 # block_paths gives it.
@@ -30980,7 +30998,7 @@ class Shell:
                     "nothing in it is locked, metered or expiring"),
         ):
             rows = console_prose(text, indent=" " * 13)
-            print(f"  {label:<10} {rows[0].strip()}")
+            print("  " + label.ljust(10) + " " + rows[0].strip())
             for row in rows[1:]:
                 print(row)
         print(f"  {'source':<10} {self.SOURCE_URL}")

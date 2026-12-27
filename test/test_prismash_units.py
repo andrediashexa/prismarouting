@@ -63,6 +63,7 @@ with open(os.environ["PRISMA_VERSION_FILE"], "w") as _f:
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src",
                                 "prismash"))
 import prismash      # noqa: E402
+import doors         # noqa: E402
 from config import Pool      # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nat_fixture import in_nat_block      # noqa: E402
@@ -12471,20 +12472,31 @@ print("\n=== MPLS on an interface (#733): the box, read; the box, set ===")
 # Mutations shown red: device_mpls returning the dataplane's set alone (the
 # `kernel half` row); set_mpls not writing the kernel (the `1` and `0` rows);
 # the platform_labels refusal removed (the empty-table row).
-_k = tempfile.mkdtemp(prefix="mpls-kernel-", dir=_root)
+class Kernel:
+    """The host's kernel as the doors answer for it: the label table size and
+    each netdev's input, read by `sysctl -a --pattern` and set by `sysctl -w`."""
 
+    def __init__(self, labels, conf, refuse_write=None):
+        self.labels, self.conf, self.refuse = labels, dict(conf), refuse_write
+        self.asked = []
 
-def _kernel(labels, conf):
-    """A /proc/sys/net/mpls with the table size and each netdev's input."""
-    shutil.rmtree(_k, ignore_errors=True)
-    os.makedirs(_k)
-    if labels is not None:
-        with open(os.path.join(_k, "platform_labels"), "w") as f:
-            f.write(f"{labels}\n")
-    for dev, v in conf.items():
-        os.makedirs(os.path.join(_k, "conf", dev))
-        with open(os.path.join(_k, "conf", dev, "input"), "w") as f:
-            f.write(f"{v}\n")
+    def run(self, argv):
+        argv = list(argv)
+        self.asked.append(argv)
+        if argv == list(doors.MPLS_READ):
+            lines = [] if self.labels is None else \
+                [f"net.mpls.platform_labels = {self.labels}"]
+            lines += [f"net.mpls.conf.{d.replace('.', '/')}.input = {v}"
+                      for d, v in self.conf.items()]
+            return 0, "\n".join(lines) + "\n"
+        m = doors.MPLS_INPUT.match(argv[3]) if argv[:3] == ["sysctl", "-q", "-w"] \
+            else None
+        if not m or doors.verb_of(argv) is None:
+            return 1, "not a door"
+        if self.refuse:
+            return 1, self.refuse
+        self.conf[m.group(1)] = int(m.group(2))
+        return 0, ""
 
 
 _LCP = ("itf-pair: [0] pg0 tap1 wan0 5 type tap\n"
@@ -12492,61 +12504,103 @@ _LCP = ("itf-pair: [0] pg0 tap1 wan0 5 type tap\n"
 _IFS = [{"sw_if_index": 1, "interface_name": "pg0"},
         {"sw_if_index": 2, "interface_name": "pg1"},
         {"sw_if_index": 3, "interface_name": "pg2"}]
-prismash.Shell.MPLS_KERNEL = _k
 
-_kernel(1000, {"wan0": 1, "wan1": 0})
-sh = shell(dp=Dp({"show lcp": _LCP}),
-           api=Api(rows={"sw_interface_dump": _IFS,
-                         "mpls_interface_dump": [{"sw_if_index": 1},
-                                                 {"sw_if_index": 2},
-                                                 {"sw_if_index": 3}]}))
+
+def _with_kernel(sh, kernel):
+    sh.host_run = kernel.run
+    return sh
+
+
+_kn = Kernel(1000, {"wan0": 1, "wan1": 0})
+sh = _with_kernel(shell(dp=Dp({"show lcp": _LCP}),
+                        api=Api(rows={"sw_interface_dump": _IFS,
+                                      "mpls_interface_dump": [
+                                          {"sw_if_index": 1},
+                                          {"sw_if_index": 2},
+                                          {"sw_if_index": 3}]})), _kn)
 check(sh.device_mpls() == {"pg0", "pg2"},
       f"pg0 both halves, pg1 the dataplane's only, pg2 with no pair: "
       f"{sh.device_mpls()!r}")
 ok("on is both halves; a port with no pair has the one it can have")
-check(shell(dp=Dp({"show lcp": _LCP}),
-            api=Api(rows={"sw_interface_dump": _IFS},
-                    refuse_dump={"mpls_interface_dump"})).device_mpls()
-      == set()
+check(_with_kernel(shell(dp=Dp({"show lcp": _LCP}),
+                         api=Api(rows={"sw_interface_dump": _IFS},
+                                 refuse_dump={"mpls_interface_dump"})),
+                   _kn).device_mpls() == set()
       and shell(api=Api(refuse_dump={"sw_interface_dump"})).device_mpls()
       == set(),
       "a dataplane that cannot be asked is no port with labels")
 ok("a refused dump is nothing on, in both of the two it takes")
-check(sh.kernel_mpls_input("wan0") and not sh.kernel_mpls_input("wan1")
-      and not sh.kernel_mpls_input("nothere"),
-      "kernel_mpls_input: 1 is on, 0 is off, no such netdev is off")
-ok("the kernel's switch, read as it is")
+check(sh.kernel_mpls() == (1000, {"wan0": True, "wan1": False})
+      and _with_kernel(shell(), Kernel(None, {})).kernel_mpls() == (None, {})
+      and Kernel(1, {}).run(["false"])[0] == 1
+      and shell().kernel_mpls() is not None,
+      "kernel_mpls: the table size and each netdev's input; none without MPLS")
+ok("the kernel's switch, read through the door as it is")
 
 api = Api(have={"pg0": 1, "pg2": 3})
-sh = shell(dp=Dp({"show lcp": _LCP}), api=api)
-_kernel(1000, {"wan0": 0})
-check(sh.set_mpls("pg0", True) and sh.kernel_mpls_input("wan0")
+_kn = Kernel(1000, {"wan0": 0})
+sh = _with_kernel(shell(dp=Dp({"show lcp": _LCP}), api=api), _kn)
+check(sh.set_mpls("pg0", True) and _kn.conf["wan0"] == 1
       and ("sw_interface_set_mpls_enable",
            {"sw_if_index": 1, "enable": True}) in api.calls,
       "on: the dataplane is asked and the kernel's input is 1")
-check(sh.set_mpls("pg0", False) and not sh.kernel_mpls_input("wan0")
+check(sh.set_mpls("pg0", False) and _kn.conf["wan0"] == 0
       and ("sw_interface_set_mpls_enable",
            {"sw_if_index": 1, "enable": False}) in api.calls,
       "off: the dataplane is asked and the kernel's input is 0")
+_asked = len(_kn.asked)
 check(sh.set_mpls("pg2", True)
       and ("sw_interface_set_mpls_enable",
-           {"sw_if_index": 3, "enable": True}) in api.calls,
-      "a port with no pair takes the dataplane's half and needs no kernel")
+           {"sw_if_index": 3, "enable": True}) in api.calls
+      and len(_kn.asked) == _asked,
+      "a port with no pair takes the dataplane's half and asks the kernel "
+      "nothing")
 ok("set_mpls does both halves, and only the ones the port has")
-_kernel(None, {})
+_kn.labels = None
 with spoken() as out:
     r = sh.set_mpls("pg0", True)
 check(not r and "no MPLS" in out.getvalue()
       and not any(c[1].get("enable") for c in api.calls[3:]),
       f"a kernel without MPLS is refused by name, before the dataplane: "
       f"{out.getvalue()!r}")
-_kernel(0, {"wan0": 0})
+_kn.labels = 0
 with spoken() as out:
     r = sh.set_mpls("pg0", True)
 check(not r and "platform_labels is 0" in out.getvalue(),
       f"an empty label table is refused by name: {out.getvalue()!r}")
-ok("the two ways the kernel cannot carry labels are said as such")
-shutil.rmtree(_k, ignore_errors=True)
+_kn.labels, _kn.refuse = 1000, "sysctl: permission denied"
+with spoken() as out:
+    r = sh.set_mpls("pg0", True)
+check(not r and "did not take mpls" in out.getvalue()
+      and "permission denied" in out.getvalue(),
+      f"a kernel that refuses the write says what it said: {out.getvalue()!r}")
+ok("the ways the kernel cannot carry labels are said as such")
+
+print("\n=== the host doors for the kernel's MPLS (#733) ===")
+# Mutations shown red: MPLS_INPUT accepting `..`; verb_of accepting a value
+# other than 0 and 1; mpls_state keeping the dotted name procps writes with a
+# slash.
+check(doors.verb_of(list(doors.mpls_input_argv("vppwan0.100", True)))
+      == "let a Linux interface take labels, or stop it"
+      and doors.verb_of(list(doors.mpls_input_argv("wan0", False))) is not None,
+      "the door opens for a netdev, on or off, dotted names included")
+check(all(doors.verb_of(["sysctl", "-q", "-w", a]) is None for a in (
+    "net/mpls/conf/../x/input=1", "net/mpls/conf/wan0/input=2",
+    "net/mpls/conf/wan0/output=1", "net/mpls/platform_labels=0",
+    "net/mpls/conf//input=1", "net.mpls.conf.wan0.input=1",
+    "net/mpls/conf/wan0/input=1 net/ipv4/ip_forward=0")),
+      "and for nothing else: no traversal, no other key, no other value")
+check(doors.mpls_state("net.mpls.platform_labels = 1048575\n"
+                       "net.mpls.conf.lo.input = 0\n"
+                       "net.mpls.conf.vppwan0/100.input = 1\n")
+      == (1048575, {"lo": False, "vppwan0.100": True})
+      and doors.mpls_state("") == (None, {})
+      and doors.mpls_state(None) == (None, {})
+      and doors.mpls_state("net.mpls.platform_labels = x\n") == (None, {}),
+      "mpls_state reads the table size and the netdevs, a slash back to its dot")
+check(tuple(doors.MPLS_READ) in doors.QUERIES,
+      "the read is a query any account may ask")
+ok("the kernel's MPLS has two doors and they open for these shapes only")
 print("\n=== Shell.show_license: free, no key, and where a donation goes (#735) ===")
 # Mutations shown red: the key row saying a licence is needed; the donation
 # URL changed in one of the three places that must agree.
@@ -12570,6 +12624,34 @@ check(prismash.Shell.DONATE_URL in _readme
       and f"buy_me_a_coffee: {_slug}" in _funding,
       "the README and the Sponsor button name the same maintainer link")
 ok("the screen, and the three places that name the link, agree")
+
+print("\n=== do_config: LDP's block nests, and an empty LDP interface is kept (#731) ===")
+# Mutations shown red: the `not in_ldp` on the empty-interface rule removed
+# (the interface rows vanish, which was the whole configuration of a box's LDP
+# interfaces); the nesting of `interface` in the address-family removed (the
+# context after the first interface is wrong).
+sh = shell()
+sh.mode = "configure"
+sh.candidate = Config()
+sh.running_config = lambda: Config()
+for _l in ("mpls ldp", "router-id 10.0.0.1", "address-family ipv4",
+           "discovery transport-address 10.0.0.1", "interface vppwan0",
+           "exit", "interface vppwan1"):
+    sh.do_config(_l)
+check(sh.frr_ctx == ["mpls ldp", "address-family ipv4", "interface vppwan1"],
+      f"a second LDP interface replaces the first, in the address-family: "
+      f"{sh.frr_ctx!r}")
+for _l in ("exit", "exit-address-family", "exit"):
+    sh.do_config(_l)
+check(sh.frr_ctx == [] and sh.candidate.routing
+      == ["mpls ldp", "router-id 10.0.0.1", "address-family ipv4",
+          "discovery transport-address 10.0.0.1", "interface vppwan0", "exit",
+          "interface vppwan1", "exit", "exit-address-family", "exit"],
+      f"nothing typed under an LDP interface does not take it back out: "
+      f"{sh.candidate.routing!r}")
+check(not sh.candidate.interfaces and not sh.candidate.loopbacks,
+      "and LDP's interface is not a port of the box")
+ok("LDP's block is staged whole, as FRR writes it")
 
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)

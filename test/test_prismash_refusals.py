@@ -205,6 +205,7 @@ exec(compile(HOOK, "<prismash-refusal-hook>", "exec"), {"__name__": "_hook"})
 sys.path.insert(0, os.path.join(REPO, "src", "prismash"))
 import config      # noqa: E402
 import prismash      # noqa: E402
+import doors         # noqa: E402
 import vppapi      # noqa: E402
 
 fail = 0
@@ -879,76 +880,78 @@ print("\n=== MPLS asked for and not taken, and taken off and still on (#733) ===
 # the same one uRPF has, in both directions; the two before it are the kernel
 # half, which has no counterpart there: a kernel that has no MPLS or no label
 # table, and one that takes the dataplane's half and refuses its own.
-import tempfile as _tf
-_kd = _tf.mkdtemp(prefix="mpls-k-")
 _PAIR = "itf-pair: [0] pg0 tap1 wan0 5 type tap\n"
 
 
-def _kern(labels, conf=None):
-    """A kernel with this label table and these netdevs, input on or off."""
-    shutil.rmtree(_kd, ignore_errors=True)
-    os.makedirs(_kd)
-    if labels is not None:
-        with open(os.path.join(_kd, "platform_labels"), "w") as f:
-            f.write(f"{labels}\n")
-    for dev, v in (conf or {}).items():
-        os.makedirs(os.path.join(_kd, "conf", dev))
-        with open(os.path.join(_kd, "conf", dev, "input"), "w") as f:
-            f.write(f"{v}\n")
+class _Kern:
+    """The host's kernel behind its doors: the label table, each netdev's
+    input, and a write that may be refused."""
+
+    def __init__(self, labels, conf=None, refuse=None):
+        self.labels, self.conf, self.refuse = labels, dict(conf or {}), refuse
+
+    def run(self, argv):
+        argv = list(argv)
+        if argv == list(doors.MPLS_READ):
+            out = [] if self.labels is None else \
+                [f"net.mpls.platform_labels = {self.labels}"]
+            out += [f"net.mpls.conf.{d}.input = {v}"
+                    for d, v in self.conf.items()]
+            return 0, "\n".join(out) + "\n"
+        if doors.verb_of(argv) is None:
+            return 1, "not a door"
+        if self.refuse:
+            return 1, self.refuse
+        m = doors.MPLS_INPUT.match(argv[3])
+        self.conf[m.group(1)] = int(m.group(2))
+        return 0, ""
 
 
-_old = prismash.Shell.MPLS_KERNEL
-prismash.Shell.MPLS_KERNEL = _kd
-try:
-    _kern(None)
-    _rv, _text = driven(shell(Api(have={"pg0": 1}),
-                              dp=Dp({"show lcp": (0, _PAIR)})).set_mpls,
-                        "pg0", True)
-    says("no mpls in the kernel", _text,
-         "error: interface pg0: no MPLS in the kernel", _rv)
-    _kern(0, {"wan0": 0})
-    _rv, _text = driven(shell(Api(have={"pg0": 1}),
-                              dp=Dp({"show lcp": (0, _PAIR)})).set_mpls,
-                        "pg0", True)
-    says("empty label table", _text,
-         "error: interface pg0: the label table is empty", _rv)
-    # input is a file the kernel may refuse to write: a netdev that is not
-    # there is the same refusal from open(), and says the netdev.
-    _kern(1000, {})
-    _rv, _text = driven(shell(Api(have={"pg0": 1}),
-                              dp=Dp({"show lcp": (0, _PAIR)})).set_mpls,
-                        "pg0", True)
-    check(not _rv and "wan0: " in _text,
-          f"a pair the kernel has no entry for: {_text!r}")
-    check("the kernel did not take mpls" in _text.splitlines()[0],
-          f"and the verdict is the first row: {_text!r}")
+def _mshell(kernel, **kw):
+    sh = shell(Api(have={"pg0": 1}, **kw.pop("api", {})),
+               dp=Dp({"show lcp": (0, _PAIR)}), **kw)
+    sh.host_run = kernel.run
+    return sh
 
-    _kern(1000, {"wan0": 0})
-    _running = config.Config()
-    _target = config.Config()
-    _target.mpls.add("pg0")
-    _sh = shell(Api(have={"pg0": 1}), dp=Dp({"show lcp": (0, _PAIR)}))
-    _sh.running_config = lambda: _running
-    _rv, _text = driven(_sh.apply, _target)
-    says("mpls not taken", _text,
-         "error: interface pg0: the box did not take mpls", _rv)
 
-    _kern(1000, {"wan0": 1})
-    _running = config.Config()
-    _running.mpls.add("pg0")
-    _target = config.Config()
-    _sh = shell(Api(have={"pg0": 1},
-                    rows={"sw_interface_dump": [{"sw_if_index": 1,
-                                                 "interface_name": "pg0"}],
-                          "mpls_interface_dump": [{"sw_if_index": 1}]}),
-                dp=Dp())
-    _sh.running_config = lambda: _running
-    _rv, _text = driven(_sh.apply, _target)
-    says("mpls still on", _text,
-         "error: interface pg0: mpls is still on", _rv)
-finally:
-    prismash.Shell.MPLS_KERNEL = _old
-    shutil.rmtree(_kd, ignore_errors=True)
+_rv, _text = driven(_mshell(_Kern(None)).set_mpls, "pg0", True)
+says("no mpls in the kernel", _text,
+     "error: interface pg0: no MPLS in the kernel", _rv)
+_rv, _text = driven(_mshell(_Kern(0, {"wan0": 0})).set_mpls, "pg0", True)
+says("empty label table", _text,
+     "error: interface pg0: the label table is empty", _rv)
+# The write is a door the host may refuse: the verdict is the first row and
+# what the host said is the second.
+_rv, _text = driven(_mshell(_Kern(1000, {"wan0": 0},
+                                  refuse="Permission denied")).set_mpls,
+                    "pg0", True)
+check(not _rv and "wan0: Permission denied" in _text,
+      f"a write the host refuses says what it said: {_text!r}")
+check("the kernel did not take mpls" in _text.splitlines()[0],
+      f"and the verdict is the first row: {_text!r}")
+
+_running = config.Config()
+_target = config.Config()
+_target.mpls.add("pg0")
+_sh = _mshell(_Kern(1000, {"wan0": 0}))
+_sh.running_config = lambda: _running
+_rv, _text = driven(_sh.apply, _target)
+says("mpls not taken", _text,
+     "error: interface pg0: the box did not take mpls", _rv)
+
+_running = config.Config()
+_running.mpls.add("pg0")
+_target = config.Config()
+_sh = shell(Api(have={"pg0": 1},
+                rows={"sw_interface_dump": [{"sw_if_index": 1,
+                                             "interface_name": "pg0"}],
+                      "mpls_interface_dump": [{"sw_if_index": 1}]}),
+            dp=Dp())
+_sh.host_run = _Kern(1000, {"wan0": 1}).run
+_sh.running_config = lambda: _running
+_rv, _text = driven(_sh.apply, _target)
+says("mpls still on", _text,
+     "error: interface pg0: mpls is still on", _rv)
 print("  the kernel half refused by name, and the read-back in both "
       "directions")
 
@@ -1370,6 +1373,9 @@ _users = [
     # authenticate, and the box would carry it looking configured.
     ("half an SNMPv3 credential", "snmp-user bob", "snmp-user", "auth sha",
      "error: a v3 user takes 'auth' or 'priv'"),
+    # `mpls` takes nothing after it (#733): it is on, or `no mpls` is.
+    ("`mpls` with a word after it", "interface pg0", "config", "mpls ldp",
+     "error: usage: mpls"),
 ]
 for _label, _enter, _mode, _line, _want in _users:
     _sh = cfg_shell()

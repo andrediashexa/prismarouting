@@ -1014,7 +1014,7 @@ if vtysh -c "show version" >/dev/null 2>&1; then
   # protocol a box could be configured for and never run.
   # bfdd since #559: the routing container turns it on as it starts, so a box
   # upgraded by a patch lists it here until its next reboot.
-  for d in bgpd ospfd ospf6d isisd bfdd; do
+  for d in bgpd ospfd ospf6d isisd bfdd ldpd; do
     case " $daemons " in *" $d "*) ;; *) missing="$missing $d" ;; esac
   done
   if [ -n "$missing" ]; then
@@ -1022,7 +1022,12 @@ if vtysh -c "show version" >/dev/null 2>&1; then
     say "         the VTY offers these protocols and they would commit and"
     say "         reach nothing. Enable them in /etc/frr/daemons."
   else
-    ok "routing daemons up:$(printf '%s' "$daemons" | tr -d '\n')"
+    # Not the three frrinit.sh always starts: they are up on a box that cannot
+    # run a protocol, which is why this check exists, and listing them took
+    # the line past 79 columns the day ldpd joined the others (#731).
+    up=$(printf '%s' "$daemons" | sed 's/ \(zebra\|staticd\|mgmtd\)\b//g' \
+      | tr -d '\n')
+    ok "routing daemons up:$up"
   fi
 
   # IS-IS is not carried over IP: it is OSI NLPID 0x83 straight over the link,

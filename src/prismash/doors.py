@@ -88,6 +88,45 @@ MGMT_RULES_READ = (("ip", "rule", "show"), ("ip", "-6", "rule", "show"))
 MGMT_SYSCTLS_READ = ("sysctl", "-n") + MGMT_SYSCTLS
 
 
+#: What the kernel's MPLS holds, read in one question (#733): the size of its
+#: label table and, per Linux netdev, whether it takes labelled packets. The
+#: VTY's container has no network of its own, and /proc/sys/net answers for
+#: the namespace of whoever reads it - so the container's own `/proc/sys/net/
+#: mpls` is a different table from the box's, which is how this was first
+#: written and why it could not have worked there. Any account may read it, as
+#: `sysctl -a` shows them the rest.
+MPLS_READ = ("sysctl", "-a", "--pattern", "^net\\.mpls\\.")
+MPLS_INPUT = re.compile(r"^net/mpls/conf/([A-Za-z0-9_][A-Za-z0-9_.:@-]*)/input"
+                        r"=([01])$")
+
+
+def mpls_input_argv(dev, on):
+    """The one command that lets a Linux netdev take labels, or stops it
+    (#733): the argv the VTY runs and verb_of() accepts. The slash form of the
+    key, because a netdev's own dot (`vppwan0.100`) is a path separator in the
+    dotted one."""
+    return ("sysctl", "-q", "-w", f"net/mpls/conf/{dev}/input={int(bool(on))}")
+
+
+def mpls_state(text):
+    """
+    (label table size or None, {netdev: takes labels}) from MPLS_READ's output
+    (`net.mpls.platform_labels = 1048575`, `net.mpls.conf.vppwan0.input = 1`).
+    procps writes a netdev's dot as a slash, so it is put back. None for the
+    size when the kernel printed none: mpls_router is not loaded.
+    """
+    labels, ports = None, {}
+    for line in (text or "").splitlines():
+        key, _, val = line.partition("=")
+        key, val = key.strip(), val.strip()
+        if key == "net.mpls.platform_labels" and val.isdigit():
+            labels = int(val)
+        elif key.startswith("net.mpls.conf.") and key.endswith(".input"):
+            ports[key[len("net.mpls.conf."):-len(".input")].replace("/", ".")] \
+                = val == "1"
+    return labels, ports
+
+
 def mgmt_table_ok(table) -> bool:
     """A table the management rules may name: a VRF's, never the kernel's
     own (253-255) or the main one."""
@@ -452,6 +491,8 @@ QUERIES = {
     MGMT_RULES_READ[0]: "read the routing rules",
     MGMT_RULES_READ[1]: "read the IPv6 routing rules",
     MGMT_SYSCTLS_READ: "read management's kernel settings",
+    # The kernel's MPLS, in the host's namespace and not the container's.
+    MPLS_READ: "read the kernel's MPLS settings",
     # Whether the box is a virtual machine, and whose (#596): `show system
     # tuning advice` writes the host's pinning only for one. The container
     # has no systemd to ask, and would answer "docker" if it had.
@@ -566,6 +607,11 @@ def verb_of(argv, stdin=None):
     if n == 6 and argv[:5] == ("ip", "-o", "link", "show", "dev") \
             and NETDEV.match(argv[5]):
         return "read a Linux interface"
+    if n == 4 and argv[:3] == ("sysctl", "-q", "-w") \
+            and MPLS_INPUT.match(argv[3]):
+        m = MPLS_INPUT.match(argv[3])
+        return "let a Linux interface take labels, or stop it" \
+            if mpls_input_argv(m.group(1), m.group(2) == "1") == argv else None
     if n == 2 and argv[0] == SET_HOSTNAME and hostname_error(argv[1]) is None:
         return "rename the box"
     if n == 8 and argv[:5] == ("ip", "route", "replace", "default", "via") \
