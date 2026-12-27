@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1081 |
+| typed | 1082 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -270,6 +270,7 @@ Entered with `configure`; `EditRequest.path` = `[]`; changed by: administrator.
 | `bgp large-community-list [standard\|expanded] <community-list> [seq <1-4294967295>] permit\|deny <community>...` | typed | ConfigService.GetConfig (fields) / Edit (lines) | area frr_lists: read as fields since 0.149.24; written as lines - written as lines, read as fields |
 | `rpki` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `bfd` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
+| `mpls ldp` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `router static` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `router bgp <AS>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `router ospf [vrf <name>]` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |

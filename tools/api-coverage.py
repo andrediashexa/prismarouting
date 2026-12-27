@@ -526,7 +526,7 @@ PHASE4_LINES_WHY = {
 #: The words that ENTER a block rather than state anything (#558 phase 4):
 #: a client reaches each through EditRequest.path, and what is inside is
 #: classified line by line under the block's own level.
-BLOCK_ENTRIES = {"config": ("nat", "rpki", "bfd", "router", "interface",
+BLOCK_ENTRIES = {"config": ("nat", "rpki", "bfd", "router", "interface", "mpls",
                             "system",
                             "policy-options", "user", "snmp-user",
                             "route-map", "pppoe", "aaa",
