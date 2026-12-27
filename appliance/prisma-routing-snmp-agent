@@ -1824,36 +1824,48 @@ def renamed(names, attrs):
     return out
 
 
-def speed_bps(text):
-    """'10 Gbps', '1.000000 Gbps', '100 Mbps' as bits a second; 0 unknown."""
-    f = text.split()
-    if len(f) < 2:
-        return 0
-    unit = {"gbps": 10 ** 9, "mbps": 10 ** 6, "kbps": 10 ** 3}.get(f[1].lower())
+def api_speed_bps(kbps):
+    """
+    The API's `link_speed` (kilobits a second; 4294967295 when the driver does
+    not know it, as virtio does not) as bits a second, 0 for unknown or for
+    anything that is not a number.
+    """
     try:
-        return int(float(f[0]) * unit) if unit else 0
-    except ValueError:
+        k = int(kbps)
+    except (TypeError, ValueError):
         return 0
+    return 0 if k <= 0 or k == 0xFFFFFFFF else k * 1000
 
 
-def parse_show_hardware(text):
+def parse_interface_dump(rows):
     """
-    `show hardware-interfaces` into {name: {"link", "speed", "mac"}}: the
-    link column of each card's first line, "Link speed:" and "Ethernet
-    address" in the lines under it.
+    The dataplane's `sw_interface_dump` into the two dicts the rows are built
+    from: ({name: {"admin", "mtu", "idx"}}, {name: {"link", "speed", "mac"}}).
+    Link and admin are in `flags`, which vpp_papi names ("IF_STATUS_API_FLAG_
+    ADMIN_UP|IF_STATUS_API_FLAG_LINK_UP") and the bare client may give as a
+    number (1 admin up, 2 link up). The MAC of an interface with none is all
+    zeros and is left empty.
     """
-    out, cur = {}, None
-    for line in text.splitlines():
-        f = line.split()
-        if not f:
+    attrs, hw = {}, {}
+    for r in rows:
+        name = r.get("interface_name")
+        if not name:
             continue
-        if not line[:1].isspace() and len(f) >= 3 and f[1].isdigit():
-            cur = out.setdefault(f[0], {"link": f[2], "speed": 0, "mac": ""})
-        elif cur is not None and line.strip().startswith("Link speed:"):
-            cur["speed"] = speed_bps(line.split(":", 1)[1])
-        elif cur is not None and line.strip().startswith("Ethernet address"):
-            cur["mac"] = f[-1]
-    return out
+        flags = r.get("flags", 0)
+        if isinstance(flags, int):
+            admin_up, link_up = bool(flags & 1), bool(flags & 2)
+        else:
+            admin_up, link_up = "ADMIN_UP" in str(flags), "LINK_UP" in str(flags)
+        mtu = r.get("mtu")
+        mtu = mtu[0] if isinstance(mtu, (list, tuple)) and mtu else mtu
+        mac = str(r.get("l2_address", ""))
+        attrs[name] = {"admin": "up" if admin_up else "down",
+                       "mtu": mtu if isinstance(mtu, int) else 0,
+                       "idx": r.get("sw_if_index", 0)}
+        hw[name] = {"link": "up" if link_up else "down",
+                    "speed": api_speed_bps(r.get("link_speed")),
+                    "mac": "" if mac == "00:00:00:00:00:00" else mac}
+    return attrs, hw
 
 
 def _read(path):
@@ -1904,7 +1916,8 @@ def linux_cards(root=SYS_CLASS_NET, skip=()):
 def vpp_cards(names, counters, attrs, hw, aliases):
     """
     The dataplane's interfaces as records, from the parsed statistics, the
-    parsed `show interface` and `show hardware-interfaces`, and the Linux
+    parsed interface dump (or `show interface` when the API cannot be asked),
+    and the Linux
     ends' aliases (the VTY's description is written there). local0 and the
     linux_cp taps are left out: the first carries nothing, the second is the
     inside of a pair whose outside is already a row.
@@ -2050,6 +2063,65 @@ def if_rows(cards, indexes):
     return rows
 
 
+#: Where the VTY's modules are installed; vppapi.py is the one connection to
+#: the dataplane's binary API that the VTY already keeps (#527).
+VPPAPI_DIR = os.environ.get("PRISMA_VPPAPI_DIR", "/usr/lib/prisma-routing")
+
+#: Said once, to snmpd's log, when the API cannot be asked: a line every ten
+#: seconds for as long as it stays that way would bury the cause.
+_api_said = False
+
+#: The one connection, kept: vppapi re-opens it if the dataplane restarted
+#: under it, and a new one every ten seconds would load the definitions again.
+_api_client = None
+
+
+# not a unit: opens the dataplane's API socket; what it returns is read by
+# parse_interface_dump, held in appliance/test_snmp_agent.py, and
+# lab/bench3vm.sh barrier asks it as this agent's own user.
+def ask_interface_dump():
+    """
+    `sw_interface_dump` over the binary API, as the list of interface rows, or
+    None when it cannot be asked (the library, the definitions or the socket
+    is not there, or the dataplane is not answering).
+
+    WHY NOT `vppctl show hardware-interfaces` (#728). VPP does not run that
+    command without stopping every worker, and it cannot be told otherwise:
+    measured in lab/bench3vm.sh barrier, a call took about 8 ms more than a
+    call that does not stop them, and the dataplane failed to transmit 5,654
+    to 13,776 packets in 20 s while it was called five times a second, against
+    0 to 591 without it. The API's dump answers the same three things (link,
+    speed, MAC) and does not stop them: 178 to 387 failures in the same
+    conditions, no more than the runs with nothing asked. THIS AGENT MUST NOT
+    FALL BACK TO IT: when the API cannot be asked, it serves what it can read
+    without it.
+    """
+    global _api_said, _api_client
+    try:
+        if VPPAPI_DIR not in sys.path:
+            sys.path.insert(0, VPPAPI_DIR)
+        import vppapi
+        if _api_client is None:
+            _api_client = vppapi.client()
+        r = _api_client.dump("sw_interface_dump",
+                                 {"sw_if_index": 0xFFFFFFFF,
+                                  "name_filter_valid": False,
+                                  "name_filter": ""})
+        if r.state == vppapi.OK:
+            _api_said = False
+            return r.fields.get("rows", [])
+        why = f"{r.state}: {r.reason}"
+    except Exception as e:  # any failure here is "cannot ask", never fatal
+        why = f"{type(e).__name__}: {e}"
+    if not _api_said:
+        print(f"prisma-routing-snmp-agent: the dataplane's API cannot be asked "
+              f"({why}); interface link, speed and MAC are left out, and "
+              f"`show hardware-interfaces` is not run in its place (#728)",
+              file=sys.stderr, flush=True)
+        _api_said = True
+    return None
+
+
 class Interfaces:
     """The interface rows, read at most once every CACHE_SECONDS."""
 
@@ -2071,9 +2143,15 @@ class Interfaces:
         except (OSError, subprocess.TimeoutExpired):
             stats = ""
         names, counters = parse_stats_dump(stats)
-        attrs = parse_show_interface(vppctl("show interface") or "")
+        dump = ask_interface_dump()
+        if dump is not None:
+            attrs, hw = parse_interface_dump(dump)
+        else:
+            # Admin state and MTU still come from the CLI screen the agent has
+            # always read; link, speed and MAC are left out (see above).
+            attrs = parse_show_interface(vppctl("show interface") or "")
+            hw = {}
         names = renamed(names, attrs)
-        hw = parse_show_hardware(vppctl("show hardware-interfaces") or "")
         aliases = {n: _read(os.path.join(SYS_CLASS_NET, n, "ifalias"))
                    for n in names.values()}
         cards = vpp_cards(names, counters, attrs, hw, aliases)

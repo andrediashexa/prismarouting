@@ -77,7 +77,13 @@ version has a chance of seeing it.
 
 ### Added
 
+- **`bench3vm barrier` also measures what the SNMP agent could ask instead** ([#728](https://github.com/andrediashexa/hexarouting/issues/728)). Two more phases, `show interface` and the binary API's `sw_interface_dump`, and a probe that makes the same call as the agent's own user (Debian-snmp, not root). On three runs the dump cost no more than the runs with nothing asked (178 to 387 transmit failures in 20 s against up to 301 quiet), and `show hardware-interfaces` cost 6,763 to 13,776.
+
 ### Fixed
+
+- **The SNMP agent no longer stops the dataplane's workers on every poll** ([#728](https://github.com/andrediashexa/hexarouting/issues/728)). It ran `vppctl show hardware-interfaces` every ten seconds for each interface's link, speed and MAC, and VPP does not run that command without stopping every worker; measured, a call took about 8 ms more than one that does not and the dataplane failed to transmit thousands of packets while it was called. The agent now reads those three, and the admin state and MTU, from the dataplane's interface dump over the binary API (the VTY's own connection, kept), as its own user, and when the API cannot be asked it serves the rows without link, speed and MAC and says so once in snmpd's log: it never falls back to the command. `lab/snmp.sh` records every `vppctl` the agent runs while it is walked and fails if one is `show hardware-interfaces`. Measured on a virtio guest, not on an ixgbe card: a floor.
+
+- **`ifSpeed`, `ifHighSpeed` and `ifPhysAddress` are read from the same dump** (#728), so a card whose driver does not know its speed (virtio, a tap) answers 0 as before and no longer depends on how `show hardware-interfaces` prints it.
 
 ## 0.161.17 - a vppctl command's cost to the traffic is measured, and the lab reaches its guests again
 
