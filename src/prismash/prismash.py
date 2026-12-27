@@ -117,6 +117,7 @@ import quality as quality_mod
 import steering as steering_mod
 import trafficeng as te_mod
 import mplsshow
+import flowspec
 import cardrings
 import prefixsets as prefixsets_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
@@ -2962,6 +2963,8 @@ SHOW = {
     "hardware": ("the box's physical NICs as Linux has them, and which one "
                  "carries the default route", None),
     "version": ("Prisma Routing, VPP and FRR versions", None),
+    "flowspec": ("BGP FlowSpec rules received from peers, and what the "
+                 "dataplane could do with each", None),
     "mpls": ("MPLS: what the box holds", {
         "ldp": ("LDP, the protocol that gives labels", {
             "neighbor": ("the sessions with other routers, and their state",
@@ -26263,6 +26266,9 @@ class Shell:
         if line == "show license":
             self.show_license()
             return
+        if line == "show flowspec":
+            self.show_flowspec()
+            return
         if line == "show mpls traffic-eng tunnel":
             self.show_te()
             return
@@ -29180,6 +29186,24 @@ class Shell:
                            "container is not running")
             return
         for line in mplsshow.screen(kind, found):
+            print(line)
+
+    def flowspec_rules(self):
+        """The rules `show flowspec` draws (#730), or None when bgpd is silent."""
+        found = []
+        for afi in ("ipv4", "ipv6"):
+            rc, detail = self.frr.show(f"show bgp {afi} flowspec detail json")
+            rc2, table = self.frr.show(f"show bgp {afi} flowspec json")
+            if rc != 0 or rc2 != 0:
+                return None
+            found += flowspec.rules(flowspec.loads(detail) or [],
+                                    flowspec.loads(table) or {}, afi)
+        return found
+
+    def show_flowspec(self):
+        """`show flowspec` (#730): every rule bgpd holds, none of them enforced."""
+        found = self.flowspec_rules()
+        for line in flowspec.screen(found or [], found is None):
             print(line)
 
     def show_te(self):
