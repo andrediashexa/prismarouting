@@ -1122,6 +1122,10 @@ The neighbour carries a label for each prefix (RFC 8277); the labels reach the k
 
 A prefix a router originates itself goes out with implicit-null, which is no label: the label a box pushes is one a transit neighbour allocated.
 
+#### IPv6 over labels (#737)
+
+VPP pushes a label onto an IPv6 packet when the kernel's route says so and has an IPv6 next hop (`lab/mpls-ipv6-label.sh`). What does not exist yet is the other shape, 6PE and VPNv6 over an IPv4 core: Linux refuses an IPv4 next hop on an IPv6 route (`IPv6 does not support RTA_VIA attribute`), and the path the box uses (zebra, the kernel, linux_nl, VPP) goes through exactly that. FRR 10.7.1 also cannot originate an IPv6 labeled-unicast prefix: that family has no `redistribute`, and a `network` statement is stored and puts nothing in the table. Both are the reasons these are not offered as working features.
+
 ### Addresses
 
 ```
