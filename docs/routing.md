@@ -1242,7 +1242,7 @@ avoided here.
 drop rule with a packet length, a DSCP, a fragment kind or a RANGE of ports,
 lengths, types or codes goes to a chain of classifier tables
 (`classify_add_del_table`, `classify_add_del_session`,
-`input_acl_set_interface`, still the binary API, still no barrier), on the same
+`input_acl_set_interface`, still the binary API), on the same
 interfaces, beside the ACL. Measured with real UDP: the classifier reads from
 the start of the FRAME, so an IPv4 field is at 14 plus its place in the header
 (DSCP at byte 15, length 16-17, flags and offset 20-21, protocol 23, source
@@ -1276,10 +1276,37 @@ first reading, from a CLI spike, had it reading from the IP header; a table
 built that way through the API never hit, every packet being a miss
 (`policer_index -1` in the trace of `ip4-policer-classify`). The policers are
 named `fs<generation>-<n>` and read back BY NAME, because `policer_details`
-carries no index; the new chain and its policers are in place before the old
-ones are deleted. A rule with `drop` beside a rate, or with a redirect or a
+carries no index; the swap is described below. A rule with `drop` beside a rate, or with a redirect or a
 sample, is not one policer and is refused by name; a rate is 1 byte per second
 to 12.5 GB/s and a DSCP 0 to 63.
+
+Two rules that one packet matches are met in the order of RFC 8955 section 5.1
+(the longer destination first, then the source, then the rule with the field
+the other lacks) and the first decides. That order holds among policed rules;
+a drop is enforced before any of them, so a narrow rate or marking inside a
+broader drop does not rescue its traffic. A policer is shared by every listed
+interface and by every worker, and the policer classifier does not move packets
+to one worker: under several workers the limit is approximate, and how far off
+is not measured.
+
+**Changing the rules (#744).** VPP answers `ok` to an attach on an interface
+that already has a classifier table and changes nothing (`in_out_acl.c`,
+`policer_classify.c`, v26.06). 0.162.6 trusted it: after a change the new rules
+did nothing, the withdrawn ones went on and the screen said `enforced`. The old
+chain now comes off before the new one goes on, so between two API messages
+that interface enforces no classifier rule. Tables are deleted with a mask of
+`match_n_vectors` vectors: without one VPP refuses the delete (-7) and the
+table stays, 1 MB each. `enforced` also asks which table the interface uses
+(`classify_table_by_interface`). For the policer there is no safe question:
+`policer_classify_dump` measures a vector from its middle and MUST NOT be sent,
+so its attachment rests on the answer to the removal, and on the policers' names
+to tell a restarted dataplane. None of these messages is `mp_safe`: each one
+stops the workers for as long as it takes, which is short and not measured.
+
+One interface has one input classifier. If `traffic-steering` holds it the rule
+stays `pending` and says so. On a sub-interface, a tunnel or a loopback these
+rules are refused: the bytes are not where the tables look. The ACL's rules are
+not affected by either.
 
 **This box's own addresses.** Until 0.162.6 a classifier rule had no protection
 for the box's own addresses: a rule whose destination was one of them dropped

@@ -48,6 +48,34 @@ class FakeApi:
         self.attached, self.ifaces = {}, {"host-b-s": 1}
         self.policers, self.pnext, self.pattached = {}, 0, {}
 
+    def restart(self):
+        """VPP restarted: nothing held, and the indexes start again."""
+        self.tables, self.next = {}, 0
+        self.policers, self.pnext = {}, 0
+        self.attached, self.pattached = {}, {}
+
+    def set_table(self, where, args):
+        """
+        in_out_acl.c and policer_classify.c, 26.06: an unknown table is an
+        error; a removal must name the table that is there; and an ADD over a
+        table answers ok and changes nothing (#744).
+        """
+        sw, t = args["sw_if_index"], args["ip4_table_index"]
+        if t not in self.tables:
+            return Reply(False, reason="no such table")
+        if args["is_add"]:
+            where.setdefault(sw, t)
+        elif where.get(sw) != t:
+            return Reply(False, reason="no such entry")
+        else:
+            del where[sw]
+        return Reply()
+
+    def dangling(self):
+        """Interfaces left on a table that does not exist."""
+        return [sw for w in (self.attached, self.pattached)
+                for sw, t in w.items() if t not in self.tables]
+
     def interface_index(self, name):
         return self.ifaces.get(name)
 
@@ -67,7 +95,12 @@ class FakeApi:
                 self.next += 1
                 self.tables[self.next] = {"args": args, "sessions": []}
                 return Reply(fields={"new_table_index": self.next})
+            # classify_api.c looks at the mask's length before is_add.
+            if args["mask_len"] != args.get("match_n_vectors", 1) * 16:
+                return Reply(False, reason="invalid value")
             t = args["table_index"]
+            if t not in self.tables:
+                return Reply(False, reason="no such table")
             while t in self.tables:
                 nxt = self.tables.pop(t)["args"]["next_table_index"]
                 t = nxt if args["del_chain"] else None
@@ -79,6 +112,9 @@ class FakeApi:
                 return Reply(False, reason="invalid value")
             t["sessions"].append(args["match"])
             return Reply()
+        if message == "classify_table_by_interface":
+            return Reply(fields={"ip4_table_id":
+                                 self.attached.get(args["sw_if_index"], c.NOT_SET)})
         if message == "policer_add":
             self.pnext += 1
             self.policers[self.pnext] = args["name"]
@@ -87,17 +123,9 @@ class FakeApi:
             return Reply() if self.policers.pop(args["policer_index"], None) \
                 else Reply(False, reason="no policer")
         if message == "policer_classify_set_interface":
-            if args["is_add"]:
-                self.pattached[args["sw_if_index"]] = args["ip4_table_index"]
-            else:
-                self.pattached.pop(args["sw_if_index"], None)
-            return Reply()
+            return self.set_table(self.pattached, args)
         if message == "input_acl_set_interface":
-            if args["is_add"]:
-                self.attached[args["sw_if_index"]] = args["ip4_table_index"]
-            else:
-                self.attached.pop(args["sw_if_index"], None)
-            return Reply()
+            return self.set_table(self.attached, args)
         return Reply(False, reason="unknown")
 
 
@@ -179,17 +207,41 @@ def main():
     bad = FakeApi(refuse="classify_add_del_session")
     check("a refused session removes the tables it made",
           c.build(bad, found)[0] is None and not bad.tables)
-    ok, why = c.attach(api, [1], head)
-    check("attach puts the head on the interface", ok and api.attached == {1: head})
-    h2, t2, _ = c.build(api, found[:2])
-    ok, why = c.attach(api, [1], h2, head)
-    check("attach swaps in the new chain and deletes the old one",
-          ok and api.attached == {1: h2} and head not in api.tables)
-    check("detach takes it off and deletes the chain",
-          c.detach(api, [1], h2) and not api.attached and not api.tables)
+    ok, why = c.swap(api, head, [1], None, [])
+    check("swap puts the head on the interface",
+          ok and api.attached == {1: head} and c.attached(api, 1) == head, why)
+    h2, _t2, _ = c.build(api, found[:2])
+    ok, why = c.swap(api, h2, [1], head, [1])
+    check("swap: the interface is on the NEW chain and the old one is deleted (#744)",
+          ok and api.attached == {1: h2} and head not in api.tables
+          and not api.dangling(), str((why, api.attached)))
+    other = FakeApi()
+    theirs, _t, _ = c.build(other, found[:2])
+    other.attached = {1: theirs}
+    mine, _t, _ = c.build(other, found[:2])
+    ok, why = c.swap(other, mine, [1], None, [])
+    check("_set: an add over a table answers ok and changes nothing",
+          c._set(other, c.INPUT_ACL, 1, mine, True).ok and other.attached == {1: theirs})
+    check("swap: another feature's table is refused, not replaced",
+          not ok and "another feature" in why and other.attached == {1: theirs}, why)
+    ok, why = c.swap(api, None, [], h2, [1])
+    check("swap to nothing takes it off and deletes the chain",
+          ok and not api.attached and not api.tables, why)
     check("release of nothing is fine", c.release(api, None))
-    ok, why = c.attach(FakeApi(refuse="input_acl_set_interface"), [1], 1)
-    check("a refused attach says so", not ok and "interface 1" in why)
+    bad = FakeApi()
+    hb, _t, _ = c.build(bad, found[:2])
+    bad.refuse = "input_acl_set_interface"
+    ok, why = c.swap(bad, hb, [1], None, [])
+    check("a refused swap says so", not ok and "interface 1" in why)
+    check("unique: the first of two sessions with one match is the one kept",
+          c.unique([("m", "v", 1, 2), ("m", "v", 3, 4), ("m", "w")])
+          == [("m", "v", 1, 2), ("m", "w", c.DROP, c.NOT_SET)])
+    o = FakeApi()
+    c.build(o, [c.item("ff" + "00" * 47, "01" + "00" * 47, 1),
+                c.item("f0" + "00" * 47, "10" + "00" * 47, 2),
+                c.item("ff" + "00" * 47, "02" + "00" * 47, 3)])
+    check("build: the order given is the order met, a mask may have two tables",
+          len(o.tables) == 3, str(len(o.tables)))
 
     print("the choice of engine")
     drop = [("drop", "")]
@@ -221,7 +273,7 @@ def main():
           st["applied"] and st["readback"] == 1 == st["wanted"] and api.attached == {1: st["head"]})
     again = f.classify_tick(api, sess, conf, st)
     check("the same sessions change nothing", again["head"] == st["head"])
-    api.tables.clear()
+    api.restart()
     healed = f.classify_tick(api, sess, conf, st)
     check("a restarted dataplane is rebuilt", healed["applied"] and healed["readback"] == 1)
     gone = f.classify_tick(api, [], conf, healed)
@@ -254,8 +306,8 @@ def main():
           and c.item("m", "v", 7)[2] == 7)
     api = FakeApi()
     head, tables, why = c.build(api, [c.item(ex[0][0], ex[0][1], c.PERMIT)])
-    ok, why = c.attach(api, [1], head, None, c.POLICER)
-    check("attach: the policer classifier carries it, the input ACL does not",
+    ok, why = c.swap(api, head, [1], None, [], c.POLICER)
+    check("swap: the policer classifier carries it, the input ACL does not",
           ok and api.pattached == {1: head} and api.attached == {}, why)
 
     print("what a rate or a marking is")
@@ -324,6 +376,76 @@ def main():
     st5 = f.police_tick(FakeApi(refuse="policer_add"), [rule], conf, {})
     check("police_tick: a refused policer is said and not applied",
           not st5["applied"] and "policer was refused" in st5["error"], str(st5))
+    print("rules that change, and a dataplane that restarts (#744)")
+    r2 = dict(rule, key="k2", value=2000, sessions=[(ex[0][0], "00" * 48)])
+    api = FakeApi()
+    a = f.police_tick(api, [rule], conf, {})
+    b = f.police_tick(api, [r2], conf, a)
+    check("police_tick: a changed rule moves the interface to the new chain",
+          b["applied"] and api.pattached == {1: b["head"]} and not api.dangling()
+          and sorted(api.policers.values()) == sorted(b["names"])
+          and len(api.tables) == len(b["tables"]), str((b, api.pattached)))
+    api.restart()
+    d = f.police_tick(api, [r2], conf, b)
+    check("police_tick: after a restart the new policers are not deleted as the old",
+          d["applied"] and d["readback_policers"] == d["wanted_policers"] == 2
+          and api.pattached == {1: d["head"]} and not api.dangling(), str(d))
+    e = f.police_tick(api, [r2], conf, d)
+    check("police_tick: and the next pass writes nothing", e["names"] == d["names"])
+    lost = f.police_tick(api, [r2], conf, {})
+    check("police_tick: a chain nobody recorded is said, not written over",
+          not lost["applied"] and "not recorded" in lost["error"]
+          and f.strays(api, []) == sorted(d["names"]) and f.strays(api, d["names"]) == [],
+          str(lost))
+    twin = dict(rule, key="k3", value=9)
+    t = f.police_tick(FakeApi(), [rule, twin], conf, {})
+    check("police_tick: two rules with one match settle, the first deciding",
+          t["applied"] and t["readback"] == t["wanted"], str(t))
+    its = f.police_items([rule, twin], [5, 6, 7])
+    check("police_items: own addresses unmetered first, then each rule its policer",
+          [x[2] for x in its] == [7, 5, 6], str(its))
+    two = [(ex[0][0], ex[0][1])]
+    three = [(ex[0][0], "00" * 48)]
+    api = FakeApi()
+    a = f.classify_tick(api, two, conf, {})
+    b = f.classify_tick(api, three, conf, a)
+    check("classify_tick: a changed rule moves the interface to the new chain",
+          b["applied"] and api.attached == {1: b["head"]} and not api.dangling(),
+          str((b, api.attached)))
+    api.attached = {}
+    g = f.classify_tick(api, three, conf, b)
+    check("classify_tick: an interface that lost its table is put back",
+          g["applied"] and api.attached == {1: g["head"]} and g["readback"] == 1, str(g))
+    api.restart()
+    theirs, _t, _ = c.build(api, two + three)
+    api.attached = {1: theirs}
+    h = f.classify_tick(api, three, conf, g)
+    check("classify_tick: after a restart, another feature's table is left alone",
+          not h["applied"] and h["readback"] == 0 and api.attached == {1: theirs}
+          and theirs in api.tables, str(h))
+    idx, why = f._indexes(FakeApi(), ["host-b-s", "eth9"])
+    check("_indexes: the interface the dataplane lacks is named",
+          idx == [1] and "eth9" in why)
+    check("_policer_names: None when the dataplane does not say",
+          f._policer_names(FakeApi()) == set())
+    check("no_frame: a port serves, a sub-interface and a tunnel do not",
+          f.no_frame(["ens1"]) == "" and "ens1.10" in f.no_frame(["ens1", "ens1.10"])
+          and "tun1" in f.no_frame(["tun1"]))
+    check("precedence: the longer prefix first, then the rule with one more field",
+          f.precedence({"to": "10.0.0.1/32"})
+          < f.precedence({"to": "10.0.0.0/24", "proto": "= 17 "})
+          < f.precedence({"to": "10.0.0.0/24"}) < f.precedence({"proto": "= 17 "}))
+    wide = {"peer": "p", "family": "ipv4", "dataplane": "enforceable", "text": "a",
+            "components": {"to": "10.20.0.0/24"}, "actions": [("rate", "1000")]}
+    narrow = dict(wide, text="b", components={"to": "10.20.0.9/32"})
+    pconf = {"peers": ["p"], "interfaces": ["host-b-s"], "maximum": 10}
+    got = f.plan([wide, narrow], pconf, [])[3]
+    check("plan: the policed rule with the longer destination is met first",
+          [g["key"] for g in got] == [f.key_of(narrow), f.key_of(wide)], str(got))
+    sub = f.plan([wide], dict(pconf, interfaces=["ens1.10"]), [])
+    check("plan: a policed rule on a sub-interface is refused by name",
+          sub[1][f.key_of(wide)][0] == "refused" and "ens1.10" in sub[1][f.key_of(wide)][1]
+          and not sub[3], str(sub[1]))
     api3 = FakeApi()
     check("policers_held: only the ones the dataplane holds, by name",
           f.policers_held(api3, []) == 0 and f.policers_held(api3, ["fs1-0"]) == 0)

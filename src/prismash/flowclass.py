@@ -20,7 +20,8 @@ A rule is a product: every alternative of every component, so a port that is
 "source or destination" and a fragment that is "any fragment" multiply.
 
 A VLAN tag moves the IP header four bytes further and nothing here knows it:
-an interface with one is not classified (the caller refuses it).
+flowspec.plan() refuses these rules when a listed interface is a sub-interface,
+a tunnel or a loopback.
 """
 import ipaddress
 
@@ -233,25 +234,38 @@ def item(mask, value, hit_next=DROP, opaque=NOT_SET):
     return (mask, value, hit_next, opaque)
 
 
+def unique(found):
+    """
+    `found` as item() tuples with a (mask, value) said twice kept once, the
+    first: VPP replaces a session added again, so the second would win there
+    and the read-back would never count what was sent.
+    """
+    out, seen = [], set()
+    for it in found:
+        full = it if len(it) > 2 else item(*it)
+        if full[:2] not in seen:
+            seen.add(full[:2])
+            out.append(tuple(full))
+    return out
+
+
 def build(api, found):
     """
-    The chain of tables that holds `found`: one table per distinct mask, in the
-    order the masks first appear (the first is the head, so an exempt session
-    listed first is looked up first), each missing into the next. `found` is a
-    list of (mask hex, value hex) for a drop or of item() tuples.
+    The chain of tables that holds `found`, looked up in the order given: a
+    table for each run of sessions with one mask, each missing into the next,
+    so an exempt session listed first is met first and, between policed rules,
+    the first that matches decides. `found` is a list of (mask hex, value hex)
+    for a drop or of item() tuples.
     (head table index, [indexes], "") or (None, [], why). Built from the last to
     the first so each table knows the one it misses into.
     """
-    order, want = [], {}
-    for it in found:
-        mask, value = it[0], it[1]
-        hit, opq = (it[2], it[3]) if len(it) > 2 else (DROP, NOT_SET)
-        if mask not in want:
-            want[mask] = []
-            order.append(mask)
-        want[mask].append((value, hit, opq))
+    runs = []
+    for mask, value, hit, opq in unique(found):
+        if not runs or runs[-1][0] != mask:
+            runs.append((mask, []))
+        runs[-1][1].append((value, hit, opq))
     tables, nxt, why = [], NOT_SET, ""
-    for mask in reversed(order):
+    for mask, held in reversed(runs):
         skip, match, raw = window(mask)
         r = api.call("classify_add_del_table", {
             "is_add": True, "del_chain": False, "table_index": NOT_SET,
@@ -264,7 +278,7 @@ def build(api, found):
             break
         nxt = r.fields.get("new_table_index")
         tables.append(nxt)
-        for value, hit, opq in want[mask]:
+        for value, hit, opq in held:
             key = key_for(value, skip, match)
             r = api.call("classify_add_del_session", {
                 "is_add": True, "table_index": nxt, "hit_next_index": hit,
@@ -282,40 +296,94 @@ def build(api, found):
 
 
 def release(api, head):
-    """Delete the chain that starts at `head`, sessions and all; True when it is gone."""
+    """
+    Delete the chain that starts at `head`, sessions and all; True when it is
+    gone. A mask of one vector goes with it although nothing reads it: VPP
+    checks its length against match_n_vectors before it looks at is_add, and
+    refused every delete sent without one (-7, "invalid value"; measured, #744),
+    which left a megabyte behind per table and per change of the rules.
+    """
     if head is None:
         return True
     return api.call("classify_add_del_table", {
         "is_add": False, "del_chain": True, "table_index": head,
-        "mask_len": 0, "mask": b""}).ok
+        "match_n_vectors": 1, "mask_len": VECTOR, "mask": bytes(VECTOR)}).ok
 
 
-def attach(api, indexes, head, old_head=None, message=INPUT_ACL):
+def attached(api, sw):
     """
-    `head` as the classifier of each interface (sw_if_index list), then the
-    previous chain deleted: the new chain is in place before the old one goes,
-    so a rule that did not change is never unenforced between the two.
-    `message` says which classifier: INPUT_ACL or POLICER.
-    (True, "") or (False, why).
+    The IPv4 table the input classifier of `sw` uses, None for none, or False
+    when the dataplane does not say. There is no such question for the policer
+    classifier: policer_classify_dump (VPP 26.06, classify_api.c) takes the
+    length of a vector from the middle of it, and MUST NOT be sent.
     """
-    for sw in indexes:
-        r = api.call(message, {
-            "sw_if_index": sw, "is_add": True, "ip4_table_index": head,
-            "ip6_table_index": NOT_SET, "l2_table_index": NOT_SET})
-        if not r.ok:
-            return False, f"interface {sw}: {r.reason}"
-    if old_head is not None and old_head != head:
-        release(api, old_head)
+    r = api.call("classify_table_by_interface", {"sw_if_index": sw})
+    if not r.ok:
+        return False
+    t = r.fields.get("ip4_table_id", NOT_SET)
+    return None if t in (None, NOT_SET, -1) else t
+
+
+def _set(api, message, sw, table, add):
+    return api.call(message, {
+        "sw_if_index": sw, "is_add": add, "ip4_table_index": table,
+        "ip6_table_index": NOT_SET, "l2_table_index": NOT_SET})
+
+
+def swap(api, new, want, old, held, message=INPUT_ACL):
+    """
+    The interfaces `want` (sw_if_index) on the chain `new` (None: on none), the
+    ones of `held` off the chain `old`, and `old` deleted once nothing uses it.
+    (True, "") or (False, why), and then what was there is put back.
+
+    THE OLD ONE COMES OFF FIRST (#744). VPP answers "ok" to an add on an
+    interface that has a table and changes nothing (in_out_acl.c and
+    policer_classify.c, 26.06: "Return ok on ADD operaton if feature is already
+    enabled"). Adding over it left the interface on the old chain: the new rules
+    did nothing, the withdrawn ones went on, and the screen said `enforced`
+    (lab/flowspec.sh). So an interface has no classifier
+    between two API messages, and a rule that did not change is not enforced
+    for that long.
+
+    `old` is None when the caller knows the dataplane does not hold it (a
+    restarted VPP): its indexes may be somebody else's by now. A table on the
+    interface that is not `old` is another feature's (traffic-steering uses the
+    same classifier) and is refused, not replaced.
+    """
+    off, on, stuck, why = [], [], [], ""
+    for sw in sorted(set(want) | set(held)):
+        cur = attached(api, sw) if message == INPUT_ACL else \
+            (old if sw in held else None)
+        if sw in want and cur is False:
+            why = f"interface {sw}: its classifier could not be read"
+        elif sw in want and cur is not None and cur != old:
+            why = f"interface {sw}: another feature holds its classifier"
+        if why:
+            break
+        if old is not None and cur == old:
+            r = _set(api, message, sw, old, False)
+            if r.ok:
+                off.append(sw)
+            elif sw in want:
+                why = f"interface {sw}: the old rules did not come off: {r.reason}"
+                break
+            else:                     # gone, or not said: keep the chain
+                stuck.append(sw)
+        if new is not None and sw in want:
+            r = _set(api, message, sw, new, True)
+            if not r.ok:
+                why = f"interface {sw}: {r.reason}"
+                break
+            on.append(sw)
+    if why:
+        for sw in on:
+            _set(api, message, sw, new, False)
+        for sw in off:
+            _set(api, message, sw, old, True)
+        return False, why
+    if old is not None and not stuck:
+        release(api, old)
     return True, ""
-
-
-def detach(api, indexes, head, message=INPUT_ACL):
-    """Take `head` off each interface and delete the chain."""
-    for sw in indexes:
-        api.call(message, {
-            "sw_if_index": sw, "is_add": False, "ip4_table_index": head,
-            "ip6_table_index": NOT_SET, "l2_table_index": NOT_SET})
-    return release(api, head)
 
 
 def count(api, tables):

@@ -378,6 +378,30 @@ expect_in "the victim can still reach the box's own address" "1" "$(ip netns exe
 expect_in "applied on the interface" "input acl" "$(vb show acl-plugin interface)"
 
 echo
+echo "=========== the peer changes its rules: the new ones act, the old ones stop ==========="
+# VPP answers "ok" to an attach on an interface that already has a classifier
+# and changes nothing (in_out_acl.c, policer_classify.c: "Return ok on ADD").
+tables() { vb show classify tables 2>&1 | grep -cE "^ +[0-9]+ +[0-9]+ "; }
+TABLES=$(tables)
+sed -i -e 's/packet-length >=1000/packet-length >=700/' \
+       -e 's/destination-port =5800/destination-port =5900/' \
+       -e '/route Q /d' /tmp/exa.conf
+kill -USR1 "$EXA"
+_n=0
+until hx -c "show flowspec" 2>/dev/null | grep -q "5900" || [ "$_n" -ge 40 ]; do sleep 1; _n=$((_n + 1)); done
+_n=0
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c ' enforced ')" -ge 10 ] || [ "$_n" -ge 30 ]; do sleep 2; _n=$((_n + 1)); done
+sleep 6
+hx -c "show flowspec" 2>&1 | grep -A1 "enforced\|pending" | head -40 | sed 's/^/  show: /'
+if [ "$MODE" != off ]; then
+  expect "the changed length rule drops 800 bytes" test "$(udp_got 5301 10.10.0.2 0 800)" -eq 0
+  passes "the withdrawn DSCP rule drops nothing" "$(udp_got 5301 10.10.0.2 0 64 184)"
+  expect_in "the marking moved to 5900" "46" "$(udp_dscp 5900)"
+  expect_not_in "and left 5800" "46" "$(udp_dscp 5800)"
+fi
+[ "$MODE" = off ] || expect "the previous tables are gone ($TABLES held before, $(tables) now)" test "$(tables)" -le "$TABLES"
+
+echo
 echo "=========== the peer goes away: the rules go with it ==========="
 kill "$EXA" 2>/dev/null; pkill exabgp 2>/dev/null
 _n=0
@@ -385,6 +409,7 @@ until [ "$(vb show acl-plugin acl | grep -c prisma-flowspec)" -eq 0 ] || [ "$_n"
 expect_not_in "the dataplane holds none of it" "prisma-flowspec" "$(vb show acl-plugin acl)"
 passes "A: udp dport 5300 passes again" "$(udp_got 5300)"
 passes "B: tcp dport 8080 passes again" "$(tcp_got 8080)"
+expect "no classifier table and no policer is left behind" test "$(tables)" -eq 0 -a "$(vb show policer | grep -c '"fs')" -eq 0
 dropped_gone=$(hx -c "show flowspec" 2>&1)
 expect_in "and says there is no rule" "no FlowSpec rule received" "$dropped_gone"
 kill "$WATCH" 2>/dev/null

@@ -20,6 +20,7 @@ peer (`peerId`) but not the actions. The components are the key between them.
 import ipaddress
 import json
 import os
+import re
 
 #: FRR's JSON key of each component -> the RFC's name for it.
 COMPONENTS = {"to": "destination prefix", "from": "source prefix",
@@ -432,6 +433,35 @@ def _own_inside(comps, mine):
     return exact, [a for a in v4 if a in net]
 
 
+def precedence(comps):
+    """
+    A sort key in the order of RFC 8955 section 5.1, for rules one packet can
+    match both of: component by component in type order, a rule that has it
+    before one that has not, and between two prefixes the longer first. Among
+    policed rules the first that matches decides, so the order is the meaning.
+    """
+    out = []
+    for key in COMPONENTS:
+        if key not in comps:
+            out.append((1, 0))
+        elif key in ("to", "from"):
+            n = _prefix(comps[key], False) or _prefix(comps[key], True)
+            out.append((0, -ipaddress.ip_network(n).prefixlen if n else 0))
+        else:
+            out.append((0, 0))
+    return out
+
+
+def no_frame(interfaces):
+    """Why the classifiers cannot serve one of `interfaces`, "" when they can."""
+    import steering
+    for name in sorted(interfaces):
+        if steering.interface_kind_error(None, name):
+            return (f"{name} is not a plain Ethernet port, and this match or "
+                    "action needs one")
+    return ""
+
+
 def plan(found, conf, local=()):
     """
     (entries, verdicts, sessions, police): the ACL's deny entries; the input
@@ -452,6 +482,7 @@ def plan(found, conf, local=()):
     mine = [ipaddress.ip_address(a) for a in local]
     taken = 0
     drops, exempt_cls, exempt_pol = [], set(), set()
+    frameless = no_frame(conf["interfaces"])
     for r in found:
         k = key_of(r)
         if r["peer"] not in conf["peers"]:
@@ -465,6 +496,9 @@ def plan(found, conf, local=()):
             continue
         engine, got, _ = route(r["components"], r["actions"], r["family"])
         if engine in ("classify", "police"):
+            if frameless:
+                verdicts[k] = ("refused", frameless)
+                continue
             exact, inside = _own_inside(r["components"], mine)
             if exact:
                 verdicts[k] = ("refused", f"its destination is this box's own "
@@ -473,11 +507,12 @@ def plan(found, conf, local=()):
             taken += 1
             verdicts[k] = ("enforced", engine)
             if engine == "classify":
-                drops += [x for x in got if x not in drops]
+                drops += got
                 exempt_cls.update(str(a) for a in inside)
             else:
                 police.append({"key": k, "kind": got["kind"],
-                               "value": got["value"], "sessions": got["sessions"]})
+                               "value": got["value"], "sessions": got["sessions"],
+                               "order": precedence(r["components"])})
                 exempt_pol.update(str(a) for a in inside)
             continue
         own = None
@@ -515,7 +550,9 @@ def plan(found, conf, local=()):
     entries = exempt + entries
     permits = [flowclass.item(m, v, flowclass.PERMIT)
                for m, v in flowclass.exempt(sorted(exempt_cls))]
-    sessions = permits + drops
+    # Between drops the order means nothing, so the ones of a mask share a table.
+    sessions = flowclass.unique(permits + sorted(drops))
+    police.sort(key=lambda p: (p.pop("order"), p["key"]))
     for pol in police:
         pol["exempt"] = sorted(exempt_pol)
     return entries, verdicts, sessions, police
@@ -840,34 +877,49 @@ def classify_tick(api, sessions, conf, last):
     dataplane reads back, and why not.
     """
     import flowclass
-    idx = sorted({api.interface_index(i) for i in conf["interfaces"]} - {None})
+    idx, gone = _indexes(api, conf["interfaces"])
     sig = signature([list(x) for x in sessions], conf["interfaces"])
     head, tables = last.get("head"), last.get("tables") or []
+    was = last.get("interfaces") or []
     held = flowclass.count(api, tables) if tables else 0
-    if sig == last.get("signature") and last.get("applied") \
-            and held == len(sessions) and idx == last.get("interfaces"):
+    if not sessions and not tables:
+        return {"signature": sig, "head": None, "tables": [], "interfaces": idx,
+                "wanted": 0, "readback": 0, "applied": True, "error": ""}
+    # Ours only while the dataplane still holds what was written: after a
+    # restart of VPP these numbers are free, or another feature's.
+    alive = bool(tables) and held == last.get("held", last.get("wanted"))
+    if sig == last.get("signature") and last.get("applied") and alive \
+            and held == len(sessions) and idx == was \
+            and all(flowclass.attached(api, sw) == head for sw in idx):
         return dict(last, readback=held)
-    err = ""
-    if not sessions or not idx:
-        flowclass.detach(api, last.get("interfaces") or [], head)
-        head, tables = None, []
-    else:
+    old, err, new, made = (head if alive else None), gone, None, []
+    if not err and sessions:
         new, made, err = flowclass.build(api, sessions)
-        if not err:
-            ok, err = flowclass.attach(api, idx, new, head)
-            if ok:
-                for sw in set(last.get("interfaces") or []) - set(idx):
-                    api.call("input_acl_set_interface", {
-                        "sw_if_index": sw, "is_add": False,
-                        "ip4_table_index": head if head is not None else 0xFFFFFFFF,
-                        "ip6_table_index": 0xFFFFFFFF, "l2_table_index": 0xFFFFFFFF})
-                head, tables = new, made
-            else:
-                flowclass.release(api, new)
-    return {"signature": sig, "head": head, "tables": tables, "interfaces": idx,
-            "wanted": len(sessions),
-            "readback": flowclass.count(api, tables) if tables else 0,
-            "applied": not err, "error": err}
+    if not err:
+        ok, err = flowclass.swap(api, new, idx if sessions else [], old, was)
+        if not ok:
+            flowclass.release(api, new)
+    if not err:
+        head, tables, was = new, made, idx
+    elif not alive:
+        head, tables, was = None, [], []
+    held = flowclass.count(api, tables) if tables else 0
+    on = all(flowclass.attached(api, sw) == head for sw in was) if tables else True
+    return {"signature": sig, "head": head, "tables": tables, "interfaces": was,
+            "wanted": len(sessions), "held": held,
+            "readback": held if on else 0, "applied": not err, "error": err}
+
+
+def _indexes(api, names):
+    """([sw_if_index of each name], "") or ([...], which one the dataplane lacks)."""
+    out, why = [], ""
+    for n in sorted(names):
+        i = api.interface_index(n)
+        if i is None:
+            why = why or f"interface {n}: the dataplane has none"
+        else:
+            out.append(i)
+    return sorted(out), why
 
 
 def police_config(kind, value):
@@ -912,100 +964,117 @@ def police_tick(api, police, conf, last):
     classifier chain whose sessions name them (the session's hit_next_index is
     the policer's index), the chain on each listed interface through the policer
     classifier, and an unmetered policer first for this box's own addresses
-    inside an attacked prefix. Built beside the old and swapped in; the old
-    chain and its policers go after. State, like the others: what was meant,
+    inside an attacked prefix. The rules are met in the order of RFC 8955
+    section 5.1 and the first that matches decides. Built beside the old and
+    swapped in (flowclass.swap); the old chain and its policers go after. State, like the others: what was meant,
     what the dataplane reads back, and why not:
 
         {"signature", "head", "tables", "interfaces", "policers" [index],
          "names" [name], "gen", "wanted" (sessions), "wanted_policers",
          "readback", "readback_policers", "applied", "error"}
 
-    A policer is read back BY NAME: policer_details carries no index.
+    A policer is read back BY NAME: policer_details carries no index. The names
+    also say whether the dataplane is the one that was written: a restarted VPP
+    holds none of them, and the indexes in `last` are then not ours to delete
+    (they are the ones just made). A name of ours that `last` does not list is a
+    chain nobody recorded, still on the interface: said, and not written over,
+    because an add there would answer "ok" and do nothing.
     """
     import flowclass
-    idx = sorted({api.interface_index(i) for i in conf["interfaces"]} - {None})
+    idx, gone = _indexes(api, conf["interfaces"])
     sig = signature([[p["key"], p["kind"], p["value"], p["sessions"], p["exempt"]]
                      for p in police], conf["interfaces"])
     head, tables = last.get("head"), last.get("tables") or []
-    held = last.get("policers") or []
-    held_names = last.get("names") or []
-    want = sum(len(p["sessions"]) for p in police) \
-        + (len(police[0]["exempt"]) if police else 0)
-    if not police and not tables and not held and not head:
-        # Nothing wanted and nothing held: no message at all, every tick.
-        return dict(last, signature=sig, head=None, tables=[], policers=[],
-                    names=[], interfaces=idx, wanted=0, wanted_policers=0,
-                    readback=0, readback_policers=0, applied=True, error="")
-    if sig == last.get("signature") and last.get("applied") and tables \
-            and flowclass.count(api, tables) == want \
-            and policers_held(api, held_names) == len(held_names) \
-            and idx == last.get("interfaces"):
-        return dict(last, readback=want, readback_policers=len(held_names))
-    gen = int(last.get("gen") or 0)
-    made, err = [], ""
-    new_head, new_tables = None, []
-    if police and idx:
+    held, names = last.get("policers") or [], last.get("names") or []
+    was, gen = last.get("interfaces") or [], int(last.get("gen") or 0)
+    empty = {"signature": sig, "head": None, "tables": [], "interfaces": [],
+             "policers": [], "names": [], "gen": gen, "wanted": 0,
+             "wanted_policers": 0, "readback": 0, "readback_policers": 0,
+             "applied": True, "error": ""}
+    if not police and not names:
+        return empty       # nothing wanted, nothing held: no message at all
+    want = len(flowclass.unique(police_items(police, range(len(police) + 1)))) \
+        if police else 0
+    alive = bool(names) and policers_held(api, names) == len(names)
+    if sig == last.get("signature") and last.get("applied") and alive \
+            and flowclass.count(api, tables) == want and idx == was:
+        return dict(last, readback=want, readback_policers=len(names))
+    if not alive:
+        head, tables, held, names, was = None, [], [], [], []
+    err, made, fresh, new, new_tables = gone, [], [], None, []
+    stray = strays(api, names)
+    if stray and not err:
+        err = f"policer {stray[0]} is held and not recorded: restart the dataplane"
+    if police and not err:
         gen += 1
-        names = []
-        for n, p in enumerate(police):
-            names.append((f"fs{gen}-{n}", police_config(p["kind"], p["value"]), p))
-        names.append((f"fs{gen}-x", police_config("unmetered", 0), None))
-        for name, cfg, _ in names:
+        fresh = [f"fs{gen}-{n}" for n in range(len(police))] + [f"fs{gen}-x"]
+        confs = [police_config(p["kind"], p["value"]) for p in police] \
+            + [police_config("unmetered", 0)]
+        for name, cfg in zip(fresh, confs):
             r = api.call("policer_add", {"name": name, "infos": cfg})
             if not r.ok:
                 err = f"a policer was refused: {r.reason}"
                 break
             made.append(r.fields.get("policer_index"))
         if not err:
-            unmetered = made[-1]
-            items = [flowclass.item(m, v, unmetered)
-                     for m, v in flowclass.exempt(police[0]["exempt"])]
-            for (name, cfg, p), pidx in zip(names, made):
-                if p is not None:
-                    items += [flowclass.item(m, v, pidx)
-                              for m, v in p["sessions"]]
-            new_head, new_tables, err = flowclass.build(api, items)
-        if not err:
-            ok, err = flowclass.attach(api, idx, new_head, head,
-                                       flowclass.POLICER)
-        if err:
-            flowclass.release(api, new_head)
-            _policers_del(api, made)
-            return {"signature": sig, "head": head, "tables": tables,
-                    "interfaces": last.get("interfaces") or [], "policers": held,
-                    "names": held_names, "gen": gen, "wanted": want,
-                    "wanted_policers": len(police) + 1, "readback": 0,
-                    "readback_policers": policers_held(api, held_names),
-                    "applied": False, "error": err}
-        for sw in set(last.get("interfaces") or []) - set(idx):
-            api.call(flowclass.POLICER, {
-                "sw_if_index": sw, "is_add": False,
-                "ip4_table_index": head if head is not None else flowclass.NOT_SET,
-                "ip6_table_index": flowclass.NOT_SET,
-                "l2_table_index": flowclass.NOT_SET})
-        _policers_del(api, held)
-        head, tables, held = new_head, new_tables, made
-        held_names = [n for n, _, _ in names]
-    else:
-        flowclass.detach(api, last.get("interfaces") or [], head, flowclass.POLICER)
-        _policers_del(api, held)
-        head, tables, held, held_names = None, [], [], []
-    return {"signature": sig, "head": head, "tables": tables, "interfaces": idx,
-            "policers": held, "names": held_names, "gen": gen,
-            "wanted": want if held else 0, "wanted_policers": len(held),
-            "readback": flowclass.count(api, tables) if tables else 0,
-            "readback_policers": policers_held(api, held_names),
-            "applied": True, "error": ""}
+            new, new_tables, err = flowclass.build(api, police_items(police, made))
+    if not err:
+        ok, err = flowclass.swap(api, new, idx if police else [], head, was,
+                                 flowclass.POLICER)
+        if not ok:
+            flowclass.release(api, new)
+    if err:
+        _policers_del(api, made)
+        return dict(empty, head=head, tables=tables, interfaces=was,
+                    policers=held, names=names, gen=gen, wanted=want,
+                    wanted_policers=len(police) + 1 if police else 0,
+                    readback_policers=policers_held(api, names),
+                    applied=False, error=err)
+    _policers_del(api, held)
+    if not police:
+        return dict(empty, gen=gen)
+    return dict(empty, head=new, tables=new_tables, interfaces=idx,
+                policers=made, names=fresh, gen=gen, wanted=want,
+                wanted_policers=len(made),
+                readback=flowclass.count(api, new_tables),
+                readback_policers=policers_held(api, fresh))
+
+
+def police_items(police, indexes):
+    """
+    The sessions of the policer chain, in the order they are met: this box's own
+    addresses to the unmetered policer (the last of `indexes`), then each rule's
+    to its own. The policer is the session's hit_next_index.
+    """
+    import flowclass
+    indexes = list(indexes)
+    out = [flowclass.item(m, v, indexes[-1])
+           for m, v in flowclass.exempt(police[0]["exempt"])]
+    for p, i in zip(police, indexes):
+        out += [flowclass.item(m, v, i) for m, v in p["sessions"]]
+    return out
+
+
+def _policer_names(api):
+    """The names of every policer in the dataplane, or None when it does not say."""
+    r = api.dump("policer_dump", {"match_name_valid": False, "match_name": ""})
+    if not r.ok:
+        return None
+    return {str(row.get("name", "")).rstrip("\x00")
+            for row in (r.fields or {}).get("rows", [])}
+
+
+def strays(api, names):
+    """The policers named as this file names them that `names` does not list."""
+    return sorted(n for n in _policer_names(api) or ()
+                  if re.match(r"^fs\d+-(\d+|x)$", n) and n not in names)
 
 
 def policers_held(api, names):
     """How many of the policers called `names` the dataplane still holds, read back."""
     if not names:
         return 0
-    r = api.dump("policer_dump", {"match_name_valid": False, "match_name": ""})
-    if not r.ok:
-        return 0
-    have = {str(row.get("name", "")).rstrip("\x00") for row in (r.fields or {}).get("rows", [])}
+    have = _policer_names(api) or set()
     return len([n for n in names if n in have])
 
 
