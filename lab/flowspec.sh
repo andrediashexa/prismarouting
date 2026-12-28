@@ -1,0 +1,334 @@
+#!/bin/sh
+# OFF-RED-AT-LEAST: 6
+# BGP FlowSpec enforced in the dataplane (#730, stage 2): a peer announces
+# rules, the box drops the matching traffic and only that.
+#
+#   sh tools/lab.sh flowspec        -> LAB PASSED
+#   sh tools/lab.sh flowspec off    -> LAB FAILED: no `flowspec peer`
+#
+#   netns b     the Prisma box: VPP, FRR (zebra mgmtd staticd bgpd), the
+#               host's watcher (`prismash --watch-events`)
+#     host-b-s  10.10.0.1/24 <-> ns src  10.10.0.2 (and .99)    the attacker
+#     host-b-d  10.20.0.1/24 <-> ns dst  10.20.0.2              the victim
+#     b-c       10.0.0.1/24, a kernel veth to ns peer 10.0.0.2, where ExaBGP
+#               announces the rules (not VPP's: BGP is the box's own)
+#
+#   A udp dport 5300  B tcp dport 8080  C udp port 5400 (source or destination)
+#   D source 10.10.0.99  E icmp type 8   -> dropped, and nothing else
+#   F rate-limit 9600  H two port operands -> refused by name, traffic passes
+#   G destination = the box's own address  -> refused, never installed
+#
+# What is asserted is TRAFFIC, not the table: a datagram, a SYN and an echo
+# sent from the attacker, counted at the victim, before the peer is accepted
+# (everything passes), after it (the rules' traffic does not and the near
+# misses do), and after the peer goes away (everything passes again).
+MODE=${1:-on}
+set -u
+. /src/lab/lib.sh
+. /src/lab/verdict.sh
+mkdir -p /run/vpp /vpp_plugins /etc/prisma-routing
+(cd /src/.build-vpp && ninja >/dev/null 2>&1) || {
+  mkdir -p /src/.build-vpp && cd /src/.build-vpp && cmake -G Ninja /src >/dev/null && ninja >/dev/null
+}
+cd /src
+use_binary_api
+python3 -m pip install --break-system-packages -q exabgp >/dev/null 2>&1
+which exabgp >/dev/null || { echo "exabgp is not installable here"; exit 1; }
+
+startup_for() {
+  mkdir -p "/run/vpp/$1"
+  sed -e "s#cli-listen /run/vpp/cli.sock#runtime-dir /run/vpp/$1\n  cli-listen /run/vpp/$1/cli.sock#" \
+      -e "s#^api-segment {#api-segment {\n  prefix hx$1#" \
+      "$(startup_conf lcp)" > "/tmp/startup-$1.conf"
+  printf 'socksvr { socket-name /run/vpp/%s/api.sock }\n' "$1" >> "/tmp/startup-$1.conf"
+  printf 'statseg { socket-name /run/vpp/%s/stats.sock }\n' "$1" >> "/tmp/startup-$1.conf"
+  echo "/tmp/startup-$1.conf"
+}
+vb() { vppctl -s /run/vpp/b/cli.sock "$@" | tr -d '\r'; }
+start_vpp() {
+  _conf=$(startup_for b)
+  ip netns exec b vpp -c "$_conf" > /tmp/vpp-b.log 2>&1 &
+  echo $! > /run/vpp/b/vpp.pid
+  _n=0
+  until vppctl -s /run/vpp/b/cli.sock show version >/dev/null 2>&1 \
+        || [ "$_n" -ge 30 ]; do sleep 1; _n=$((_n + 1)); done
+  vppctl -s /run/vpp/b/cli.sock show version >/dev/null 2>&1 || {
+    echo "VPP did not start"; tail -20 /tmp/vpp-b.log; exit 1; }
+  vb create host-interface name b-s hw-addr 02:00:00:00:0b:01 >/dev/null
+  vb create host-interface name b-d hw-addr 02:00:00:00:0b:02 >/dev/null
+  vb set interface state host-b-s up
+  vb set interface state host-b-d up
+}
+FRR_DAEMONS="zebra mgmtd staticd bgpd"
+start_frr_box() {
+  _ns=b
+  mkdir -p "/etc/frr/$_ns" "/var/run/frr/$_ns"
+  : > "/etc/frr/$_ns/vtysh.conf"
+  for _d in $FRR_DAEMONS; do
+    [ -f "/etc/frr/$_ns/$_d.conf" ] || printf 'hostname %s\n' "$_ns" > "/etc/frr/$_ns/$_d.conf"
+  done
+  chown -R frr:frr "/etc/frr/$_ns" "/var/run/frr/$_ns"
+  for _d in $FRR_DAEMONS; do
+    case $_d in
+      mgmtd|staticd) ip netns exec "$_ns" "/usr/lib/frr/$_d" -d -N "$_ns" -A 127.0.0.1 2>/dev/null ;;
+      *) ip netns exec "$_ns" "/usr/lib/frr/$_d" -d -N "$_ns" -A 127.0.0.1 \
+           -f "/etc/frr/$_ns/$_d.conf" 2>/dev/null ;;
+    esac
+  done
+  _n=0
+  until [ -S "/var/run/frr/$_ns/zebra.vty" ] || [ "$_n" -ge 10 ]; do sleep 1; _n=$((_n + 1)); done
+  _n=0
+  until [ -S "/var/run/frr/$_ns/mgmtd_fe.sock" ] || [ "$_n" -ge 10 ]; do sleep 1; _n=$((_n + 1)); done
+}
+cat > /usr/local/bin/vppctl-b <<'XEOF'
+#!/bin/sh
+exec vppctl -s /run/vpp/b/cli.sock "$@"
+XEOF
+cat > /usr/local/bin/vat2-b <<'XEOF'
+#!/bin/sh
+exec vat2 -s hxb "$@"
+XEOF
+cat > /usr/local/bin/vtysh-b <<'XEOF'
+#!/bin/sh
+exec vtysh -N b "$@"
+XEOF
+cat > /usr/local/bin/frr-reload-b.py <<'XEOF'
+import runpy, sys
+sys.argv = ["/usr/lib/frr/frr-reload.py", "--pathspace", "b"] + sys.argv[1:]
+runpy.run_path("/usr/lib/frr/frr-reload.py", run_name="__main__")
+XEOF
+chmod +x /usr/local/bin/vppctl-b /usr/local/bin/vat2-b /usr/local/bin/vtysh-b
+E=/etc/prisma-routing/b
+R=/run/prisma-routing/b
+mkdir -p "$E/rollback" "$R" /var/log/prisma-routing/b
+BOXENV="VPPCTL=/usr/local/bin/vppctl-b VAT2=/usr/local/bin/vat2-b
+ PRISMA_API_SEGMENT=/dev/shm/hxb-global_vm PRISMA_API_SOCKET=/run/vpp/b/api.sock
+ VTYSH=/usr/local/bin/vtysh-b FRR_RELOAD=/usr/local/bin/frr-reload-b.py
+ PRISMA_CONFIG=$E/prisma-routing.conf PRISMA_ROLLBACK=$E/rollback
+ PRISMA_CONFIRM=$E/confirm-pending PRISMA_CONFIG_STATE=$E/config-state
+ PRISMA_STATIC_DESC=$E/static-route-descriptions
+ PRISMA_LIST_DESC=$E/prefix-list-descriptions
+ PRISMA_PEER_CONFIG=$E/peer.conf PRISMA_POLICY_PATH=$E/policy-options
+ PRISMA_CONFIG_PENDING=$R/config-pending.json
+ PRISMA_FLOWSPEC_CONFIG=$E/flowspec.json PRISMA_FLOWSPEC_STATE=$R/flowspec.json
+ PRISMA_EVENTS_DIR=/var/log/prisma-routing/b
+ PRISMA_EVENTS=/var/log/prisma-routing/b/events.log
+ PRISMA_DOORS=$R/no-doors.sock"
+# shellcheck disable=SC2086
+hx() { ip netns exec b env $BOXENV python3 /src/src/prismash/prismash.py "$@"; }
+type_at() {
+  _args=$(mktemp)
+  { echo configure; cat "$1"; echo "commit check"; echo commit; } > "$_args"
+  python3 - "$_args" <<'PY' > "$_args.sh"
+import shlex, sys
+lines = [l.rstrip("\n") for l in open(sys.argv[1]) if l.strip()]
+print("hx " + " ".join("-c " + shlex.quote(l) for l in lines))
+PY
+  . "$_args.sh" 2>&1
+  rm -f "$_args" "$_args.sh"
+}
+typed() { _f=$(mktemp); printf '%s\n' "$@" > "$_f"; type_at "$_f"; rm -f "$_f"; }
+
+# ------------------------------------------------------------ the wires
+for x in b src dst peer; do ip netns add "$x"; ip netns exec "$x" ip link set lo up; done
+mkveth() {  # <box side> <other ns> <other side>
+  ip link add "$1" type veth peer name "$3"
+  ip link set "$1" netns b; ip link set "$3" netns "$2"
+  ip netns exec b ip link set "$1" up
+  ip netns exec "$2" ip link set "$3" up
+}
+mkveth b-s src s-b
+mkveth b-d dst d-b
+mkveth b-c peer c-b
+ip netns exec src ip addr add 10.10.0.2/24 dev s-b
+ip netns exec src ip addr add 10.10.0.99/24 dev s-b
+ip netns exec src ip route add default via 10.10.0.1
+ip netns exec dst ip addr add 10.20.0.2/24 dev d-b
+ip netns exec dst ip route add default via 10.20.0.1
+ip netns exec b ip addr add 10.0.0.1/24 dev b-c
+ip netns exec peer ip addr add 10.0.0.2/24 dev c-b
+# Checksums a veth leaves to an offload that never runs (lab/sdwan-steer.sh).
+for pair in "src s-b" "dst d-b" "b b-s" "b b-d"; do
+  set -- $pair
+  ip netns exec "$1" python3 - "$2" <<'PY'
+import array, fcntl, socket, struct, sys
+ev = array.array("I", [0x17, 0])
+fcntl.ioctl(socket.socket(), 0x8946,
+            struct.pack("16sP", sys.argv[1].encode(), ev.buffer_info()[0]))
+PY
+done
+start_vpp
+start_frr_box
+# The VTY gives each interface a pair in the host, and the pair answers ARP
+# with a MAC of its own, which VPP then drops ("l3 mac mismatch": measured in
+# a first run of this lab, every frame the attacker sent). A permanent entry
+# aimed at the interface's own MAC is what a router's neighbour would learn.
+ip netns exec src ip neigh replace 10.10.0.1 lladdr 02:00:00:00:0b:01 dev s-b nud permanent
+ip netns exec dst ip neigh replace 10.20.0.1 lladdr 02:00:00:00:0b:02 dev d-b nud permanent
+echo "  VPP $(dpkg-query -W -f='${Version}' vpp), FRR $(dpkg-query -W -f='${Version}' frr)"
+
+# ------------------------------------------------------------ the probes
+cat > /tmp/udprecv.py <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("10.20.0.2", int(sys.argv[1]))); s.settimeout(2.5)
+n = 0
+try:
+    while True:
+        s.recv(2000); n += 1
+except OSError:
+    pass
+print(n)
+PY
+cat > /tmp/udpsend.py <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+src, sport = sys.argv[2], int(sys.argv[3])
+s.bind((src, sport))
+for _ in range(5):
+    s.sendto(b"x" * 64, ("10.20.0.2", int(sys.argv[1]))); time.sleep(0.1)
+PY
+cat > /tmp/tcpserve.py <<'PY'
+import socket, threading
+def serve(p):
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("10.20.0.2", p)); s.listen(8)
+    while True:
+        c, _ = s.accept(); c.close()
+for p in (8080, 8081, 5300):
+    threading.Thread(target=serve, args=(p,), daemon=True).start()
+threading.Event().wait()
+PY
+cat > /tmp/tcpconn.py <<'PY'
+import socket, sys
+s = socket.socket(); s.settimeout(2.5)
+try:
+    s.bind((sys.argv[2], 0)); s.connect(("10.20.0.2", int(sys.argv[1]))); print(1)
+except OSError:
+    print(0)
+PY
+ip netns exec dst python3 /tmp/tcpserve.py > /dev/null 2>&1 &
+udp_got() {  # <dport> [source address] [source port]: datagrams the victim got of 5
+  ip netns exec dst python3 /tmp/udprecv.py "$1" > /tmp/udp.out 2>&1 &
+  _r=$!; sleep 0.5
+  ip netns exec src python3 /tmp/udpsend.py "$1" "${2:-10.10.0.2}" "${3:-0}"
+  wait $_r; cat /tmp/udp.out
+}
+tcp_got() { ip netns exec src python3 /tmp/tcpconn.py "$1" "${2:-10.10.0.2}"; }
+ping_got() {
+  ip netns exec src ping -c 3 -W 1 -I "${1:-10.10.0.2}" 10.20.0.2 2>/dev/null \
+    | awk '/packets transmitted/ {print $4}'
+}
+passes() { expect "$1" test "$2" -ge 1; }
+dropped() { expect "$1" test "$2" -eq 0; }
+all_probes() {  # <phase>: the near misses pass; the rules' traffic does what $2 says
+  _want=$1
+  _chk=passes; [ "$_want" = drop ] && _chk=dropped
+  $_chk "A: udp dport 5300" "$(udp_got 5300)"
+  passes "A near miss: udp dport 5301" "$(udp_got 5301)"
+  passes "A near miss: tcp dport 5300 (A is udp)" "$(tcp_got 5300)"
+  $_chk "B: tcp dport 8080" "$(tcp_got 8080)"
+  passes "B near miss: tcp dport 8081" "$(tcp_got 8081)"
+  $_chk "C: udp to port 5400" "$(udp_got 5400)"
+  $_chk "C: udp from source port 5400" "$(udp_got 5499 10.10.0.2 5400)"
+  passes "C near miss: udp 5401" "$(udp_got 5401)"
+  $_chk "D: source 10.10.0.99" "$(udp_got 5301 10.10.0.99)"
+  passes "D near miss: source 10.10.0.2" "$(udp_got 5301 10.10.0.2)"
+  $_chk "E: icmp echo" "$(ping_got)"
+  passes "F (rate limit, refused): udp 5500 still passes" "$(udp_got 5500)"
+  passes "H (two operands, refused): udp 5600 still passes" "$(udp_got 5600)"
+}
+
+# ------------------------------------------------------------ the VTY
+cat > /tmp/cfg-b <<'XEOF'
+interface host-b-s
+ipv4 address 10.10.0.1/24
+exit
+interface host-b-d
+ipv4 address 10.20.0.1/24
+exit
+router bgp 65001
+bgp router-id 10.0.0.1
+no bgp ebgp-requires-policy
+no bgp default ipv4-unicast
+neighbor 10.0.0.2 remote-as 65002
+address-family ipv4 flowspec
+neighbor 10.0.0.2 activate
+exit
+exit
+XEOF
+echo
+echo "=========== the configuration, typed at the VTY ($MODE) ==========="
+CFG=$(type_at /tmp/cfg-b)
+printf '%s\n' "$CFG" | tail -4 | sed 's/^/  b: /'
+expect_in "the box commits it" "commit complete" "$CFG"
+# the box's pass over the frames needs the pairs up
+sleep 2
+cat > /tmp/exa.conf <<'XEOF'
+neighbor 10.0.0.1 {
+    router-id 10.0.0.2; local-address 10.0.0.2; local-as 65002; peer-as 65001;
+    family { ipv4 flow; }
+    flow {
+        route A { match { destination 10.20.0.0/24; protocol udp; destination-port =5300; } then { discard; } }
+        route B { match { destination 10.20.0.0/24; protocol tcp; destination-port =8080; } then { discard; } }
+        route C { match { destination 10.20.0.0/24; protocol udp; port =5400; } then { discard; } }
+        route D { match { destination 10.20.0.0/24; source 10.10.0.99/32; } then { discard; } }
+        route E { match { destination 10.20.0.0/24; protocol icmp; icmp-type =8; } then { discard; } }
+        route F { match { destination 10.20.0.0/24; protocol udp; destination-port =5500; } then { rate-limit 9600; } }
+        route G { match { destination 10.0.0.1/32; } then { discard; } }
+        route H { match { destination 10.20.0.0/24; protocol udp; destination-port [ =5600 =5601 ]; } then { discard; } }
+    }
+}
+XEOF
+ip netns exec peer env exabgp.daemon.daemonize=false exabgp.log.destination=/tmp/exabgp.log \
+  exabgp /tmp/exa.conf > /tmp/exa.out 2>&1 &
+EXA=$!
+_n=0
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.0.0.2')" -ge 8 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
+SHOW=$(hx -c "show flowspec" 2>&1)
+printf '%s\n' "$SHOW" | head -30 | sed 's/^/  show: /'
+expect_in "bgpd holds the eight rules" "10.0.0.2" "$SHOW"
+
+echo
+echo "=========== before the peer is accepted: nothing is dropped ==========="
+all_probes pass
+expect_in "the screen says none is enforced" "none of these is enforced" "$SHOW"
+
+echo
+echo "=========== the peer accepted ==========="
+if [ "$MODE" != off ]; then
+  OUT=$(typed "flowspec interface host-b-s" "flowspec peer 10.0.0.2")
+  printf '%s\n' "$OUT" | tail -3 | sed 's/^/  b: /'
+  expect_in "the box commits flowspec" "commit complete" "$OUT"
+fi
+ip netns exec b env $BOXENV python3 /src/src/prismash/prismash.py --watch-events \
+  > /tmp/watch-b.log 2>&1 &
+WATCH=$!
+_n=0
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c ' enforced ')" -ge 5 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
+SHOW=$(hx -c "show flowspec" 2>&1)
+printf '%s\n' "$SHOW" | head -60 | sed 's/^/  show: /'
+all_probes drop
+expect_in "the own-address rule is refused by name" "is this box's own address" "$SHOW"
+expect_in "a two-operand rule is refused by name" "several operands" "$SHOW"
+expect_in "a rate limit is refused by name" "rate" "$SHOW"
+ACL=$(vb show acl-plugin acl)
+printf '%s\n' "$ACL" | head -14 | sed 's/^/  vpp: /'
+expect_in "the dataplane holds the ACL" "prisma-flowspec" "$ACL"
+expect_not_in "and the box's own address is not dropped" "deny src 0.0.0.0/0 dst 10.0.0.1/32" "$ACL"
+expect_in "the gateway of the attacked prefix is let through first" "permit src 0.0.0.0/0 dst 10.20.0.1/32" "$ACL"
+expect_in "the victim can still reach the box's own address" "1" "$(ip netns exec dst ping -c 2 -W 1 10.20.0.1 2>/dev/null | awk '/packets transmitted/ {print ($4>0)}')"
+expect_in "applied on the interface" "input acl" "$(vb show acl-plugin interface)"
+
+echo
+echo "=========== the peer goes away: the rules go with it ==========="
+kill "$EXA" 2>/dev/null; pkill exabgp 2>/dev/null
+_n=0
+until [ "$(vb show acl-plugin acl | grep -c prisma-flowspec)" -eq 0 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
+expect_not_in "the dataplane holds none of it" "prisma-flowspec" "$(vb show acl-plugin acl)"
+passes "A: udp dport 5300 passes again" "$(udp_got 5300)"
+passes "B: tcp dport 8080 passes again" "$(tcp_got 8080)"
+dropped_gone=$(hx -c "show flowspec" 2>&1)
+expect_in "and says there is no rule" "no FlowSpec rule received" "$dropped_gone"
+kill "$WATCH" 2>/dev/null
+verdict

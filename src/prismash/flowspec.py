@@ -17,7 +17,9 @@ Two FRR outputs are read and joined, because neither has all of a rule:
 `ecomlist` string) but not the peer; `show bgp <afi> flowspec json` has the
 peer (`peerId`) but not the actions. The components are the key between them.
 """
+import ipaddress
 import json
+import os
 
 #: FRR's JSON key of each component -> the RFC's name for it.
 COMPONENTS = {"to": "destination prefix", "from": "source prefix",
@@ -35,10 +37,13 @@ COMPONENTS = {"to": "destination prefix", "from": "source prefix",
 DATAPLANE_SAYS = ("to", "from", "proto", "port", "dstp", "srcp", "type",
                   "code", "tcp")
 
-#: Rules a box keeps from all of its peers, and from one; beyond it a rule is
-#: shown as refused by name, never dropped silently.
+#: Rules a box enforces at most, set by the operator up to a ceiling; beyond
+#: it a rule is shown as refused by name, never dropped silently. The default
+#: is what the ACL plugin was measured to carry without the lookup showing in
+#: the worker load (stage 4 measures the ceiling; until then it is a guess
+#: that is written as one).
 RULES_MAX = 10000
-PEER_MAX = 5000
+RULES_DEFAULT = 1000
 
 ACTIONS = ("drop", "rate", "mark", "redirect-vrf", "terminal", "sample")
 
@@ -115,16 +120,133 @@ def actions(ecomlist):
     return out
 
 
-def dataplane(comps, acts):
+def term(text):
     """
-    What stage 2 can do with a rule: "enforceable" or "unsupported: <what>",
-    naming every component and action the dataplane cannot say.
+    The one (operator, number) of a numeric component's text, or None when the
+    text has several operands. FRR prints every list of operands with the same
+    separator whether the RFC's AND bit or its OR bit joined them
+    (`= 53 , = 80` is an OR, `>= 1024 , <= 2000` an AND, and nothing in the
+    text says which), so only a single operand is unambiguous; the others
+    are refused and say why (#730).
     """
-    gaps = [COMPONENTS[k] for k in comps if k not in DATAPLANE_SAYS]
-    gaps += [a[0] if a[0] != "other" else "action " + a[1]
-             for a in acts if a[0] in ("other", "mark", "rate", "redirect-vrf")]
-    if not [a for a in acts if a[0] == "drop"] and not gaps:
-        gaps.append("no action it can take")
+    w = str(text).replace(",", " , ").split()
+    if len(w) != 2 or w[0] not in ("=", ">", ">=", "<", "<="):
+        return None
+    try:
+        return w[0], int(w[1])
+    except ValueError:
+        return None
+
+
+def span(text, top):
+    """(low, high) a single operand allows in 0..top, or None for none."""
+    t = term(text)
+    if t is None:
+        return None
+    op, n = t
+    lo, hi = {"=": (n, n), ">": (n + 1, top), ">=": (n, top),
+              "<": (0, n - 1), "<=": (0, n)}[op]
+    lo, hi = max(lo, 0), min(hi, top)
+    return (lo, hi) if lo <= hi else None
+
+
+def _prefix(text, v6):
+    """A FlowSpec prefix as `a/len`, or None: an IPv6 prefix at an offset is refused."""
+    t = str(text).strip()
+    if v6 and "/off" in t:
+        base, off = t.split("/off")
+        if off.strip() != "0":
+            return None
+        t = base
+    try:
+        net = ipaddress.ip_network(t, strict=False)
+    except ValueError:
+        return None
+    return str(net) if (net.version == 6) == v6 else None
+
+
+def translate(comps, acts, family):
+    """
+    (acl rules, gaps): a rule as the ACL plugin's deny entries, and every
+    reason it cannot be one. `gaps` empty means enforceable. Only a drop
+    (rate 0) is an action the ACL plugin takes; a rule is never widened or
+    narrowed to fit, so what cannot be said is named instead.
+    """
+    v6 = family == "ipv6"
+    gaps = []
+    for k in comps:
+        if k not in DATAPLANE_SAYS:
+            gaps.append(COMPONENTS[k])
+    for name, val in actions_needed(acts):
+        gaps.append(name if name != "other" else "action " + val)
+    if not [a for a in acts if a[0] == "drop"] and not actions_needed(acts):
+        gaps.append("no drop action")
+    dst = _prefix(comps["to"], v6) if "to" in comps else ("::/0" if v6 else "0.0.0.0/0")
+    src = _prefix(comps["from"], v6) if "from" in comps else ("::/0" if v6 else "0.0.0.0/0")
+    if dst is None or src is None:
+        gaps.append("prefix at an offset" if v6 else "prefix")
+    proto = None
+    if "proto" in comps:
+        p = span(comps["proto"], 255)
+        if p is None or p[0] != p[1]:
+            gaps.append("protocol with several operands or a range")
+        else:
+            proto = p[0]
+    ranges = {}
+    for key in ("port", "dstp", "srcp", "type", "code"):
+        if key in comps:
+            r = span(comps[key], 255 if key in ("type", "code") else 65535)
+            if r is None:
+                gaps.append(f"{COMPONENTS[key]} with several operands or none")
+            else:
+                ranges[key] = r
+    ports = [k for k in ranges if k in ("port", "dstp", "srcp")]
+    icmp = [k for k in ranges if k in ("type", "code")]
+    if ports and proto not in (6, 17):
+        gaps.append("a port without protocol TCP or UDP")
+    if icmp and proto not in (1, 58):
+        gaps.append("an ICMP field without protocol ICMP")
+    flags = None
+    if "tcp" in comps:
+        t = str(comps["tcp"]).replace("\u2203", "\u220b").split()
+        if proto != 6:
+            gaps.append("TCP flags without protocol TCP")
+        elif len(t) == 2 and t[0] == "\u220b" and t[1].isdecimal() \
+                and int(t[1]) in (1, 2, 4, 8, 16, 32, 64, 128):
+            flags = int(t[1])
+        else:
+            gaps.append("TCP flags other than one bit set")
+    if gaps:
+        return [], gaps
+    base = {"is_ipv6": v6, "src": src, "dst": dst, "proto": proto or 0,
+            "sport": (0, 65535), "dport": (0, 65535),
+            "tcp_flags": (flags or 0, flags or 0)}
+    if icmp:
+        base["sport"] = ranges.get("type", (0, 255))
+        base["dport"] = ranges.get("code", (0, 255))
+    out = []
+    if "port" in ranges:
+        # Source OR destination: two entries, because one cannot say "or".
+        out.append(dict(base, sport=ranges["port"]))
+        out.append(dict(base, dport=ranges["port"]))
+    else:
+        if "srcp" in ranges:
+            base["sport"] = ranges["srcp"]
+        if "dstp" in ranges:
+            base["dport"] = ranges["dstp"]
+        out.append(base)
+    return out, []
+
+
+def actions_needed(acts):
+    """The actions of a rule the ACL plugin cannot take, as (name, value)."""
+    return [(n, v) for n, v in acts
+            if n in ("rate", "mark", "redirect-vrf", "sample", "other")]
+
+
+def dataplane(comps, acts, family="ipv4"):
+    """What stage 2 can do with a rule: "enforceable", or "unsupported: <what>"."""
+    _, gaps = translate(comps, acts, family)
     return "enforceable" if not gaps else "unsupported: " + ", ".join(gaps)
 
 
@@ -156,7 +278,7 @@ def rules(detail, peers, family):
                     "actions": acts,
                     "text": " ".join(f"{COMPONENTS[k]} {str(v).strip()}"
                                      for k, v in comps.items()),
-                    "dataplane": dataplane(comps, acts),
+                    "dataplane": dataplane(comps, acts, family),
                     "state": "received"})
     out.sort(key=lambda r: (r["peer"], r["text"]))
     return out
@@ -200,7 +322,469 @@ def screen(found, unreadable=False):
         out += _wrap("match " + r["text"], "  ")
         if r["dataplane"] != "enforceable":
             out += _wrap("dataplane " + r["dataplane"], "  ")
+        elif r["state"] == "received":
+            out += _wrap("dataplane enforceable, not enforced: no 'flowspec "
+                         "peer' accepts it", "  ")
     out.append("")
-    out += _wrap("none of these is enforced yet: the dataplane does not apply "
-                 "FlowSpec rules in this release", "")
+    if not [r for r in found if r["state"] == "enforced"]:
+        out += _wrap("none of these is enforced: a rule is dropped only for a "
+                     "peer accepted under 'flowspec peer' and once the "
+                     "dataplane reads it back", "")
     return out
+
+
+# ---------------------------------------------------------------- enforcing
+#
+# Stage 2 (#730). A rule bgpd holds, from a peer the operator accepted, whose
+# every component and action the ACL plugin can say (translate() above), is a
+# deny entry in ONE ACL, applied on the input of the interfaces the operator
+# listed, with a permit-everything entry last: an ACL with no match is a deny,
+# so without it the first rule would drop all the rest of the traffic.
+#
+# WHERE IT RUNS relative to the NAT: an input ACL runs when the frame comes
+# in, so on a WAN interface it sees a packet to the public pool BEFORE the
+# reverse translation (destination = the public address, the attacked one)
+# and on a LAN interface it sees a subscriber's packet BEFORE the translation
+# (source = the private address). A rule written for what the upstream sees
+# belongs on the WAN interface, which is the one place this stage is meant for.
+
+TAG = "prisma-flowspec"
+NO_ACL = 0xFFFFFFFF
+CONF_PATH = os.environ.get("PRISMA_FLOWSPEC_CONFIG",
+                           "/etc/prisma-routing/flowspec.json")
+STATE_PATH = os.environ.get("PRISMA_FLOWSPEC_STATE",
+                            "/run/prisma-routing/flowspec.json")
+
+
+def key_of(rule):
+    """A rule's identity: peer, family and what it matches and does."""
+    return f"{rule['peer']}|{rule['family']}|{rule['text']}|" \
+           f"{action_text(rule['actions'])}"
+
+
+def plan(found, conf, local=()):
+    """
+    (entries, verdicts): the deny entries of every rule that is enforced, and
+    for each rule key (key_of) a pair (verdict, why): `enforced`, `refused`
+    with the reason, or `ignored` for a peer the operator did not accept.
+    `local` is the addresses of this box: a rule whose destination IS one is
+    refused (a drop of the box's own address cuts off the peer that sent it,
+    and the management with it), and a rule whose prefix merely CONTAINS one
+    is enforced with that address let through before any drop.
+    """
+    entries, verdicts, seen = [], {}, set()
+    mine = [ipaddress.ip_address(a) for a in local]
+    taken = 0
+    for r in found:
+        k = key_of(r)
+        if r["peer"] not in conf["peers"]:
+            verdicts[k] = ("ignored", "its peer is not accepted here")
+            continue
+        if r["dataplane"] != "enforceable":
+            verdicts[k] = ("refused", r["dataplane"])
+            continue
+        if taken >= conf["maximum"]:
+            verdicts[k] = ("refused", f"more than {conf['maximum']} rules")
+            continue
+        got, _ = translate(r["components"], r["actions"], r["family"])
+        own = None
+        for e in got:
+            net = ipaddress.ip_network(e["dst"])
+            own = next((a for a in mine if a.version == net.version
+                        and net.prefixlen == net.max_prefixlen
+                        and a == net.network_address), None)
+            if own:
+                break
+        if own:
+            verdicts[k] = ("refused", f"its destination is this box's own "
+                           f"address {own}")
+            continue
+        taken += 1
+        verdicts[k] = ("enforced", "")
+        for e in got:
+            t = json.dumps(e, sort_keys=True)
+            if t not in seen:
+                seen.add(t)
+                entries.append(e)
+    # A rule for a prefix that holds one of this box's own addresses (the
+    # gateway of the attacked LAN, say) must not take the box's traffic with
+    # it: BGP, the management session and ARP's neighbours are addressed to
+    # those. Each such address is let through, first, before any drop.
+    exempt = []
+    for a in sorted(set(mine), key=str):
+        if any(ipaddress.ip_network(e["dst"]).version == a.version
+               and a in ipaddress.ip_network(e["dst"]) for e in entries):
+            exempt.append({"is_ipv6": a.version == 6, "permit": True,
+                           "src": "::/0" if a.version == 6 else "0.0.0.0/0",
+                           "dst": f"{a}/{a.max_prefixlen}", "proto": 0,
+                           "sport": (0, 65535), "dport": (0, 65535),
+                           "tcp_flags": (0, 0)})
+    entries = exempt + entries
+    return entries, verdicts
+
+
+def _api_prefix(text):
+    net = ipaddress.ip_network(text)
+    return {"address": {"af": "ADDRESS_IP6" if net.version == 6 else "ADDRESS_IP4",
+                        "un": {"ip6" if net.version == 6 else "ip4":
+                               str(net.network_address)}},
+            "len": net.prefixlen}
+
+
+def acl_rules(entries):
+    """The ACL plugin's rule structs: every deny, then a permit for each family."""
+    # not a unit: a closure inside acl_rules, driven through it by
+    # test/test_flowspec.py.
+    def one(e, permit):
+        return {"is_permit": 1 if permit else 0,
+                "src_prefix": _api_prefix(e["src"]),
+                "dst_prefix": _api_prefix(e["dst"]),
+                "proto": e["proto"],
+                "srcport_or_icmptype_first": e["sport"][0],
+                "srcport_or_icmptype_last": e["sport"][1],
+                "dstport_or_icmpcode_first": e["dport"][0],
+                "dstport_or_icmpcode_last": e["dport"][1],
+                "tcp_flags_mask": e["tcp_flags"][0],
+                "tcp_flags_value": e["tcp_flags"][1]}
+    out = [one(e, bool(e.get("permit"))) for e in entries]
+    for v6, any_ in ((False, "0.0.0.0/0"), (True, "::/0")):
+        out.append(one({"src": any_, "dst": any_, "proto": 0,
+                        "sport": (0, 65535), "dport": (0, 65535),
+                        "tcp_flags": (0, 0)}, True))
+    return out
+
+
+def held_index(api):
+    """The index of this feature's ACL in the dataplane, or NO_ACL when it has none."""
+    r = api.dump("acl_dump", {"acl_index": NO_ACL})
+    for row in (r.fields or {}).get("rows", []) if r.ok else []:
+        if row.get("tag") == TAG:
+            return row["acl_index"]
+    return NO_ACL
+
+
+def lists(api):
+    """{sw_if_index: (inputs, outputs)} of the ACLs on every interface."""
+    r = api.dump("acl_interface_list_dump", {"sw_if_index": NO_ACL})
+    out = {}
+    for row in (r.fields or {}).get("rows", []) if r.ok else []:
+        acls = list(row.get("acls") or [])
+        n = int(row.get("n_input") or 0)
+        out[row["sw_if_index"]] = (acls[:n], acls[n:])
+    return out
+
+
+def _set_list(api, idx, inputs, outputs):
+    return api.call("acl_interface_set_acl_list", {
+        "sw_if_index": idx, "count": len(inputs) + len(outputs),
+        "n_input": len(inputs), "acls": list(inputs) + list(outputs)})
+
+
+def apply(api, entries, interfaces):
+    """
+    The dataplane made to hold `entries` on `interfaces` (names), and nothing
+    of this feature anywhere else; (True, "") or (False, why). No entry at all
+    takes the ACL out instead of leaving a permit-everything one on the path.
+    Other features' ACLs on the same interface are kept.
+    """
+    have = held_index(api)
+    wanted = {}
+    for name in interfaces:
+        i = api.interface_index(name)
+        if i is None:
+            return False, f"interface {name}: the dataplane has none"
+        wanted[i] = name
+    if not entries:
+        wanted = {}
+    idx = have
+    if entries:
+        r = api.call("acl_add_replace", {"acl_index": have, "tag": TAG,
+                                         "count": len(acl_rules(entries)),
+                                         "r": acl_rules(entries)})
+        if not r.ok:
+            return False, f"the ACL was refused: {r.reason}"
+        idx = r.fields["acl_index"]
+    for sw, (ins, outs) in lists(api).items():
+        if idx != NO_ACL and idx in ins and sw not in wanted:
+            r = _set_list(api, sw, [a for a in ins if a != idx], outs)
+            if not r.ok:
+                return False, f"interface {sw}: {r.reason}"
+    for sw in wanted:
+        ins, outs = lists(api).get(sw, ([], []))
+        if idx not in ins:
+            r = _set_list(api, sw, ins + [idx], outs)
+            if not r.ok:
+                return False, f"{wanted[sw]}: {r.reason}"
+    if not entries and have != NO_ACL:
+        r = api.call("acl_del", {"acl_index": have})
+        if not r.ok:
+            return False, f"the ACL could not be removed: {r.reason}"
+    return True, ""
+
+
+def read_back(api):
+    """
+    What the dataplane holds of this feature, as it is NOT what was meant:
+    {"index", "entries" (deny entries), "interfaces" (sw_if_index list)}.
+    The one thing `show flowspec` says is enforced is read here.
+    """
+    idx = held_index(api)
+    if idx == NO_ACL:
+        return {"index": None, "entries": 0, "interfaces": []}
+    r = api.dump("acl_dump", {"acl_index": idx})
+    rows = (r.fields or {}).get("rows", []) if r.ok else []
+    n = 0
+    for row in rows:
+        # Everything but the two permit-everything entries that close it.
+        n = max(0, len(row.get("r", [])) - 2)
+    return {"index": idx, "entries": n,
+            "interfaces": sorted(sw for sw, (ins, _) in lists(api).items()
+                                 if idx in ins)}
+
+
+# ----------------------------------------------------------- the statements
+#
+#     flowspec interface vppwan0
+#     flowspec peer 10.0.0.2
+#     flowspec maximum-rules 500
+#
+# Off by default: with no `peer` nothing a peer announces is installed, with
+# no `interface` there is nowhere to install it. `prismash --watch-events`
+# reads /etc/prisma-routing/flowspec.json and keeps the dataplane equal to it.
+
+HIERARCHY = "flowspec"
+SAYS = "under 'flowspec': interface <name>, peer <address>, maximum-rules <n>"
+_NAME = __import__("re").compile(r"^[A-Za-z0-9._/-]{1,48}$")
+
+
+def empty_conf():
+    """The model of a box that enforces nothing."""
+    return {"interfaces": [], "peers": [], "maximum": RULES_DEFAULT}
+
+
+def is_empty(held):
+    """True when nothing is configured."""
+    return held == empty_conf()
+
+
+def stage(held, words):
+    """One `flowspec ...` or `no flowspec ...` statement applied to `held`; None, or why not."""
+    from system import is_number
+    w = list(words)
+    neg = w[:1] == ["no"]
+    if neg:
+        w = w[1:]
+    if w[:1] != [HIERARCHY]:
+        return SAYS
+    w = w[1:]
+    if not w:
+        if neg:
+            held.clear()
+            held.update(empty_conf())
+            return None
+        return SAYS
+    kw, args = w[0], w[1:]
+    if kw == "maximum-rules":
+        if neg:
+            held["maximum"] = RULES_DEFAULT
+            return None
+        ok = len(args) == 1 and is_number(args[0]) and 1 <= int(args[0]) <= RULES_MAX
+        if not ok:
+            return f"maximum-rules <1-{RULES_MAX}>"
+        held["maximum"] = int(args[0])
+        return None
+    if kw not in ("interface", "peer") or len(args) != 1:
+        return SAYS
+    key = "interfaces" if kw == "interface" else "peers"
+    val = args[0]
+    if kw == "peer":
+        try:
+            val = str(ipaddress.ip_address(val))
+        except ValueError:
+            return "peer <address>: the neighbour's address, as bgpd names it"
+    elif not _NAME.match(val):
+        return "interface <name>: the interface the rules are enforced on"
+    if neg:
+        if val not in held[key]:
+            return f"no {kw}: {val} is not configured under flowspec"
+        held[key].remove(val)
+    elif val not in held[key]:
+        held[key].append(val)
+    return None
+
+
+def check(held):
+    """Why this model cannot be committed, as a list of sentences."""
+    out = []
+    if held["peers"] and not held["interfaces"]:
+        out.append("flowspec: 'peer' is set but no 'interface' to enforce on")
+    if held["interfaces"] and not held["peers"]:
+        out.append("flowspec: 'interface' is set but no 'peer' to accept from")
+    return out
+
+
+def lines(held):
+    """The statements a file carries, flat, in a fixed order."""
+    out = [f"{HIERARCHY} interface {i}" for i in sorted(held["interfaces"])]
+    out += [f"{HIERARCHY} peer {p}" for p in sorted(held["peers"])]
+    if held["maximum"] != RULES_DEFAULT:
+        out.append(f"{HIERARCHY} maximum-rules {held['maximum']}")
+    return out
+
+
+def write_conf(held, path=None):
+    """The model into flowspec.json, or the file removed; (True, what) or why not."""
+    path = path or CONF_PATH
+    try:
+        if is_empty(held):
+            if os.path.exists(path):
+                os.unlink(path)
+            return True, "not configured"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".new"
+        with open(tmp, "w") as f:
+            json.dump({"interfaces": sorted(held["interfaces"]),
+                       "peers": sorted(held["peers"]),
+                       "maximum": held["maximum"]}, f, indent=1)
+            f.write("\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        return False, f"could not write {e.filename}: {e.strerror}"
+    return True, "written"
+
+
+def read_conf(path=None):
+    """The model flowspec.json holds; a file not there or not its shape is no configuration."""
+    held = empty_conf()
+    try:
+        with open(path or CONF_PATH) as f:
+            doc = json.load(f)
+        held["interfaces"] = [i for i in doc.get("interfaces", [])
+                              if _NAME.match(str(i))]
+        for p in doc.get("peers", []):
+            held["peers"].append(str(ipaddress.ip_address(p)))
+        held["maximum"] = max(1, min(RULES_MAX, int(doc.get("maximum", RULES_DEFAULT))))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return empty_conf()
+    return held
+
+
+# ------------------------------------------------------------ the watcher's tick
+
+def own_addresses(run=None):
+    """
+    The addresses of this box, read from the host (`ip -j address`, whose
+    link-pair devices carry what the dataplane has), or None when they cannot
+    be read: a tick that cannot say where the box is enforces nothing new.
+    """
+    import subprocess
+    try:
+        out = (run or (lambda: subprocess.run(
+            ["ip", "-j", "address"], capture_output=True, text=True,
+            timeout=10).stdout))()
+        got = []
+        for link in json.loads(out):
+            for a in link.get("addr_info", []):
+                if a.get("local"):
+                    got.append(a["local"].split("%")[0])
+        return got
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return None
+
+
+def signature(entries, interfaces):
+    """What the dataplane is meant to hold, as a string to compare between ticks."""
+    return json.dumps([entries, sorted(interfaces)], sort_keys=True)
+
+
+def tick(api, found, conf, local, last):
+    """
+    One pass of the enforcer: `last` is the state it wrote before ({} for
+    none), and what it returns is the state to write now:
+
+        {"signature", "applied" (bool), "error", "verdicts" {key: [v, why]},
+         "readback" {"index", "entries", "interfaces"}, "wanted" (n entries)}
+
+    The dataplane is written only when what it is meant to hold changed or
+    what it reads back is not that (a restarted VPP holds nothing); a failure
+    leaves `applied` false and the reason, so `show flowspec` says `pending`
+    and not `enforced`.
+    """
+    if found is None or local is None:
+        return dict(last, error=("bgpd does not answer" if found is None
+                                 else "this box's addresses could not be read"),
+                    unchanged=True)
+    entries, verdicts = plan(found, conf, local)
+    sig = signature(entries, conf["interfaces"])
+    back = read_back(api)
+    want = {api.interface_index(i) for i in conf["interfaces"]} - {None}
+    holds = (back["entries"] == len(entries) and set(back["interfaces"]) == (want if entries else set())
+             and (back["index"] is not None) == bool(entries))
+    err = ""
+    if sig != last.get("signature") or not holds or not last.get("applied"):
+        ok, why = apply(api, entries, conf["interfaces"])
+        err = "" if ok else why
+        back = read_back(api)
+    return {"signature": sig, "applied": not err, "error": err,
+            "verdicts": {k: list(v) for k, v in verdicts.items()},
+            "readback": back, "wanted": len(entries)}
+
+
+def overlay(found, state, conf):
+    """
+    `found` with the state the enforcer wrote laid over it: `enforced` only
+    for a rule the enforcer chose AND whose entries the dataplane read back
+    (every interface, every entry); `pending` for one it chose and could not
+    confirm; `refused` with its reason; `received` for what it never looked
+    at (no configuration, or a peer not accepted). The reason is shown on the
+    rule's dataplane line.
+    """
+    verdicts = state.get("verdicts") or {}
+    back = state.get("readback") or {}
+    confirmed = (state.get("applied") and back.get("entries") == state.get("wanted")
+                 and bool(back.get("interfaces")))
+    for r in found:
+        v = verdicts.get(key_of(r))
+        if not v or conf_empty(conf):
+            continue
+        if v[0] == "enforced":
+            r["state"] = "enforced" if confirmed else "pending"
+            r["dataplane"] = ("enforced on the dataplane" if confirmed else
+                              "chosen, not confirmed on the dataplane"
+                              + (f": {state['error']}" if state.get("error") else ""))
+        elif v[0] == "refused":
+            r["state"] = "refused"
+            r["dataplane"] = v[1]
+        else:
+            r["state"] = "received"
+            r["dataplane"] = v[1]
+    return found
+
+
+def conf_empty(conf):
+    """True when no peer is accepted: nothing is looked at."""
+    return not conf["peers"]
+
+
+def read_state(path=None):
+    """The enforcer's last state from its file, {} when there is none."""
+    try:
+        with open(path or STATE_PATH) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(state, path=None):
+    """The state, atomically; True or False."""
+    path = path or STATE_PATH
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".new"
+        with open(tmp, "w") as f:
+            json.dump(state, f)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False

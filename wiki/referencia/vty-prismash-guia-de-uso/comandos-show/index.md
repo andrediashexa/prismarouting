@@ -208,11 +208,28 @@ Quatro telas respondem "o MPLS está de pé?" sem sair do `prismash`:
 
 Uma caixa em que o `ldpd` não responde (não há `mpls ldp` configurado) diz que ele **não responde**, e isso é diferente de `no LDP neighbour`: a primeira pergunta de uma é "o LDP está configurado?", a da outra é "por que o vizinho não sobe?".
 
-## `show flowspec` — as regras FlowSpec que os vizinhos mandaram
+## `show flowspec` — as regras FlowSpec que os vizinhos mandaram, e o que a caixa fez com cada uma
 
-Lista cada regra BGP FlowSpec (RFC 8955 e 8956) que o `bgpd` guarda, de qual vizinho veio, o que ela manda fazer (`drop`, `rate 9600 B/s`, `mark 10`, `redirect-vrf ...`) e o que ela casa. A família só existe para um vizinho que a operadora ativou: `address-family ipv4 flowspec` e `neighbor <endereço> activate`.
+Lista cada regra BGP FlowSpec (RFC 8955 e 8956) que o `bgpd` guarda: de qual vizinho veio, o que manda fazer, o que casa e o **estado**. A família só existe para um vizinho que a operadora ativou: `address-family ipv4 flowspec` e `neighbor <endereço> activate`.
 
-**Nenhuma regra é aplicada ainda.** O estado é sempre `received`, e a última linha da tela diz isso. O FRR instala FlowSpec no Linux, e o tráfego dos assinantes passa pelo VPP, que não olha as tabelas do Linux: dizer "instalada" seria a caixa afirmar uma coisa que não é verdade. Por regra, a linha `dataplane` diz `enforceable` quando o dataplane saberia dizer tudo o que ela casa e faz, ou `unsupported: <o quê>` com o nome do componente ou da ação que não sabe (tamanho de pacote, DSCP, fragmento, taxa, marcação, redirecionamento para VRF). Uma caixa em que o `bgpd` não responde diz que **não responde**, e isso é diferente de `no FlowSpec rule received`.
+Receber não é aplicar. Nada é derrubado até a operadora dizer, no `prismash`, de quem aceitar e onde aplicar:
+
+```
+flowspec interface vppwan0
+flowspec peer 10.0.0.2
+flowspec maximum-rules 500
+```
+
+| Estado | Quer dizer |
+|--------|------------|
+| `received` | o `bgpd` tem a regra; nenhum `flowspec peer` a aceita, ou nada foi configurado: **não está sendo aplicada** |
+| `pending` | a caixa escolheu a regra e o dataplane ainda não confirmou que a tem |
+| `enforced` | o dataplane **devolveu** a regra quando a caixa o leu: é derrubada na entrada de cada `flowspec interface` |
+| `refused` | a regra foi recusada, e a linha `dataplane` diz por quê, com o nome do que falta |
+
+`enforced` só aparece quando a caixa leu a regra de volta do VPP; a caixa nunca diz "aplicada" porque pretendia aplicar. Hoje o dataplane só sabe **derrubar** (`drop`, taxa 0), e casar prefixo de origem e de destino, protocolo, porta (de origem, de destino ou qualquer das duas), tipo e código ICMP, e *um* bit de flag TCP, cada componente com **um** operando. A regra com mais de um operando num componente (`= 53 , = 80`) é recusada, porque o FRR imprime o "e" e o "ou" do mesmo jeito e a caixa não adivinha; tamanho de pacote, DSCP, fragmento, rótulo de fluxo, taxa, marcação e redirecionamento também são recusados, cada um por nome. Uma regra cujo destino **é** um endereço da própria caixa é recusada; uma cujo prefixo apenas **contém** um (o gateway da rede atacada, por exemplo) é aplicada com esse endereço liberado antes do `drop`, para não derrubar o BGP nem o acesso de gerência.
+
+A regra sai do dataplane em até uma volta do vigia (10 s) depois que o vizinho a retira ou que a sessão cai. Uma caixa em que o `bgpd` não responde diz que **não responde**, e isso é diferente de `no FlowSpec rule received`. Limite honesto: uma regra que o próprio `bgpd` não consegue ler (por exemplo um operando `!=` numa porta) faz o FRR 10.7.1 derrubar a sessão do vizinho com um erro de UPDATE; isso é do FRR, e a caixa não consegue evitar.
 
 ## `show mpls traffic-eng tunnel` — os caminhos RSVP-TE de que a caixa faz parte
 

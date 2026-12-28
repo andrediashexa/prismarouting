@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1092 |
+| typed | 1095 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -279,6 +279,9 @@ Entered with `configure`; `EditRequest.path` = `[]`; changed by: administrator.
 | `mpls ldp` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `mpls traffic-eng router-id <address>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `mpls traffic-eng tunnel <name>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
+| `flowspec interface <interface>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
+| `flowspec peer <address>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
+| `flowspec maximum-rules <1-10000>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `router static` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `router bgp <AS>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `router ospf [vrf <name>]` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |

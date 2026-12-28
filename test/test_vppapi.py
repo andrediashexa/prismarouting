@@ -688,7 +688,7 @@ with tempfile.TemporaryDirectory() as _d:
     r = p.call("urpf_update", {"sw_if_index": 3, "mode": "URPF_API_MODE_STRICT"})
     c = p._conn
     check(sorted(os.path.basename(f) for f in c.apifiles)
-          == ["bpa.api.json", "interface.api.json"],
+          == ["acl.api.json", "bpa.api.json", "interface.api.json"],
           f"VPP's core definitions and the plugins prismash sends to, not every "
           f"plugin's: {c.apifiles}")
     check(r.ok and c.sent == [("urpf_update", {"sw_if_index": 3, "mode": 2})]

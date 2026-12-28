@@ -23,6 +23,7 @@ import eventfwd
 import aaa as aaa_mod
 import steering as steering_mod
 import trafficeng as te_mod
+import flowspec as fs_mod
 import cardrings
 import pppoe as pppoe_mod
 
@@ -5255,6 +5256,7 @@ class Config:
         # (steering.CONF_PATH) while the dataplane holds it.
         self.steering: dict = steering_mod.empty()
         self.te: dict = te_mod.empty()
+        self.flowspec: dict = fs_mod.empty_conf()
         # 0.154.0's `pppoe radius ...` lines a file held, read into `aaa`
         # (#607): (lineno, the line, what it is now). Said at load, like
         # `dropped`, and the next `save` writes the new block.
@@ -5442,7 +5444,8 @@ class Config:
                             + aaa_mod.nest(self.aaa)
                             + pppoe_mod.nest(self.pppoe)
                             + steering_mod.nest(self.steering)
-                            + te_mod.lines(self.te))
+                            + te_mod.lines(self.te)
+                            + fs_mod.lines(self.flowspec))
         out += self._sector(SECTOR_ACCESS, self._access_sector())
         out += self._sector(SECTOR_SNMP, self._snmp_sector())
         out.append(ROUTING_HEADER)
@@ -6189,6 +6192,13 @@ class Config:
                     s.split()[:3] == ["no"] + te_mod.HIERARCHY.split():
                 # `mpls traffic-eng` (#740), by the prompt's rule.
                 why = te_mod.stage(cfg.te, s.split())
+                if why:
+                    cfg.unknown.append((lineno, s, why))
+                continue
+            if s.split()[:1] == [fs_mod.HIERARCHY] or \
+                    s.split()[:2] == ["no", fs_mod.HIERARCHY]:
+                # `flowspec` (#730), by the prompt's rule.
+                why = fs_mod.stage(cfg.flowspec, s.split())
                 if why:
                     cfg.unknown.append((lineno, s, why))
                 continue
@@ -7570,6 +7580,7 @@ class Config:
             "aaa_changed": self.aaa != other.aaa,
             # RSVP-TE (#740): rsvp.json is written whole.
             "te_changed": self.te != other.te,
+            "flowspec_changed": self.flowspec != other.flowspec,
             # Steering (#642), rebuilt whole when the plan moved - the
             # statements, or the box's own prefixes and the tunnels' ends it
             # is made of - or a tunnel it steers over was made again, which

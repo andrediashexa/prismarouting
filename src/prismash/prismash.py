@@ -4519,6 +4519,8 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "aaa_changed",
                # RSVP-TE (#740): rsvp.json, which moves labels, like routing.
                "te_changed",
+               # FlowSpec (#730): flowspec.json, which decides what is dropped.
+               "flowspec_changed",
                # IPsec (#628): strongSwan's configuration and its keys.
                "ipsec_changed",
                # A measured path (#630): what moves routing, like BGP's.
@@ -5517,6 +5519,15 @@ TREE = {
                 "tunnel": ("a tunnel: destination, path, steer, refresh",
                            "<name>"),
             }),
+        }),
+        # #730: FlowSpec enforcement. Statements, not a block.
+        "flowspec": ("drop what BGP FlowSpec peers ask to be dropped", {
+            "interface": ("an interface the rules are enforced on, on the "
+                          "way in", "<interface>"),
+            "peer": ("a neighbour whose rules are enforced, an address",
+                     "<address>"),
+            "maximum-rules": ("rules enforced at most; the rest are refused "
+                              "by name", "<1-10000>"),
         }),
         "router": ("routing, static and dynamic", {
             "static": ("routes this box is told, rather than taught", None),
@@ -11246,6 +11257,7 @@ class Shell:
         cfg.aaa = aaa_mod.read_conf(legacy=pppoe_mod.CONF_PATH)
         # RSVP-TE (#740): the tunnels, from the file the service reads.
         cfg.te = te_mod.read_conf()
+        cfg.flowspec = flowspec.read_conf()
         (cfg.snmp, cfg.snmp_communities, cfg.snmp_users,
          cfg.snmp_trap_hosts) = self.snmp.read()
         cfg.api = self.apisvc.read()
@@ -15701,6 +15713,8 @@ class Shell:
             # ends there (#740).
             if not self.check_te(target):
                 ok = False
+            if not self.check_flowspec(target):
+                ok = False
             # The management API names its address before it listens (#532).
             why = api_enable_error(target.api)
             if why:
@@ -17909,6 +17923,10 @@ class Shell:
         # RSVP-TE (#740): the file the service re-reads when it changes.
         if d.get("te_changed"):
             if not self.apply_te(target):
+                return False
+        # FlowSpec (#730): the file the watcher enforces the dataplane from.
+        if d.get("flowspec_changed"):
+            if not self.apply_flowspec(target):
                 return False
         return True
 
@@ -20191,6 +20209,7 @@ class Shell:
         # that changes is followed within a second, not ten.
         wanst = {}
         prober = None
+        fsstate = flowspec.read_state()
         while True:
             t0 = time.time()
             # The path prober (#630), a child of this watcher while the box
@@ -20212,6 +20231,9 @@ class Shell:
             state = nxt
             self.watch_forward(fwd)
             wanst = self.watch_wan(wanst)
+            # FlowSpec (#730): the rules bgpd holds into the dataplane, a
+            # withdrawal out of it, within one tick.
+            fsstate = self.watch_flowspec(fsstate)
             if once:
                 return new
             # The rest of the tick in slices, forwarding after each: an
@@ -20224,6 +20246,39 @@ class Shell:
                 wanst = self.watch_wan(wanst)
                 if left <= eventfwd.FORWARD_EVERY:
                     break
+
+    def watch_flowspec(self, last):
+        """
+        One pass of the FlowSpec enforcer (#730) from the host's watcher: the
+        rules bgpd holds, from the peers `flowspec peer` accepts, into the
+        dataplane's ACL (flowspec.tick), and the state written for `show
+        flowspec` to read. Nothing configured and nothing held is no work: no
+        question to bgpd, no connection to the dataplane. A failure is taken as
+        no pass and said once, as watch_read_safe() takes a reading.
+        """
+        try:
+            conf = flowspec.read_conf()
+            held = last.get("wanted") or \
+                (last.get("readback") or {}).get("index") is not None
+            if flowspec.is_empty(conf) and not held:
+                return last
+            api = vppapi.client()
+            try:
+                found = self.flowspec_rules(overlay=False)
+                state = flowspec.tick(api, found, conf, flowspec.own_addresses(),
+                                      last)
+            finally:
+                api.close()
+            if not state.get("unchanged") and state != last:
+                flowspec.write_state(state)
+            return state
+        except Exception as e:     # noqa: BLE001 - see the docstring
+            said = self.__dict__.setdefault("_watch_said", set())
+            if "flowspec" not in said:
+                said.add("flowspec")
+                print(f"watch-events: the FlowSpec pass failed: {e!r}",
+                      file=sys.stderr)
+            return last
 
     def quality_child(self, proc, devices=None, conf=None,
                       popen=subprocess.Popen):
@@ -22284,6 +22339,14 @@ class Shell:
             why = te_mod.stage(self.candidate.te, w)
             if why:
                 self.err_prose(f"{te_mod.HIERARCHY}: not taken", why)
+            return True
+        # FlowSpec (#730): `flowspec ...`, an administrator's: it drops traffic.
+        if _ww[:1] == [flowspec.HIERARCHY]:
+            if not self.require(CAP_ALL, flowspec.HIERARCHY):
+                return True
+            why = flowspec.stage(self.candidate.flowspec, w)
+            if why:
+                self.err_prose(f"{flowspec.HIERARCHY}: not taken", why)
             return True
         # Steering (#642), as steering_rewrite made it of what was typed
         # under `traffic-steering`: checked here by the rule a saved file is
@@ -29153,6 +29216,26 @@ class Shell:
             self.err(sentence)
         return not why
 
+    def check_flowspec(self, target) -> bool:
+        """`flowspec` (#730): False, saying why, when it cannot be committed."""
+        why = flowspec.check(target.flowspec)
+        for sentence in why:
+            self.err(sentence)
+        return not why
+
+    def apply_flowspec(self, target) -> bool:
+        """The `flowspec` statements into flowspec.json, whole and atomically (#730)."""
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            ok, why = flowspec.write_conf(target.flowspec)
+        finally:
+            os.umask(old_umask)
+        self.record_settings("FlowSpec", ok, why)
+        if not ok:
+            self.err_prose(f"{flowspec.HIERARCHY}: not applied", why)
+            return False
+        return True
+
     def apply_te(self, target) -> bool:
         """
         The `mpls traffic-eng` tunnels into rsvp.json (#740), written whole
@@ -29188,7 +29271,7 @@ class Shell:
         for line in mplsshow.screen(kind, found):
             print(line)
 
-    def flowspec_rules(self):
+    def flowspec_rules(self, overlay=True):
         """The rules `show flowspec` draws (#730), or None when bgpd is silent."""
         found = []
         for afi in ("ipv4", "ipv6"):
@@ -29198,7 +29281,10 @@ class Shell:
                 return None
             found += flowspec.rules(flowspec.loads(detail) or [],
                                     flowspec.loads(table) or {}, afi)
-        return found
+        if not overlay:
+            return found
+        return flowspec.overlay(found, flowspec.read_state(),
+                                flowspec.read_conf())
 
     def show_flowspec(self):
         """`show flowspec` (#730): every rule bgpd holds, none of them enforced."""
