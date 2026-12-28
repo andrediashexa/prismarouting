@@ -1,5 +1,5 @@
 #!/bin/sh
-# OFF-RED-AT-LEAST: 8
+# OFF-RED-AT-LEAST: 14
 # BGP FlowSpec enforced in the dataplane (#730, stage 2): a peer announces
 # rules, the box drops the matching traffic and only that.
 #
@@ -15,7 +15,8 @@
 #
 #   A udp dport 5300  B tcp dport 8080  C udp port 5400 (source or destination)
 #   D source 10.10.0.99  E icmp type 8   -> dropped, and nothing else
-#   F rate-limit 9600  H two port operands -> refused by name, traffic passes
+#   F rate-limit 1000  K mark 46  P length >= 1400 (any protocol) -> policer / classifier
+#   H two port operands -> refused by name, traffic passes
 #   G destination = the box's own address  -> refused, never installed
 #
 # What is asserted is TRAFFIC, not the table: a datagram, a SYN and an echo
@@ -180,6 +181,22 @@ except OSError:
     pass
 print(n)
 PY
+cat > /tmp/udptos.py <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.IPPROTO_IP, socket.IP_RECVTOS, 1)
+s.bind(("10.20.0.2", int(sys.argv[1]))); s.settimeout(2.5)
+dscp = []
+try:
+    while True:
+        _, anc, _, _ = s.recvmsg(2000, 64)
+        for lvl, typ, data in anc:
+            if lvl == socket.IPPROTO_IP and typ == socket.IP_TOS:
+                dscp.append(data[0] >> 2)
+except OSError:
+    pass
+print(" ".join(str(d) for d in dscp) if dscp else "none")
+PY
 cat > /tmp/udpsend.py <<'PY'
 import socket, sys, time
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -219,6 +236,15 @@ udp_got() {  # <dport> [source address] [source port] [size] [tos]: datagrams th
   wait $_r; cat /tmp/udp.out
 }
 tcp_got() { ip netns exec src python3 /tmp/tcpconn.py "$1" "${2:-10.10.0.2}"; }
+udp_dscp() {  # <dport>: the DSCP of each datagram the victim got (sent with DSCP 0)
+  ip netns exec dst python3 /tmp/udptos.py "$1" > /tmp/udp.out 2>&1 &
+  _r=$!; sleep 0.5
+  ip netns exec src python3 /tmp/udpsend.py "$1" 10.10.0.2 0 64 0
+  wait $_r; cat /tmp/udp.out
+}
+ping_size() {  # <address> <payload size>: echoes answered of 2
+  ip netns exec src ping -c 2 -W 1 -s "$2" "$1" 2>/dev/null | awk '/packets transmitted/ {print $4}'
+}
 ping_got() {
   ip netns exec src ping -c 3 -W 1 -I "${1:-10.10.0.2}" 10.20.0.2 2>/dev/null \
     | awk '/packets transmitted/ {print $4}'
@@ -246,7 +272,19 @@ all_probes() {  # <phase>: the near misses pass; the rules' traffic does what $2
   passes "Q near miss: DSCP 0" "$(udp_got 5702 10.10.0.2 0 64 0)"
   $_chk "R: fragments (payload 2000)" "$(udp_got 5703 10.10.0.2 0 2000)"
   passes "R near miss: not fragmented" "$(udp_got 5703 10.10.0.2 0 100)"
-  passes "F (rate limit, refused): udp 5500 still passes" "$(udp_got 5500)"
+  if [ "$_want" = drop ]; then
+    _f=$(udp_got 5500 10.10.0.2 0 900)
+    expect "F: rate 1000 B/s lets the burst through and drops the rest (got $_f of 5)" test "$_f" -ge 1 -a "$_f" -le 4
+    dscp=$(udp_dscp 5800)
+    expect_in "K: marking 46 reaches the victim marked ($dscp)" "46" "$dscp"
+    dropped "P: packet length >= 1400, any protocol (ping 10.20.0.2, 1400 bytes)" "$(ping_size 10.20.0.2 1400)"
+  else
+    passes "F unmetered: 5 of 5" "$(udp_got 5500 10.10.0.2 0 900)"
+    expect_in "K unmarked: DSCP 0" "0" "$(udp_dscp 5800)"
+    passes "P not applied: ping 10.20.0.2, 1400 bytes" "$(ping_size 10.20.0.2 1400)"
+  fi
+  passes "F near miss: udp 5501 is not limited" "$(udp_got 5501 10.10.0.2 0 900)"
+  passes "P: the box's own address (10.20.0.1) answers a 1400-byte ping" "$(ping_size 10.20.0.1 1400)"
   passes "H (two operands, refused): udp 5600 still passes" "$(udp_got 5600)"
 }
 
@@ -285,7 +323,9 @@ neighbor 10.0.0.1 {
         route C { match { destination 10.20.0.0/24; protocol udp; port =5400; } then { discard; } }
         route D { match { destination 10.20.0.0/24; source 10.10.0.99/32; } then { discard; } }
         route E { match { destination 10.20.0.0/24; protocol icmp; icmp-type =8; } then { discard; } }
-        route F { match { destination 10.20.0.0/24; protocol udp; destination-port =5500; } then { rate-limit 9600; } }
+        route F { match { destination 10.20.0.0/24; protocol udp; destination-port =5500; } then { rate-limit 1000; } }
+        route K { match { destination 10.20.0.0/24; protocol udp; destination-port =5800; } then { mark 46; } }
+        route P { match { destination 10.20.0.0/24; packet-length >=1400; } then { discard; } }
         route G { match { destination 10.0.0.1/32; } then { discard; } }
         route L { match { destination 10.20.0.0/24; protocol udp; packet-length >=1000; } then { discard; } }
         route Q { match { destination 10.20.0.0/24; protocol udp; dscp =46; } then { discard; } }
@@ -298,10 +338,10 @@ ip netns exec peer env exabgp.daemon.daemonize=false exabgp.log.destination=/tmp
   exabgp /tmp/exa.conf > /tmp/exa.out 2>&1 &
 EXA=$!
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.0.0.2')" -ge 11 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.0.0.2')" -ge 13 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
 SHOW=$(hx -c "show flowspec" 2>&1)
 printf '%s\n' "$SHOW" | head -30 | sed 's/^/  show: /'
-expect_in "bgpd holds the eleven rules" "10.0.0.2" "$SHOW"
+expect_in "bgpd holds the thirteen rules" "10.0.0.2" "$SHOW"
 
 echo
 echo "=========== before the peer is accepted: nothing is dropped ==========="
@@ -319,13 +359,16 @@ ip netns exec b env $BOXENV python3 /src/src/prismash/prismash.py --watch-events
   > /tmp/watch-b.log 2>&1 &
 WATCH=$!
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c ' enforced ')" -ge 8 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c ' enforced ')" -ge 11 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
 SHOW=$(hx -c "show flowspec" 2>&1)
 printf '%s\n' "$SHOW" | head -60 | sed 's/^/  show: /'
 all_probes drop
 expect_in "the own-address rule is refused by name" "is this box's own address" "$SHOW"
 expect_in "a two-operand rule is refused by name" "several operands" "$SHOW"
-expect_in "a rate limit is refused by name" "rate" "$SHOW"
+expect_in "the rate limit is enforced, not refused" "rate 1000 B/s" "$SHOW"
+POL=$(vb show policer)
+printf '%s\n' "$POL" | head -8 | sed 's/^/  vpp: /'
+expect_in "the dataplane holds the policers" "fs" "$POL"
 ACL=$(vb show acl-plugin acl)
 printf '%s\n' "$ACL" | head -14 | sed 's/^/  vpp: /'
 expect_in "the dataplane holds the ACL" "prisma-flowspec" "$ACL"
@@ -335,6 +378,30 @@ expect_in "the victim can still reach the box's own address" "1" "$(ip netns exe
 expect_in "applied on the interface" "input acl" "$(vb show acl-plugin interface)"
 
 echo
+echo "=========== the peer changes its rules: the new ones act, the old ones stop ==========="
+# VPP answers "ok" to an attach on an interface that already has a classifier
+# and changes nothing (in_out_acl.c, policer_classify.c: "Return ok on ADD").
+tables() { vb show classify tables 2>&1 | grep -cE "^ +[0-9]+ +[0-9]+ "; }
+TABLES=$(tables)
+sed -i -e 's/packet-length >=1000/packet-length >=700/' \
+       -e 's/destination-port =5800/destination-port =5900/' \
+       -e '/route Q /d' /tmp/exa.conf
+kill -USR1 "$EXA"
+_n=0
+until hx -c "show flowspec" 2>/dev/null | grep -q "5900" || [ "$_n" -ge 40 ]; do sleep 1; _n=$((_n + 1)); done
+_n=0
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c ' enforced ')" -ge 10 ] || [ "$_n" -ge 30 ]; do sleep 2; _n=$((_n + 1)); done
+sleep 6
+hx -c "show flowspec" 2>&1 | grep -A1 "enforced\|pending" | head -40 | sed 's/^/  show: /'
+if [ "$MODE" != off ]; then
+  expect "the changed length rule drops 800 bytes" test "$(udp_got 5301 10.10.0.2 0 800)" -eq 0
+  passes "the withdrawn DSCP rule drops nothing" "$(udp_got 5301 10.10.0.2 0 64 184)"
+  expect_in "the marking moved to 5900" "46" "$(udp_dscp 5900)"
+  expect_not_in "and left 5800" "46" "$(udp_dscp 5800)"
+fi
+[ "$MODE" = off ] || expect "the previous tables are gone ($TABLES held before, $(tables) now)" test "$(tables)" -le "$TABLES"
+
+echo
 echo "=========== the peer goes away: the rules go with it ==========="
 kill "$EXA" 2>/dev/null; pkill exabgp 2>/dev/null
 _n=0
@@ -342,6 +409,7 @@ until [ "$(vb show acl-plugin acl | grep -c prisma-flowspec)" -eq 0 ] || [ "$_n"
 expect_not_in "the dataplane holds none of it" "prisma-flowspec" "$(vb show acl-plugin acl)"
 passes "A: udp dport 5300 passes again" "$(udp_got 5300)"
 passes "B: tcp dport 8080 passes again" "$(tcp_got 8080)"
+expect "no classifier table and no policer is left behind" test "$(tables)" -eq 0 -a "$(vb show policer | grep -c '"fs')" -eq 0
 dropped_gone=$(hx -c "show flowspec" 2>&1)
 expect_in "and says there is no rule" "no FlowSpec rule received" "$dropped_gone"
 kill "$WATCH" 2>/dev/null

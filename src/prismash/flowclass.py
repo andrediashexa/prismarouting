@@ -20,12 +20,30 @@ A rule is a product: every alternative of every component, so a port that is
 "source or destination" and a fragment that is "any fragment" multiply.
 
 A VLAN tag moves the IP header four bytes further and nothing here knows it:
-an interface with one is not classified (the caller refuses it).
+flowspec.plan() refuses these rules when a listed interface is a sub-interface,
+a tunnel or a loopback.
 """
+import ipaddress
+
 from flowspec import span, term, _prefix
 
-OFFSET = {"tos": 15, "len": 16, "frag": 20, "proto": 23, "src": 26, "dst": 30,
-          "l4": 34, "tcpflags": 47}
+#: Where the bytes a classifier table matches on start: the Ethernet header,
+#: for the input ACL classifier AND for the policer classifier alike, so an IPv4
+#: field is 14 plus its place in the header. (A first reading, from a CLI spike,
+#: had the policer classifier reading from the IP header; a table built that way
+#: through the API never hit: every packet was a miss, and the packet trace of
+#: ip4-policer-classify showed policer_index -1.)
+FRAME = 14
+
+
+def offsets(base):
+    """The field offsets for a classifier that reads from `base`."""
+    return {"tos": base + 1, "len": base + 2, "frag": base + 6,
+            "proto": base + 9, "src": base + 12, "dst": base + 16,
+            "l4": base + 20, "tcpflags": base + 33}
+
+
+OFFSET = offsets(FRAME)
 VECTOR = 16
 FRAME_BYTES = 48          # three vectors, up to and including the TCP flags
 SESSIONS_MAX = 64
@@ -55,18 +73,18 @@ def _put(buf_m, buf_v, offset, nbytes, value, mask):
         buf_v[offset + i] |= (value & mask) >> shift & 0xFF
 
 
-def alternatives(key, text, v6=False):
+def alternatives(key, text, v6=False, base=FRAME):
     """
     ([[(offset, nbytes, value, mask), ...], ...], why): the OR of the AND-groups
     one component says, or ([], the reason the classifier cannot say it).
     """
     if v6:
         return [], "IPv6 through the classifier is not offered yet"
+    OFFSET = offsets(base)
     if key in ("to", "from"):
         p = _prefix(text, False)
         if p is None:
             return [], "prefix"
-        import ipaddress
         net = ipaddress.ip_network(p)
         mask = (0xFFFFFFFF << (32 - net.prefixlen)) & 0xFFFFFFFF
         return [[(OFFSET["dst" if key == "to" else "src"], 4,
@@ -124,14 +142,14 @@ def alternatives(key, text, v6=False):
     return [], f"{key} is not a classifier field"
 
 
-def sessions(comps, family):
+def sessions(comps, family, base=FRAME):
     """
     ([(mask hex, value hex)], gaps): every (mask, value) pair of the 48-byte
     window that says the rule, or the reasons it cannot be said.
     """
     gaps, groups = [], []
     for key, text in comps.items():
-        alts, why = alternatives(key, text, family == "ipv6")
+        alts, why = alternatives(key, text, family == "ipv6", base)
         if why:
             gaps.append(f"{key}: {why}")
         else:
@@ -153,6 +171,22 @@ def sessions(comps, family):
             _put(m, v, offset, nbytes, value, mask)
         out.append((bytes(m).hex(), bytes(v).hex()))
     return out, []
+
+
+def exempt(addresses, base=FRAME):
+    """
+    [(mask hex, value hex)]: one session per address, matching that destination
+    and nothing else. Put FIRST in a chain with a permit (or an unmetered
+    policer) as its action, so an address of this box inside an attacked prefix
+    is never dropped or metered by a rule written for the prefix.
+    """
+    out = []
+    at = offsets(base)["dst"]
+    for a in addresses:
+        m, v = bytearray(FRAME_BYTES), bytearray(FRAME_BYTES)
+        _put(m, v, at, 4, int(ipaddress.IPv4Address(a)), 0xFFFFFFFF)
+        out.append((bytes(m).hex(), bytes(v).hex()))
+    return out
 
 
 def window(mask_hex):
@@ -183,24 +217,55 @@ def key_for(value_hex, skip, match):
 
 # ------------------------------------------------------------- the dataplane
 NOT_SET = 0xFFFFFFFF
-#: ip4-inacl's next for a hit: 0 is the drop (measured with `hit-next drop`).
+#: ip4-inacl's next for a hit: 0 is the deny (measured with `hit-next drop`),
+#: 1 the permit (in_out_acl.h). In a policer table the session's hit_next_index
+#: IS the policer's index (the spike used policer 0, where that and an opaque
+#: index of 0 look the same).
 DROP = 0
+PERMIT = 1
+
+#: The two classifiers, by what attaches a table to an interface.
+INPUT_ACL = "input_acl_set_interface"
+POLICER = "policer_classify_set_interface"
+
+
+def item(mask, value, hit_next=DROP, opaque=NOT_SET):
+    """A session to build: its mask and value, what a hit does, and its opaque index."""
+    return (mask, value, hit_next, opaque)
+
+
+def unique(found):
+    """
+    `found` as item() tuples with a (mask, value) said twice kept once, the
+    first: VPP replaces a session added again, so the second would win there
+    and the read-back would never count what was sent.
+    """
+    out, seen = [], set()
+    for it in found:
+        full = it if len(it) > 2 else item(*it)
+        if full[:2] not in seen:
+            seen.add(full[:2])
+            out.append(tuple(full))
+    return out
 
 
 def build(api, found):
     """
-    The chain of tables that holds `found` ([(mask hex, value hex)]): one table
-    per distinct mask, each missing into the next. (head table index, [indexes],
-    "") or (None, [], why). Built from the last to the first so each table
-    knows the one it misses into.
+    The chain of tables that holds `found`, looked up in the order given: a
+    table for each run of sessions with one mask, each missing into the next,
+    so an exempt session listed first is met first and, between policed rules,
+    the first that matches decides. `found` is a list of (mask hex, value hex)
+    for a drop or of item() tuples.
+    (head table index, [indexes], "") or (None, [], why). Built from the last to
+    the first so each table knows the one it misses into.
     """
-    order = []
-    for mask, value in found:
-        if mask not in [m for m, _ in order]:
-            order.append((mask, []))
-        dict(order)[mask].append(value)
+    runs = []
+    for mask, value, hit, opq in unique(found):
+        if not runs or runs[-1][0] != mask:
+            runs.append((mask, []))
+        runs[-1][1].append((value, hit, opq))
     tables, nxt, why = [], NOT_SET, ""
-    for mask, values in reversed(order):
+    for mask, held in reversed(runs):
         skip, match, raw = window(mask)
         r = api.call("classify_add_del_table", {
             "is_add": True, "del_chain": False, "table_index": NOT_SET,
@@ -213,11 +278,11 @@ def build(api, found):
             break
         nxt = r.fields.get("new_table_index")
         tables.append(nxt)
-        for value in values:
+        for value, hit, opq in held:
             key = key_for(value, skip, match)
             r = api.call("classify_add_del_session", {
-                "is_add": True, "table_index": nxt, "hit_next_index": DROP,
-                "opaque_index": NOT_SET, "advance": 0, "action": 0,
+                "is_add": True, "table_index": nxt, "hit_next_index": hit,
+                "opaque_index": opq, "advance": 0, "action": 0,
                 "metadata": 0, "match_len": len(key), "match": key})
             if not r.ok:
                 why = f"a classifier session was refused: {r.reason}"
@@ -231,39 +296,94 @@ def build(api, found):
 
 
 def release(api, head):
-    """Delete the chain that starts at `head`, sessions and all; True when it is gone."""
+    """
+    Delete the chain that starts at `head`, sessions and all; True when it is
+    gone. A mask of one vector goes with it although nothing reads it: VPP
+    checks its length against match_n_vectors before it looks at is_add, and
+    refused every delete sent without one (-7, "invalid value"; measured, #744),
+    which left a megabyte behind per table and per change of the rules.
+    """
     if head is None:
         return True
     return api.call("classify_add_del_table", {
         "is_add": False, "del_chain": True, "table_index": head,
-        "mask_len": 0, "mask": b""}).ok
+        "match_n_vectors": 1, "mask_len": VECTOR, "mask": bytes(VECTOR)}).ok
 
 
-def attach(api, indexes, head, old_head=None):
+def attached(api, sw):
     """
-    `head` as the input classifier of each interface (sw_if_index list), then
-    the previous chain deleted: the new chain is in place before the old one
-    goes, so a rule that did not change is never unenforced between the two.
-    (True, "") or (False, why).
+    The IPv4 table the input classifier of `sw` uses, None for none, or False
+    when the dataplane does not say. There is no such question for the policer
+    classifier: policer_classify_dump (VPP 26.06, classify_api.c) takes the
+    length of a vector from the middle of it, and MUST NOT be sent.
     """
-    for sw in indexes:
-        r = api.call("input_acl_set_interface", {
-            "sw_if_index": sw, "is_add": True, "ip4_table_index": head,
-            "ip6_table_index": NOT_SET, "l2_table_index": NOT_SET})
-        if not r.ok:
-            return False, f"interface {sw}: {r.reason}"
-    if old_head is not None and old_head != head:
-        release(api, old_head)
+    r = api.call("classify_table_by_interface", {"sw_if_index": sw})
+    if not r.ok:
+        return False
+    t = r.fields.get("ip4_table_id", NOT_SET)
+    return None if t in (None, NOT_SET, -1) else t
+
+
+def _set(api, message, sw, table, add):
+    return api.call(message, {
+        "sw_if_index": sw, "is_add": add, "ip4_table_index": table,
+        "ip6_table_index": NOT_SET, "l2_table_index": NOT_SET})
+
+
+def swap(api, new, want, old, held, message=INPUT_ACL):
+    """
+    The interfaces `want` (sw_if_index) on the chain `new` (None: on none), the
+    ones of `held` off the chain `old`, and `old` deleted once nothing uses it.
+    (True, "") or (False, why), and then what was there is put back.
+
+    THE OLD ONE COMES OFF FIRST (#744). VPP answers "ok" to an add on an
+    interface that has a table and changes nothing (in_out_acl.c and
+    policer_classify.c, 26.06: "Return ok on ADD operaton if feature is already
+    enabled"). Adding over it left the interface on the old chain: the new rules
+    did nothing, the withdrawn ones went on, and the screen said `enforced`
+    (lab/flowspec.sh). So an interface has no classifier
+    between two API messages, and a rule that did not change is not enforced
+    for that long.
+
+    `old` is None when the caller knows the dataplane does not hold it (a
+    restarted VPP): its indexes may be somebody else's by now. A table on the
+    interface that is not `old` is another feature's (traffic-steering uses the
+    same classifier) and is refused, not replaced.
+    """
+    off, on, stuck, why = [], [], [], ""
+    for sw in sorted(set(want) | set(held)):
+        cur = attached(api, sw) if message == INPUT_ACL else \
+            (old if sw in held else None)
+        if sw in want and cur is False:
+            why = f"interface {sw}: its classifier could not be read"
+        elif sw in want and cur is not None and cur != old:
+            why = f"interface {sw}: another feature holds its classifier"
+        if why:
+            break
+        if old is not None and cur == old:
+            r = _set(api, message, sw, old, False)
+            if r.ok:
+                off.append(sw)
+            elif sw in want:
+                why = f"interface {sw}: the old rules did not come off: {r.reason}"
+                break
+            else:                     # gone, or not said: keep the chain
+                stuck.append(sw)
+        if new is not None and sw in want:
+            r = _set(api, message, sw, new, True)
+            if not r.ok:
+                why = f"interface {sw}: {r.reason}"
+                break
+            on.append(sw)
+    if why:
+        for sw in on:
+            _set(api, message, sw, new, False)
+        for sw in off:
+            _set(api, message, sw, old, True)
+        return False, why
+    if old is not None and not stuck:
+        release(api, old)
     return True, ""
-
-
-def detach(api, indexes, head):
-    """Take `head` off each interface and delete the chain."""
-    for sw in indexes:
-        api.call("input_acl_set_interface", {
-            "sw_if_index": sw, "is_add": False, "ip4_table_index": head,
-            "ip6_table_index": NOT_SET, "l2_table_index": NOT_SET})
-    return release(api, head)
 
 
 def count(api, tables):

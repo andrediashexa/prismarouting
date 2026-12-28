@@ -1232,8 +1232,8 @@ prefix; protocol; source, destination or either port; ICMP type and code (the
 ACL's port fields); one TCP flag bit. A component with more than one operand is
 refused by name because FRR prints the RFC's AND and OR bits the same way
 (`= 53 , = 80` is an OR, `>= 1024 , <= 2000` an AND) and the box does not
-guess. Flow label, rate, marking and redirect are refused by name until the
-policer (stage 3b). A rule is never widened or narrowed to fit. A rule bgpd
+guess. Flow label and redirect are refused by name; a rate and a marking are
+the policer's (stage 3b, below). A rule is never widened or narrowed to fit. A rule bgpd
 itself cannot parse (an `!=` operand on a port, measured) makes FRR 10.7.1
 reset the peer's session with an UPDATE error; that is bgpd's, and cannot be
 avoided here.
@@ -1242,7 +1242,7 @@ avoided here.
 drop rule with a packet length, a DSCP, a fragment kind or a RANGE of ports,
 lengths, types or codes goes to a chain of classifier tables
 (`classify_add_del_table`, `classify_add_del_session`,
-`input_acl_set_interface`, still the binary API, still no barrier), on the same
+`input_acl_set_interface`, still the binary API), on the same
 interfaces, beside the ACL. Measured with real UDP: the classifier reads from
 the start of the FRAME, so an IPv4 field is at 14 plus its place in the header
 (DSCP at byte 15, length 16-17, flags and offset 20-21, protocol 23, source
@@ -1260,6 +1260,62 @@ offered yet). `show flowspec` says `enforced` for these only when the sessions
 were read back (`classify_session_dump`) on every listed interface. The lab
 (`lab/flowspec.sh`) drops a 1200-byte datagram, DSCP 46 and a fragmented
 datagram and passes the near misses (800 bytes, DSCP 40 and 0, unfragmented).
+
+**Rate and marking, by a policer (stage 3b).** A rule whose only action is one
+`rate` or one `mark` becomes a VPP policer (`policer_add`, 1R2C, in kbit/s) and
+a classifier chain whose sessions name it, attached with
+`policer_classify_set_interface`: a rate conforms to a transmit and exceeds to
+a drop, with a burst of a tenth of a second and never under 3000 bytes (a
+1000-byte burst at 8 kbit/s passed 2 of 5 datagrams of 400 bytes); a marking
+transmits everything and marks it, at 40 Gbit/s so that it can never become a
+limit by accident. Measured: in a table of the policer classifier the
+session's `hit_next_index` IS the policer's index (an earlier spike used
+policer 0, where that and an opaque index of 0 look the same), and the table
+reads from the start of the FRAME exactly as the input ACL's does. The
+first reading, from a CLI spike, had it reading from the IP header; a table
+built that way through the API never hit, every packet being a miss
+(`policer_index -1` in the trace of `ip4-policer-classify`). The policers are
+named `fs<generation>-<n>` and read back BY NAME, because `policer_details`
+carries no index; the swap is described below. A rule with `drop` beside a rate, or with a redirect or a
+sample, is not one policer and is refused by name; a rate is 1 byte per second
+to 12.5 GB/s and a DSCP 0 to 63.
+
+Two rules that one packet matches are met in the order of RFC 8955 section 5.1
+(the longer destination first, then the source, then the rule with the field
+the other lacks) and the first decides. That order holds among policed rules;
+a drop is enforced before any of them, so a narrow rate or marking inside a
+broader drop does not rescue its traffic. A policer is shared by every listed
+interface and by every worker, and the policer classifier does not move packets
+to one worker: under several workers the limit is approximate, and how far off
+is not measured.
+
+**Changing the rules (#744).** VPP answers `ok` to an attach on an interface
+that already has a classifier table and changes nothing (`in_out_acl.c`,
+`policer_classify.c`, v26.06). 0.162.6 trusted it: after a change the new rules
+did nothing, the withdrawn ones went on and the screen said `enforced`. The old
+chain now comes off before the new one goes on, so between two API messages
+that interface enforces no classifier rule. Tables are deleted with a mask of
+`match_n_vectors` vectors: without one VPP refuses the delete (-7) and the
+table stays, 1 MB each. `enforced` also asks which table the interface uses
+(`classify_table_by_interface`). For the policer there is no safe question:
+`policer_classify_dump` measures a vector from its middle and MUST NOT be sent,
+so its attachment rests on the answer to the removal, and on the policers' names
+to tell a restarted dataplane. None of these messages is `mp_safe`: each one
+stops the workers for as long as it takes, which is short and not measured.
+
+One interface has one input classifier. If `traffic-steering` holds it the rule
+stays `pending` and says so. On a sub-interface, a tunnel or a loopback these
+rules are refused: the bytes are not where the tables look. The ACL's rules are
+not affected by either.
+
+**This box's own addresses.** Until 0.162.6 a classifier rule had no protection
+for the box's own addresses: a rule whose destination was one of them dropped
+the box's BGP and management traffic, and a prefix that merely contained the
+gateway dropped it too. A rule whose destination IS an address of the box is
+now refused by name; an address merely inside the attacked prefix is let
+through first, by a PERMIT session at the head of the classifier chain or by an
+unmetered policer at the head of the policer chain. `lab/flowspec.sh` answers a
+1400-byte ping to the box's own address in a prefix that a length rule drops.
 
 #### RSVP-TE (#739)
 

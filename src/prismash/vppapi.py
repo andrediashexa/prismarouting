@@ -692,8 +692,8 @@ FORCE_VAT2 = os.environ.get("PRISMA_API", "") == "vat2"
 #: for every message it sends and fails if one would take that way.
 # gre and mss_clamp for the tunnels (#626), wireguard for its mode (#627);
 # ipip is VPP's core, already read.
-API_PLUGINS = ("acl", "bpa", "dhcp", "gre", "lcp", "mss_clamp", "urpf", "vrrp",
-               "wireguard")
+API_PLUGINS = ("acl", "bpa", "dhcp", "gre", "lcp", "mss_clamp", "policer",
+               "policer_types", "urpf", "vrrp", "wireguard")
 
 
 class _PapiTeardown(logging.Filter):
@@ -1099,6 +1099,11 @@ VTY_MESSAGES = frozenset({
     # ...and the input classifier for what the ACL cannot say (stage 3): its
     # sessions read back.
     "classify_session_dump",
+    # ...and the policer for a rate or a marking (stage 3b): a policer is made
+    # (name and config, answered with its index), read back and deleted, and the
+    # policer classifier puts a table on an interface.
+    "policer_add", "policer_del", "policer_dump",
+    "policer_classify_set_interface",
     # A WAN that dials by PPPoE (#643): the session's interface, the session
     # the host's watcher hands it, and the dump the running configuration
     # and `show pppoe client` read.
