@@ -3414,5 +3414,38 @@ check(_sh.candidate.ssh["listen-address"] == "0.0.0.0 [::]",
       f"and so does `rollback` to a revision written before #593: "
       f"{_sh.candidate.ssh}")
 
+print("\n=== a VRF's VPN routes are exported again after a reload (#742) ===")
+
+
+class VpnFrr:
+    """An FRR that takes words by `vtysh -c`, or refuses them."""
+
+    def __init__(self, rc=0):
+        self.rc, self.said = rc, []
+
+    def _exec(self, argv):
+        self.said.append([w for w in argv if w != "-c"])
+        return self.rc, "bgpd is not running" if self.rc else ""
+
+
+_vpn = ["router bgp 65001 vrf red", " address-family ipv6 unicast",
+        "  rt vpn export 65001:10", "  export vpn", " exit-address-family", "exit"]
+_sh = shell_with(FakeApi())
+_sh.frr = VpnFrr()
+check(_sh.export_vpn_again([], _vpn) and _sh.frr.said == [
+      ["configure terminal", "router bgp 65001 vrf red",
+       "address-family ipv6 unicast", "rt vpn export 65001:10"]],
+      f"the VRF's export route target is said once more: {_sh.frr.said}")
+_sh.frr = VpnFrr()
+check(_sh.export_vpn_again(_vpn, _vpn) and not _sh.frr.said,
+      "a reload that did not touch the VRF says nothing")
+_sh.frr = VpnFrr(rc=1)
+_buf = io.StringIO()
+with contextlib.redirect_stdout(_buf), contextlib.redirect_stderr(_buf):
+    _ok = _sh.export_vpn_again([], _vpn)
+check(not _ok and "VPN routes not exported again" in _buf.getvalue()
+      and "vrf red" in _buf.getvalue(),
+      f"bgpd refusing it fails the commit and names the VRF: {_buf.getvalue()!r}")
+
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
