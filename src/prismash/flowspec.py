@@ -305,36 +305,65 @@ def dataplane(comps, acts, family="ipv4"):
     return "enforceable" if engine else "unsupported: " + ", ".join(gaps)
 
 
+def _paths(item):
+    """
+    The paths of one rule in `detail json`, [(components, ecommunity text)]:
+    FRR prints a rule two peers announce as ONE array, each path a run of
+    objects that starts with the components again (measured, 10.7.1).
+    """
+    out = []
+    for x in item if isinstance(item, list) else []:
+        if not isinstance(x, dict):
+            continue
+        comps = _components(x)
+        if comps:
+            out.append((comps, None))
+        elif "ecomlist" in x and out and out[-1][1] is None:
+            out[-1] = (out[-1][0], x["ecomlist"])
+    return [(c, e or "") for c, e in out]
+
+
 def rules(detail, peers, family):
     """
-    The rules from `detail json` joined with the `json` table's peers, as
-    dicts: peer, family, components, actions, text, dataplane, state. The
-    `state` is always "received" in this stage, because nothing installs.
+    The rules from `detail json` joined with the `json` table's peers, one per
+    PATH, as dicts: peer, path (its AS_PATH), best, family, components, actions,
+    text, dataplane, state ("received": the enforcer's word is overlay()'s).
+
+    The two answers list the paths of a rule in the same order, and that is the
+    join. Until 0.162.8 the peer was the LAST path's and the action the FIRST's:
+    with two peers announcing one rule, what a peer nobody accepted asked for
+    was enforced as the accepted one's. When the two do not have the same number
+    of paths, none is given a peer, and a rule with no peer is not enforced.
     """
     by_comps = {}
     table = peers.get("routes") if isinstance(peers, dict) else None
     for _key, paths in (table or {}).items():
         for p in paths or []:
-            by_comps[json.dumps(_components(p), sort_keys=True)] = \
-                p.get("peerId", "")
+            by_comps.setdefault(json.dumps(_components(p), sort_keys=True),
+                                []).append(p)
     out = []
     if isinstance(detail, list) and detail and isinstance(detail[0], dict):
         detail = [detail]      # one rule alone: FRR printed one array
     for item in detail if isinstance(detail, list) else []:
-        if not (isinstance(item, list) and item and isinstance(item[0], dict)):
+        said = _paths(item)
+        if not said:
             continue
-        comps = _components(item[0])
-        ecom = next((x.get("ecomlist") for x in item[1:]
-                     if isinstance(x, dict) and "ecomlist" in x), "")
-        acts = actions(ecom)
-        out.append({"peer": by_comps.get(json.dumps(comps, sort_keys=True), ""),
-                    "family": family,
-                    "components": comps,
-                    "actions": acts,
-                    "text": " ".join(f"{COMPONENTS[k]} {str(v).strip()}"
-                                     for k, v in comps.items()),
-                    "dataplane": dataplane(comps, acts, family),
-                    "state": "received"})
+        comps = said[0][0]
+        held = by_comps.get(json.dumps(comps, sort_keys=True), [])
+        if len(held) != len(said):
+            held = [{}] * len(said)      # whose is whose cannot be said
+        for (_c, ecom), p in zip(said, held):
+            acts = actions(ecom)
+            out.append({"peer": p.get("peerId", ""),
+                        "path": p.get("path", ""),
+                        "best": bool(p.get("bestpath")),
+                        "family": family,
+                        "components": comps,
+                        "actions": acts,
+                        "text": " ".join(f"{COMPONENTS[k]} {str(v).strip()}"
+                                         for k, v in comps.items()),
+                        "dataplane": dataplane(comps, acts, family),
+                        "state": "received"})
     out.sort(key=lambda r: (r["peer"], r["text"]))
     return out
 
@@ -483,10 +512,22 @@ def plan(found, conf, local=()):
     taken = 0
     drops, exempt_cls, exempt_pol = [], set(), set()
     frameless = no_frame(conf["interfaces"])
+    decided = {}
+    found = sorted(found, key=lambda r: not r.get("best", True))
     for r in found:
         k = key_of(r)
         if r["peer"] not in conf["peers"]:
             verdicts[k] = ("ignored", "its peer is not accepted here")
+            continue
+        if r.get("invalid"):
+            verdicts[k] = ("refused", r["invalid"])
+            continue
+        # Two accepted peers and one match: one action, and bgpd's best path
+        # says which. Counted as taken only once it is enforced, below.
+        same = (r["family"], r["text"])
+        if same in decided:
+            verdicts[k] = ("refused", f"{decided[same]} announces the same "
+                           "match, and its action is the one enforced")
             continue
         if r["dataplane"] != "enforceable":
             verdicts[k] = ("refused", r["dataplane"])
@@ -505,6 +546,7 @@ def plan(found, conf, local=()):
                                f"address {exact}")
                 continue
             taken += 1
+            decided[same] = r["peer"]
             verdicts[k] = ("enforced", engine)
             if engine == "classify":
                 drops += got
@@ -528,6 +570,7 @@ def plan(found, conf, local=()):
                            f"address {own}")
             continue
         taken += 1
+        decided[same] = r["peer"]
         verdicts[k] = ("enforced", "acl")
         for e in got:
             t = json.dumps(e, sort_keys=True)
@@ -688,13 +731,15 @@ def read_back(api):
 # reads /etc/prisma-routing/flowspec.json and keeps the dataplane equal to it.
 
 HIERARCHY = "flowspec"
-SAYS = "under 'flowspec': interface <name>, peer <address>, maximum-rules <n>"
+SAYS = ("under 'flowspec': interface <name>, peer <address> "
+        "[validation off], maximum-rules <n>")
 _NAME = __import__("re").compile(r"^[A-Za-z0-9._/-]{1,48}$")
 
 
 def empty_conf():
     """The model of a box that enforces nothing."""
-    return {"interfaces": [], "peers": [], "maximum": RULES_DEFAULT}
+    return {"interfaces": [], "peers": [], "novalidate": [],
+            "maximum": RULES_DEFAULT}
 
 
 def is_empty(held):
@@ -728,6 +773,8 @@ def stage(held, words):
             return f"maximum-rules <1-{RULES_MAX}>"
         held["maximum"] = int(args[0])
         return None
+    if kw == "peer" and args[1:2] == ["validation"]:
+        return _stage_validation(held, args[0], args[2:], neg)
     if kw not in ("interface", "peer") or len(args) != 1:
         return SAYS
     key = "interfaces" if kw == "interface" else "peers"
@@ -743,8 +790,34 @@ def stage(held, words):
         if val not in held[key]:
             return f"no {kw}: {val} is not configured under flowspec"
         held[key].remove(val)
+        if key == "peers" and val in held["novalidate"]:
+            held["novalidate"].remove(val)
     elif val not in held[key]:
         held[key].append(val)
+    return None
+
+
+def _stage_validation(held, peer, args, neg):
+    """
+    `peer <address> validation off`, and its `no`: whether the rules of that
+    peer are held to RFC 8955 section 6 (flowvalid.py). On unless said: off is
+    for a mitigation system in another AS, which announces rules for prefixes
+    it has no route to. It accepts the peer as well, as the statement reads.
+    """
+    try:
+        val = str(ipaddress.ip_address(peer))
+    except ValueError:
+        return "peer <address>: the neighbour's address, as bgpd names it"
+    if neg:
+        if args not in ([], ["off"]) or val not in held["novalidate"]:
+            return f"no validation: {val} is validated already"
+        held["novalidate"].remove(val)
+        return None
+    if args != ["off"]:
+        return "peer <address> validation off; 'no' puts it back"
+    for key in ("peers", "novalidate"):
+        if val not in held[key]:
+            held[key].append(val)
     return None
 
 
@@ -761,7 +834,9 @@ def check(held):
 def lines(held):
     """The statements a file carries, flat, in a fixed order."""
     out = [f"{HIERARCHY} interface {i}" for i in sorted(held["interfaces"])]
-    out += [f"{HIERARCHY} peer {p}" for p in sorted(held["peers"])]
+    out += [f"{HIERARCHY} peer {p}"
+            + (" validation off" if p in held["novalidate"] else "")
+            for p in sorted(held["peers"])]
     if held["maximum"] != RULES_DEFAULT:
         out.append(f"{HIERARCHY} maximum-rules {held['maximum']}")
     return out
@@ -780,6 +855,7 @@ def write_conf(held, path=None):
         with open(tmp, "w") as f:
             json.dump({"interfaces": sorted(held["interfaces"]),
                        "peers": sorted(held["peers"]),
+                       "novalidate": sorted(held["novalidate"]),
                        "maximum": held["maximum"]}, f, indent=1)
             f.write("\n")
         os.replace(tmp, path)
@@ -798,6 +874,9 @@ def read_conf(path=None):
                               if _NAME.match(str(i))]
         for p in doc.get("peers", []):
             held["peers"].append(str(ipaddress.ip_address(p)))
+        for p in doc.get("novalidate", []):
+            if str(ipaddress.ip_address(p)) in held["peers"]:
+                held["novalidate"].append(str(ipaddress.ip_address(p)))
         held["maximum"] = max(1, min(RULES_MAX, int(doc.get("maximum", RULES_DEFAULT))))
     except (OSError, ValueError, TypeError, AttributeError):
         return empty_conf()

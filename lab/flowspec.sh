@@ -301,8 +301,13 @@ bgp router-id 10.0.0.1
 no bgp ebgp-requires-policy
 no bgp default ipv4-unicast
 neighbor 10.0.0.2 remote-as 65002
+neighbor 10.0.0.3 remote-as 65003
+address-family ipv4 unicast
+neighbor 10.0.0.2 activate
+exit
 address-family ipv4 flowspec
 neighbor 10.0.0.2 activate
+neighbor 10.0.0.3 activate
 exit
 exit
 XEOF
@@ -316,7 +321,8 @@ sleep 2
 cat > /tmp/exa.conf <<'XEOF'
 neighbor 10.0.0.1 {
     router-id 10.0.0.2; local-address 10.0.0.2; local-as 65002; peer-as 65001;
-    family { ipv4 flow; }
+    family { ipv4 unicast; ipv4 flow; }
+    #ROUTES
     flow {
         route A { match { destination 10.20.0.0/24; protocol udp; destination-port =5300; } then { discard; } }
         route B { match { destination 10.20.0.0/24; protocol tcp; destination-port =8080; } then { discard; } }
@@ -330,18 +336,35 @@ neighbor 10.0.0.1 {
         route L { match { destination 10.20.0.0/24; protocol udp; packet-length >=1000; } then { discard; } }
         route Q { match { destination 10.20.0.0/24; protocol udp; dscp =46; } then { discard; } }
         route R { match { destination 10.20.0.0/24; protocol udp; fragment [ is-fragment ]; } then { discard; } }
+        route X { match { destination 10.20.0.0/24; protocol udp; destination-port =6100; } then { mark 10; } }
         route H { match { destination 10.20.0.0/24; protocol udp; destination-port [ =5600 =5601 ]; } then { discard; } }
     }
 }
 XEOF
+# A second peer, which nobody accepts, says "discard" to the match X marks, and
+# its path is bgpd's best (the lower router-id). Until 0.162.8 its action was
+# enforced as 10.0.0.2's.
+ip -n peer addr add 10.0.0.3/24 dev "$(ip -n peer -o -4 addr show | awk '/10.0.0.2\// {print $2}')"
+cat > /tmp/exa3.conf <<'XEOF'
+neighbor 10.0.0.1 {
+    router-id 1.1.1.1; local-address 10.0.0.3; local-as 65003; peer-as 65001;
+    family { ipv4 flow; }
+    flow {
+        route X { match { destination 10.20.0.0/24; protocol udp; destination-port =6100; } then { discard; } }
+    }
+}
+XEOF
+ip netns exec peer env exabgp.daemon.daemonize=false exabgp.log.destination=/tmp/exabgp3.log \
+  exabgp /tmp/exa3.conf > /tmp/exa3.out 2>&1 &
+EXA3=$!
 ip netns exec peer env exabgp.daemon.daemonize=false exabgp.log.destination=/tmp/exabgp.log \
   exabgp /tmp/exa.conf > /tmp/exa.out 2>&1 &
 EXA=$!
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.0.0.2')" -ge 13 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.0.0.2')" -ge 14 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
 SHOW=$(hx -c "show flowspec" 2>&1)
 printf '%s\n' "$SHOW" | head -30 | sed 's/^/  show: /'
-expect_in "bgpd holds the thirteen rules" "10.0.0.2" "$SHOW"
+expect_in "bgpd holds the fourteen rules" "10.0.0.2" "$SHOW"
 
 echo
 echo "=========== before the peer is accepted: nothing is dropped ==========="
@@ -358,11 +381,24 @@ fi
 ip netns exec b env $BOXENV python3 /src/src/prismash/prismash.py --watch-events \
   > /tmp/watch-b.log 2>&1 &
 WATCH=$!
+if [ "$MODE" != off ]; then
+  echo
+  echo "=========== accepted, but it routes none of the destinations: nothing is dropped ==========="
+  _n=0
+  until hx -c "show flowspec" 2>/dev/null | grep -q "not valid" || [ "$_n" -ge 30 ]; do sleep 2; _n=$((_n + 1)); done
+  all_probes pass
+  expect_in "and the screen says why" "no unicast route covers its destination" "$(hx -c "show flowspec" 2>&1)"
+fi
+sed -i 's/#ROUTES/static { route 10.20.0.0\/24 next-hop 10.0.0.2; route 10.0.0.0\/24 next-hop 10.0.0.2; }/' /tmp/exa.conf
+kill -USR1 "$EXA"
+echo
+echo "=========== it announces the routes: its rules are valid and act ==========="
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c ' enforced ')" -ge 11 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 12 ] || [ "$_n" -ge 60 ]; do sleep 2; _n=$((_n + 1)); done
 SHOW=$(hx -c "show flowspec" 2>&1)
 printf '%s\n' "$SHOW" | head -60 | sed 's/^/  show: /'
 all_probes drop
+[ "$MODE" = off ] || expect_in "X: the accepted peer's marking, not the other peer's drop" "10 10 10 10 10" "$(udp_dscp 6100 | tr '\n' ' ')"
 expect_in "the own-address rule is refused by name" "is this box's own address" "$SHOW"
 expect_in "a two-operand rule is refused by name" "several operands" "$SHOW"
 expect_in "the rate limit is enforced, not refused" "rate 1000 B/s" "$SHOW"
@@ -390,8 +426,9 @@ kill -USR1 "$EXA"
 _n=0
 until hx -c "show flowspec" 2>/dev/null | grep -q "5900" || [ "$_n" -ge 40 ]; do sleep 1; _n=$((_n + 1)); done
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c ' enforced ')" -ge 10 ] || [ "$_n" -ge 30 ]; do sleep 2; _n=$((_n + 1)); done
-sleep 6
+_t=$(date +%s)
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 11 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
+echo "  the change was enforced $(($(date +%s) - _t)) s after bgpd had it"
 hx -c "show flowspec" 2>&1 | grep -A1 "enforced\|pending" | head -40 | sed 's/^/  show: /'
 if [ "$MODE" != off ]; then
   expect "the changed length rule drops 800 bytes" test "$(udp_got 5301 10.10.0.2 0 800)" -eq 0
@@ -403,7 +440,7 @@ fi
 
 echo
 echo "=========== the peer goes away: the rules go with it ==========="
-kill "$EXA" 2>/dev/null; pkill exabgp 2>/dev/null
+kill "$EXA" "$EXA3" 2>/dev/null; pkill exabgp 2>/dev/null
 _n=0
 until [ "$(vb show acl-plugin acl | grep -c prisma-flowspec)" -eq 0 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
 expect_not_in "the dataplane holds none of it" "prisma-flowspec" "$(vb show acl-plugin acl)"

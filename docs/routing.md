@@ -1317,6 +1317,30 @@ through first, by a PERMIT session at the head of the classifier chain or by an
 unmetered policer at the head of the policer chain. `lab/flowspec.sh` answers a
 1400-byte ping to the box's own address in a prefix that a length rule drops.
 
+**Who may say what about whom.** FRR 10.7.1 keeps any FlowSpec rule from any
+peer it has the session with; its manual says the validation procedure "is not
+available". The box asks the questions itself (`src/prismash/flowvalid.py`), of
+bgpd's unicast table, for the peers `flowspec peer` accepts:
+
+| Condition (RFC 8955 section 6, RFC 9117) | Refused with |
+|---|---|
+| the rule has a destination prefix | it has no destination prefix |
+| its peer is the source of the best-match unicast route for that prefix, or its AS_PATH is empty (made inside this network) | the route to its destination is from `<who>`; or, no unicast route covers its destination |
+| over eBGP, its left-most AS is that route's | its first AS is not the one of the route |
+| no more specific unicast route comes from another neighbouring AS | `<prefix>`, inside its destination, is routed by AS `<n>` |
+
+`flowspec peer <address> validation off` takes a peer at its word. It is for a
+mitigation system in another AS, which has no route to what it protects; one
+inside this network passes the second condition as it is. Two limits: bgpd's
+JSON does not carry a FlowSpec path's ORIGINATOR_ID, so behind a route reflector
+the reflector is the source compared; and an answer about a prefix is kept for
+60 seconds, so a withdrawn route takes the rule's right with it that much later.
+
+**One rule, two peers (#748).** bgpd prints the paths of a rule in one array and
+its peers in another table, in the same order; that order is the join. When both
+peers are accepted the action of bgpd's best path is the one enforced and the
+other rule is refused naming it.
+
 #### RSVP-TE (#739)
 
 FRR 10.7.1 has no RSVP-TE (its `pathd` is segment routing, another protocol),

@@ -118,6 +118,7 @@ import steering as steering_mod
 import trafficeng as te_mod
 import mplsshow
 import flowspec
+import flowvalid
 import cardrings
 import prefixsets as prefixsets_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
@@ -5524,7 +5525,8 @@ TREE = {
         "flowspec": ("drop what BGP FlowSpec peers ask to be dropped", {
             "interface": ("an interface the rules are enforced on, on the "
                           "way in", "<interface>"),
-            "peer": ("a neighbour whose rules are enforced, an address",
+            "peer": ("a neighbour whose rules are enforced; 'validation "
+                     "off' after it takes them without a route check",
                      "<address>"),
             "maximum-rules": ("rules enforced at most; the rest are refused "
                               "by name", "<1-10000>"),
@@ -20267,6 +20269,11 @@ class Shell:
             api = vppapi.client()
             try:
                 found = self.flowspec_rules(overlay=False)
+                if found is not None:
+                    v = self.__dict__.setdefault("_flow_validator",
+                                                 flowvalid.Validator(
+                                                     self.frr.show, time.monotonic))
+                    v.mark(found, conf)
                 state = flowspec.tick(api, found, conf, flowspec.own_addresses(),
                                       last)
             finally:
@@ -29277,9 +29284,18 @@ class Shell:
         """The rules `show flowspec` draws (#730), or None when bgpd is silent."""
         found = []
         for afi in ("ipv4", "ipv6"):
-            rc, detail = self.frr.show(f"show bgp {afi} flowspec detail json")
-            rc2, table = self.frr.show(f"show bgp {afi} flowspec json")
-            if rc != 0 or rc2 != 0:
+            # The table is read on both sides of the detail: the join is by
+            # the order of the paths, and a path that came or went between two
+            # readings would give one peer's action to another.
+            for _ in range(3):
+                rc0, before = self.frr.show(f"show bgp {afi} flowspec json")
+                rc, detail = self.frr.show(f"show bgp {afi} flowspec detail json")
+                rc2, table = self.frr.show(f"show bgp {afi} flowspec json")
+                if rc0 != 0 or rc != 0 or rc2 != 0:
+                    return None
+                if before == table:
+                    break
+            else:
                 return None
             found += flowspec.rules(flowspec.loads(detail) or [],
                                     flowspec.loads(table) or {}, afi)
