@@ -17855,13 +17855,8 @@ class Shell:
                 self.frr.drop_empty_bfd(handed)
                 # A VRF whose routes the reload may have left out of the VPN
                 # table, told to export again (#742, vpnexport.py).
-                for words in vpnexport.nudges(had, handed):
-                    rc, out = self.frr._exec(
-                        [x for w in words for x in ("-c", w)])
-                    if rc:
-                        self.err(f"{words[1]}: could not export again: "
-                                 f"{out.strip()[:40]}")
-                        return False
+                if not self.export_vpn_again(had, handed):
+                    return False
             elif self.real_routing(target.routing) or target.pref64:
                 # The same refusal as the check half above, and the same
                 # object: FRR_SILENT_REFUSED is where it is written.
@@ -29230,6 +29225,20 @@ class Shell:
         for sentence in why:
             self.err(sentence)
         return not why
+
+    def export_vpn_again(self, had, handed) -> bool:
+        """
+        bgpd told to export the VPN routes of each VRF a reload changed (#742):
+        `had` is the routing before it and `handed` what it was given. False,
+        saying which VRF, when bgpd did not take it: its routes may be gone.
+        """
+        for words in vpnexport.nudges(had, handed):
+            rc, out = self.frr._exec([x for w in words for x in ("-c", w)])
+            if rc:
+                self.err_prose("VPN routes not exported again",
+                               f"{words[1]}, {words[2]}: {out.strip()}")
+                return False
+        return True
 
     def check_flowspec(self, target) -> bool:
         """`flowspec` (#730): False, saying why, when it cannot be committed."""
