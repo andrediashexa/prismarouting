@@ -574,6 +574,7 @@ if [ "$MODE" != off ]; then
   sleep 12
   LOG=$(hx -c "show log last 200 kind flowspec" 2>&1)
   printf '%s\n' "$LOG" | tail -12 | cut -c1-170 | sed 's/^/  log: /'
+  LOG=$(printf '%s\n' "$LOG" | tr -s ' \n' '  ')     # a sentence wraps at 79 columns
   expect_in "the record says a rule was enforced" "enforced: ipv4" "$LOG"
   expect_in "that one was refused, and why" "is this box's own address" "$LOG"
   expect_in "and that they were removed, with the peer" "from 10.0.0.2 removed from the dataplane" "$LOG"
