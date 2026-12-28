@@ -1,5 +1,5 @@
 #!/bin/sh
-# OFF-RED-AT-LEAST: 6
+# OFF-RED-AT-LEAST: 8
 # BGP FlowSpec enforced in the dataplane (#730, stage 2): a peer announces
 # rules, the box drops the matching traffic and only that.
 #
@@ -184,9 +184,13 @@ cat > /tmp/udpsend.py <<'PY'
 import socket, sys, time
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 src, sport = sys.argv[2], int(sys.argv[3])
+size = int(sys.argv[4]) if len(sys.argv) > 4 else 64
+tos = int(sys.argv[5]) if len(sys.argv) > 5 else 0
+s.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, tos)
+s.setsockopt(socket.IPPROTO_IP, 10, 0)   # IP_MTU_DISCOVER: don't: fragment
 s.bind((src, sport))
 for _ in range(5):
-    s.sendto(b"x" * 64, ("10.20.0.2", int(sys.argv[1]))); time.sleep(0.1)
+    s.sendto(b"x" * size, ("10.20.0.2", int(sys.argv[1]))); time.sleep(0.1)
 PY
 cat > /tmp/tcpserve.py <<'PY'
 import socket, threading
@@ -208,10 +212,10 @@ except OSError:
     print(0)
 PY
 ip netns exec dst python3 /tmp/tcpserve.py > /dev/null 2>&1 &
-udp_got() {  # <dport> [source address] [source port]: datagrams the victim got of 5
+udp_got() {  # <dport> [source address] [source port] [size] [tos]: datagrams the victim got of 5
   ip netns exec dst python3 /tmp/udprecv.py "$1" > /tmp/udp.out 2>&1 &
   _r=$!; sleep 0.5
-  ip netns exec src python3 /tmp/udpsend.py "$1" "${2:-10.10.0.2}" "${3:-0}"
+  ip netns exec src python3 /tmp/udpsend.py "$1" "${2:-10.10.0.2}" "${3:-0}" "${4:-64}" "${5:-0}"
   wait $_r; cat /tmp/udp.out
 }
 tcp_got() { ip netns exec src python3 /tmp/tcpconn.py "$1" "${2:-10.10.0.2}"; }
@@ -235,6 +239,13 @@ all_probes() {  # <phase>: the near misses pass; the rules' traffic does what $2
   $_chk "D: source 10.10.0.99" "$(udp_got 5301 10.10.0.99)"
   passes "D near miss: source 10.10.0.2" "$(udp_got 5301 10.10.0.2)"
   $_chk "E: icmp echo" "$(ping_got)"
+  $_chk "L: packet length >= 1000 (payload 1200)" "$(udp_got 5701 10.10.0.2 0 1200)"
+  passes "L near miss: payload 800" "$(udp_got 5701 10.10.0.2 0 800)"
+  $_chk "Q: DSCP 46" "$(udp_got 5702 10.10.0.2 0 64 184)"
+  passes "Q near miss: DSCP 40" "$(udp_got 5702 10.10.0.2 0 64 160)"
+  passes "Q near miss: DSCP 0" "$(udp_got 5702 10.10.0.2 0 64 0)"
+  $_chk "R: fragments (payload 2000)" "$(udp_got 5703 10.10.0.2 0 2000)"
+  passes "R near miss: not fragmented" "$(udp_got 5703 10.10.0.2 0 100)"
   passes "F (rate limit, refused): udp 5500 still passes" "$(udp_got 5500)"
   passes "H (two operands, refused): udp 5600 still passes" "$(udp_got 5600)"
 }
@@ -276,6 +287,9 @@ neighbor 10.0.0.1 {
         route E { match { destination 10.20.0.0/24; protocol icmp; icmp-type =8; } then { discard; } }
         route F { match { destination 10.20.0.0/24; protocol udp; destination-port =5500; } then { rate-limit 9600; } }
         route G { match { destination 10.0.0.1/32; } then { discard; } }
+        route L { match { destination 10.20.0.0/24; protocol udp; packet-length >=1000; } then { discard; } }
+        route Q { match { destination 10.20.0.0/24; protocol udp; dscp =46; } then { discard; } }
+        route R { match { destination 10.20.0.0/24; protocol udp; fragment [ is-fragment ]; } then { discard; } }
         route H { match { destination 10.20.0.0/24; protocol udp; destination-port [ =5600 =5601 ]; } then { discard; } }
     }
 }
@@ -284,10 +298,10 @@ ip netns exec peer env exabgp.daemon.daemonize=false exabgp.log.destination=/tmp
   exabgp /tmp/exa.conf > /tmp/exa.out 2>&1 &
 EXA=$!
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.0.0.2')" -ge 8 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.0.0.2')" -ge 11 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
 SHOW=$(hx -c "show flowspec" 2>&1)
 printf '%s\n' "$SHOW" | head -30 | sed 's/^/  show: /'
-expect_in "bgpd holds the eight rules" "10.0.0.2" "$SHOW"
+expect_in "bgpd holds the eleven rules" "10.0.0.2" "$SHOW"
 
 echo
 echo "=========== before the peer is accepted: nothing is dropped ==========="
@@ -305,7 +319,7 @@ ip netns exec b env $BOXENV python3 /src/src/prismash/prismash.py --watch-events
   > /tmp/watch-b.log 2>&1 &
 WATCH=$!
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c ' enforced ')" -ge 5 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c ' enforced ')" -ge 8 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
 SHOW=$(hx -c "show flowspec" 2>&1)
 printf '%s\n' "$SHOW" | head -60 | sed 's/^/  show: /'
 all_probes drop

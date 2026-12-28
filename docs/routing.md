@@ -1232,11 +1232,34 @@ prefix; protocol; source, destination or either port; ICMP type and code (the
 ACL's port fields); one TCP flag bit. A component with more than one operand is
 refused by name because FRR prints the RFC's AND and OR bits the same way
 (`= 53 , = 80` is an OR, `>= 1024 , <= 2000` an AND) and the box does not
-guess; packet length, DSCP, fragment, flow label, rate, marking and redirect
-are refused by name until stage 3 (the classifier and the policer). A rule is
-never widened or narrowed to fit. A rule bgpd itself cannot parse (an `!=`
-operand on a port, measured) makes FRR 10.7.1 reset the peer's session with an
-UPDATE error; that is bgpd's, and cannot be avoided here.
+guess. Flow label, rate, marking and redirect are refused by name until the
+policer (stage 3b). A rule is never widened or narrowed to fit. A rule bgpd
+itself cannot parse (an `!=` operand on a port, measured) makes FRR 10.7.1
+reset the peer's session with an UPDATE error; that is bgpd's, and cannot be
+avoided here.
+
+**What the ACL plugin cannot say, the input classifier does (stage 3a).** A
+drop rule with a packet length, a DSCP, a fragment kind or a RANGE of ports,
+lengths, types or codes goes to a chain of classifier tables
+(`classify_add_del_table`, `classify_add_del_session`,
+`input_acl_set_interface`, still the binary API, still no barrier), on the same
+interfaces, beside the ACL. Measured with real UDP: the classifier reads from
+the start of the FRAME, so an IPv4 field is at 14 plus its place in the header
+(DSCP at byte 15, length 16-17, flags and offset 20-21, protocol 23, source
+26-29, destination 30-33, transport 34, TCP flags 47); a session is a
+mask/value on those bytes, so a range is written as a cover of aligned blocks
+(200 to 1500 is 12 sessions, at most two per bit of the field) and a port that
+is "source or destination" doubles them; a rule that would take more than 64
+sessions is refused by name, never approximated. Over the API a session key
+carries the vectors the table skips (without them VPP answers `invalid value`
+for any table that skips). A table's first all-zero vector is NOT part of what
+the CLI shows, which is why the box builds the tables itself. Packets with a
+VLAN tag are four bytes off and IPv4 options shift the transport header: only
+untagged, option-free IPv4 is classified (IPv6 through the classifier is not
+offered yet). `show flowspec` says `enforced` for these only when the sessions
+were read back (`classify_session_dump`) on every listed interface. The lab
+(`lab/flowspec.sh`) drops a 1200-byte datagram, DSCP 46 and a fragmented
+datagram and passes the near misses (800 bytes, DSCP 40 and 0, unfragmented).
 
 #### RSVP-TE (#739)
 

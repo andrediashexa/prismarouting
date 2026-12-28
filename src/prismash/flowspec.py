@@ -238,6 +238,25 @@ def translate(comps, acts, family):
     return out, []
 
 
+def route(comps, acts, family):
+    """
+    (engine, payload, gaps): how a rule is enforced. `acl` with its entries
+    when the ACL plugin can say it all; otherwise `classify` with its
+    (mask, value) sessions when the input classifier can (packet length, DSCP,
+    fragment, any range) and the action is a drop; otherwise (None, None, the
+    reasons the ACL plugin gave).
+    """
+    entries, gaps = translate(comps, acts, family)
+    if not gaps:
+        return "acl", entries, []
+    if [a for a in acts if a[0] == "drop"] and not actions_needed(acts):
+        import flowclass
+        sess, why = flowclass.sessions(comps, family)
+        if not why:
+            return "classify", sess, []
+    return None, None, gaps
+
+
 def actions_needed(acts):
     """The actions of a rule the ACL plugin cannot take, as (name, value)."""
     return [(n, v) for n, v in acts
@@ -245,9 +264,9 @@ def actions_needed(acts):
 
 
 def dataplane(comps, acts, family="ipv4"):
-    """What stage 2 can do with a rule: "enforceable", or "unsupported: <what>"."""
-    _, gaps = translate(comps, acts, family)
-    return "enforceable" if not gaps else "unsupported: " + ", ".join(gaps)
+    """What the dataplane can do with a rule: "enforceable", or "unsupported: <what>"."""
+    engine, _, gaps = route(comps, acts, family)
+    return "enforceable" if engine else "unsupported: " + ", ".join(gaps)
 
 
 def rules(detail, peers, family):
@@ -364,15 +383,17 @@ def key_of(rule):
 
 def plan(found, conf, local=()):
     """
-    (entries, verdicts): the deny entries of every rule that is enforced, and
-    for each rule key (key_of) a pair (verdict, why): `enforced`, `refused`
-    with the reason, or `ignored` for a peer the operator did not accept.
+    (entries, verdicts, sessions): the ACL's deny entries and the classifier's
+    (mask, value) sessions of every rule that is enforced, and for each rule
+    key (key_of) a pair (verdict, why): `enforced` with its engine (`acl` or
+    `classify`), `refused` with the reason, or `ignored` for a peer the
+    operator did not accept.
     `local` is the addresses of this box: a rule whose destination IS one is
     refused (a drop of the box's own address cuts off the peer that sent it,
     and the management with it), and a rule whose prefix merely CONTAINS one
     is enforced with that address let through before any drop.
     """
-    entries, verdicts, seen = [], {}, set()
+    entries, verdicts, seen, sessions = [], {}, set(), []
     mine = [ipaddress.ip_address(a) for a in local]
     taken = 0
     for r in found:
@@ -386,7 +407,12 @@ def plan(found, conf, local=()):
         if taken >= conf["maximum"]:
             verdicts[k] = ("refused", f"more than {conf['maximum']} rules")
             continue
-        got, _ = translate(r["components"], r["actions"], r["family"])
+        engine, got, _ = route(r["components"], r["actions"], r["family"])
+        if engine == "classify":
+            taken += 1
+            verdicts[k] = ("enforced", "classify")
+            sessions += [x for x in got if x not in sessions]
+            continue
         own = None
         for e in got:
             net = ipaddress.ip_network(e["dst"])
@@ -400,7 +426,7 @@ def plan(found, conf, local=()):
                            f"address {own}")
             continue
         taken += 1
-        verdicts[k] = ("enforced", "")
+        verdicts[k] = ("enforced", "acl")
         for e in got:
             t = json.dumps(e, sort_keys=True)
             if t not in seen:
@@ -420,7 +446,7 @@ def plan(found, conf, local=()):
                            "sport": (0, 65535), "dport": (0, 65535),
                            "tcp_flags": (0, 0)})
     entries = exempt + entries
-    return entries, verdicts
+    return entries, verdicts, sessions
 
 
 def _api_prefix(text):
@@ -702,8 +728,10 @@ def tick(api, found, conf, local, last):
     One pass of the enforcer: `last` is the state it wrote before ({} for
     none), and what it returns is the state to write now:
 
-        {"signature", "applied" (bool), "error", "verdicts" {key: [v, why]},
-         "readback" {"index", "entries", "interfaces"}, "wanted" (n entries)}
+        {"signature", "applied" (bool), "error", "verdicts" {key: [v, engine]},
+         "readback" {"index", "entries", "interfaces"}, "wanted" (n entries),
+         "classify": {"signature", "head", "tables", "interfaces", "wanted",
+                      "readback", "applied", "error"}}
 
     The dataplane is written only when what it is meant to hold changed or
     what it reads back is not that (a restarted VPP holds nothing); a failure
@@ -714,7 +742,7 @@ def tick(api, found, conf, local, last):
         return dict(last, error=("bgpd does not answer" if found is None
                                  else "this box's addresses could not be read"),
                     unchanged=True)
-    entries, verdicts = plan(found, conf, local)
+    entries, verdicts, sessions = plan(found, conf, local)
     sig = signature(entries, conf["interfaces"])
     back = read_back(api)
     want = {api.interface_index(i) for i in conf["interfaces"]} - {None}
@@ -727,31 +755,77 @@ def tick(api, found, conf, local, last):
         back = read_back(api)
     return {"signature": sig, "applied": not err, "error": err,
             "verdicts": {k: list(v) for k, v in verdicts.items()},
-            "readback": back, "wanted": len(entries)}
+            "readback": back, "wanted": len(entries),
+            "classify": classify_tick(api, sessions, conf, last.get("classify") or {})}
+
+
+def classify_tick(api, sessions, conf, last):
+    """
+    The classifier's half of a tick: the chain of tables holding `sessions`
+    on each listed interface, built beside the old one and swapped in, the old
+    one deleted after. Same state shape as the ACL's: what was meant, what the
+    dataplane reads back, and why not.
+    """
+    import flowclass
+    idx = sorted({api.interface_index(i) for i in conf["interfaces"]} - {None})
+    sig = signature([list(x) for x in sessions], conf["interfaces"])
+    head, tables = last.get("head"), last.get("tables") or []
+    held = flowclass.count(api, tables) if tables else 0
+    if sig == last.get("signature") and last.get("applied") \
+            and held == len(sessions) and idx == last.get("interfaces"):
+        return dict(last, readback=held)
+    err = ""
+    if not sessions or not idx:
+        flowclass.detach(api, last.get("interfaces") or [], head)
+        head, tables = None, []
+    else:
+        new, made, err = flowclass.build(api, sessions)
+        if not err:
+            ok, err = flowclass.attach(api, idx, new, head)
+            if ok:
+                for sw in set(last.get("interfaces") or []) - set(idx):
+                    api.call("input_acl_set_interface", {
+                        "sw_if_index": sw, "is_add": False,
+                        "ip4_table_index": head if head is not None else 0xFFFFFFFF,
+                        "ip6_table_index": 0xFFFFFFFF, "l2_table_index": 0xFFFFFFFF})
+                head, tables = new, made
+            else:
+                flowclass.release(api, new)
+    return {"signature": sig, "head": head, "tables": tables, "interfaces": idx,
+            "wanted": len(sessions),
+            "readback": flowclass.count(api, tables) if tables else 0,
+            "applied": not err, "error": err}
 
 
 def overlay(found, state, conf):
     """
     `found` with the state the enforcer wrote laid over it: `enforced` only
     for a rule the enforcer chose AND whose entries the dataplane read back
-    (every interface, every entry); `pending` for one it chose and could not
-    confirm; `refused` with its reason; `received` for what it never looked
-    at (no configuration, or a peer not accepted). The reason is shown on the
-    rule's dataplane line.
+    (every interface, every entry or session); `pending` for one it chose and
+    could not confirm; `refused` with its reason; `received` for what it never
+    looked at (no configuration, or a peer not accepted). The reason is shown
+    on the rule's dataplane line.
     """
     verdicts = state.get("verdicts") or {}
     back = state.get("readback") or {}
-    confirmed = (state.get("applied") and back.get("entries") == state.get("wanted")
-                 and bool(back.get("interfaces")))
+    cls = state.get("classify") or {}
+    confirmed = {
+        "acl": bool(state.get("applied") and back.get("entries") == state.get("wanted")
+                    and back.get("interfaces")),
+        "classify": bool(cls.get("applied") and cls.get("readback") == cls.get("wanted")
+                         and cls.get("interfaces"))}
+    errors = {"acl": state.get("error"), "classify": cls.get("error")}
     for r in found:
         v = verdicts.get(key_of(r))
         if not v or conf_empty(conf):
             continue
         if v[0] == "enforced":
-            r["state"] = "enforced" if confirmed else "pending"
-            r["dataplane"] = ("enforced on the dataplane" if confirmed else
+            engine = v[1] if v[1] in confirmed else "acl"
+            ok = confirmed[engine]
+            r["state"] = "enforced" if ok else "pending"
+            r["dataplane"] = ("enforced on the dataplane" if ok else
                               "chosen, not confirmed on the dataplane"
-                              + (f": {state['error']}" if state.get("error") else ""))
+                              + (f": {errors[engine]}" if errors[engine] else ""))
         elif v[0] == "refused":
             r["state"] = "refused"
             r["dataplane"] = v[1]

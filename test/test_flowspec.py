@@ -276,7 +276,7 @@ def main():
     r3 = dict(mkdrop(to="10.0.0.1/32"), peer="10.0.0.2")
     r4 = dict(mkdrop(to="10.30.0.0/24"), peer="10.9.9.9")
     r5 = dict(mkdrop(to="10.31.0.0/24"), dataplane="unsupported: rate")
-    ents, ver = f.plan([r1, r2, r3, r4, r5], conf, ["10.0.0.1", "10.20.0.1"])
+    ents, ver, _ = f.plan([r1, r2, r3, r4, r5], conf, ["10.0.0.1", "10.20.0.1"])
     check("a peer that is not accepted is ignored", ver[f.key_of(r4)][0] == "ignored")
     check("a rule on the box's own address is refused", ver[f.key_of(r3)][0] == "refused"
           and "own address" in ver[f.key_of(r3)][1])
@@ -285,7 +285,7 @@ def main():
     check("the box's address inside an attacked prefix is let through first",
           ents[0].get("permit") and ents[0]["dst"] == "10.20.0.1/32"
           and len(ents) == 3, str(ents))
-    ents, ver = f.plan([r1, r2, mkdrop(to="10.40.0.0/24"), mkdrop(to="10.41.0.0/24")],
+    ents, ver, _ = f.plan([r1, r2, mkdrop(to="10.40.0.0/24"), mkdrop(to="10.41.0.0/24")],
                        conf, [])
     check("beyond the maximum a rule is refused by name",
           ver[f.key_of(mkdrop(to="10.41.0.0/24"))] == ("refused", "more than 3 rules"))

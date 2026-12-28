@@ -20259,6 +20259,7 @@ class Shell:
         try:
             conf = flowspec.read_conf()
             held = last.get("wanted") or \
+                (last.get("classify") or {}).get("wanted") or \
                 (last.get("readback") or {}).get("index") is not None
             if flowspec.is_empty(conf) and not held:
                 return last
