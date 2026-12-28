@@ -1,6 +1,6 @@
 # The wiki, mirrored
 
-A read-only copy of <https://prismarouting.com.br>, so the pages can
+A read-only copy of <https://wiki.prismarouting.com.br>, so the pages can
 be read, searched and diffed from inside the repository.
 
 Snapshot taken 2026-12-28T06:43Z, 285 pages.

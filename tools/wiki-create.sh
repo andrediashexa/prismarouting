@@ -32,7 +32,7 @@
 # environment, as tools/wiki-push.sh requires.
 set -eu
 
-URL=${WIKI_URL:-https://prismarouting.com.br}
+URL=${WIKI_URL:-https://wiki.prismarouting.com.br}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 INDEX="$REPO/wiki/.ids"
 DRY=0

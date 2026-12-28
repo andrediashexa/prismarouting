@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **The wiki tools ask the wiki's own host** ([#743](https://github.com/andrediashexa/hexarouting/issues/743)). The wiki moved to `wiki.prismarouting.com.br`; the apex, now the home page, answers its API with a 308 that `tools/wiki-push.sh`, `wiki-create.sh` and `wiki-pull.sh` did not follow, so a push asked "is the token valid?" and a pull ended in a `JSONDecodeError`. Not `curl -L`, which drops the token when the host changes. Nothing on a box changes: `/releases` stays at the apex.
+
 ## 0.162.7 - BGP FlowSpec stage 3b: rate limit and DSCP marking, and a changed classifier rule is applied
 
 ### Added
