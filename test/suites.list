@@ -231,3 +231,4 @@ python3 test/test_mplsshow.py
 python3 test/test_flowspec.py
 python3 test/test_flowclass.py
 python3 test/test_flowvalid.py
+python3 test/test_vpnexport.py

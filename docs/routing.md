@@ -1174,7 +1174,7 @@ The second row is the same hole [#541](https://github.com/andrediashexa/hexarout
 found for a route leaked between VRFs, one layer down, so it is closed in the
 same place: `prisma-routing-leaks` reads `ip -j -f mpls route show`, and for
 each label whose way out is a tenant VRF puts `mpls local-label add eos 16 via
-ip4-lookup-in-table 10` in VPP, and takes it out again when the kernel's goes.
+ip4-lookup-in-table 10` in VPP (`ip6-` for a label that serves IPv6, below), and takes it out again when the kernel's goes.
 Without it the reply died at the box (measured: label 16 not in VPP's MPLS FIB,
 the request seen at the customer and no reply on the wire).
 
@@ -1183,12 +1183,34 @@ in a `bgpd.conf` read at start came out as the RD, so the PE side is configured
 by `vtysh` like the box; `label vpn export allocation-mode per-nexthop` does
 not help a connected route, which has no next hop to label.
 
-**Not offered yet:** `ipv6 vpn` (VPNv6), and 6PE ([#742](https://github.com/andrediashexa/hexarouting/issues/742)). Measured, so the next attempt starts from here:
+**IPv6 customers: `ipv6 vpn` (VPNv6), over an IPv6 core ([#749](https://github.com/andrediashexa/hexarouting/issues/749)).** The
+same statements under `address-family ipv6 vpn` and, in the VRF, `address-family
+ipv6 unicast`. `lab/mpls-vpn6.sh` pings from a host in `red` to the PE's IPv6
+customer and back. The core has to be IPv6 on the links and on the PEs' session
+addresses. The kernel writes the box's label as `16 dev red` whichever family it
+serves, so `prisma-routing-leaks` asks bgpd (`show bgp ipv6 vpn detail json`, the
+VRF's own routes, only while a label is not known from it) and puts it in VPP as
+`via ip6-lookup-in-table 10`; a label bgpd has not named yet is taken as IPv4's.
+
+**Two things FRR 10.7.1 does to a VRF's VPN routes, and what the box does.** Both
+hold for IPv4 as well, and both leave a running configuration that looks right:
+
+* **The export route target becomes the RD.** A VRF instance with no `bgp
+  router-id` takes one from the first IPv4 address the VRF gets, and bgpd then
+  frees the export RT and puts the RD there, configured or not (fixed in FRR's
+  development branch, not in 10.7). A commit now gives the box's own `bgp
+  router-id` to each VRF instance that has `export vpn` and names none, and it
+  shows in the configuration. When the default instance has no `bgp router-id`
+  either there is none to give, so it SHOULD be typed.
+* **The same RD said twice withdraws the routes.** `rd vpn export X` over the X
+  already there takes them out of the VPN table and returns, and frr-reload sends
+  each added line twice. After a commit that changed a VRF's instance the box says
+  its export route target once more, which exports everything again.
+
+**Not offered: 6PE, and VPNv6 over an IPv4-only core** ([#742](https://github.com/andrediashexa/hexarouting/issues/742)):
 
 * **The dataplane can.** VPP takes an IPv6 prefix with an IPv4 next hop and an out-label (`ip route add 2001:db8:8::8/128 via 10.0.0.2 host-veth-vpp out-labels 100`) and a ping through it passes with the label on the wire. What cannot is the kernel path that feeds it: Linux refuses `via inet <v4>` on an IPv6 route.
-* **FRR cannot, over an IPv4 core.** `address-family ipv6 vpn` on a session whose update-source has no IPv6 address makes bgpd send Cease/Unspecific straight after the OPEN, forever ("No local IPv6 address, and zebra does not support V6 routing with v4 nexthops"). Both PEs need an IPv6 address on the update-source, and then the next hop is that IPv6 address.
-* **Over an IPv6 core the ingress half works with no new code.** With IPv6 on the links and on the PEs' loopbacks and an IPv6 labeled transport, FRR hands the box a VPNv6 route and zebra writes it through the kernel to VPP with two labels (`2001:db8:9::/64  mpls-label[102][17] via 2001:db8:a::2` in VPP's ip6 table 10).
-* **Open.** The box's own VRF never exported its connected IPv6 route to the VPN (the other PE, configured the same, did: "waiting for a valid per-label nexthop"), so the return path was not reached; and the box's per-VRF label would need `ip6-lookup-in-table`, which `prisma-routing-leaks` cannot know from the kernel's `16 dev red`. No lab is added for the half that works: it would read as VPNv6 support.
+* **FRR cannot.** `address-family ipv6 vpn` on a session whose update-source has no IPv6 address makes bgpd send Cease/Unspecific straight after the OPEN, forever ("No local IPv6 address, and zebra does not support V6 routing with v4 nexthops").
 
 #### BGP FlowSpec: what bgpd holds, and what the dataplane drops (#730)
 

@@ -119,6 +119,7 @@ import trafficeng as te_mod
 import mplsshow
 import flowspec
 import flowvalid
+import vpnexport
 import cardrings
 import prefixsets as prefixsets_mod
 from system import (System, SnmpDaemon, SnmpUser, User, dns_error, DNS_MAX,
@@ -1145,7 +1146,8 @@ def frr_lines(cfg):
     uses its routing makes, then the routing itself. The one place both are
     joined, so a reload, a check and a commit check hand FRR the same text.
     """
-    return compiled_lines(cfg) + with_pref64(list(cfg.routing), cfg)
+    return compiled_lines(cfg) + vpnexport.with_router_id(
+        with_pref64(list(cfg.routing), cfg))
 
 
 def compiled_lines(cfg):
@@ -17839,6 +17841,8 @@ class Shell:
         if d["routing_changed"]:
             if self.frr.available():
                 handed = frr_lines(target)
+                had = self.frr.running() if any(
+                    "export vpn" in l for l in handed) else []
                 rc, out = self.frr.reload(handed)
                 if rc:
                     print(out)
@@ -17851,6 +17855,15 @@ class Shell:
                     if not compiled_map_warning(line, handed):
                         print(f"  frr: {line}")
                 self.frr.drop_empty_bfd(handed)
+                # A VRF whose routes the reload may have left out of the VPN
+                # table, told to export again (#742, vpnexport.py).
+                for words in vpnexport.nudges(had, handed):
+                    rc, out = self.frr._exec(
+                        [x for w in words for x in ("-c", w)])
+                    if rc:
+                        self.err(f"{words[1]}: could not export again: "
+                                 f"{out.strip()[:40]}")
+                        return False
             elif self.real_routing(target.routing) or target.pref64:
                 # The same refusal as the check half above, and the same
                 # object: FRR_SILENT_REFUSED is where it is written.
