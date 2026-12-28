@@ -63,9 +63,10 @@ main (void)
 	   "each protocol on its own: tcp %u udp %u other %u of %u",
 	   each[0], each[1], each[2], total);
   }
-  CHECK (bpa_map_of (6) == BPA_MAP_TCP && bpa_map_of (17) == BPA_MAP_UDP
-	   && bpa_map_of (1) == BPA_MAP_OTHER && bpa_map_of (47) == BPA_MAP_OTHER
-	   && bpa_map_of (58) == BPA_MAP_OTHER,
+  CHECK (bpa_map_of (BPA_PROTO_TCP) == BPA_MAP_TCP
+	   && bpa_map_of (BPA_PROTO_UDP) == BPA_MAP_UDP
+	   && bpa_map_of (BPA_PROTO_ICMP) == BPA_MAP_OTHER
+	   && bpa_map_of (BPA_PROTO_GRE) == BPA_MAP_OTHER,
 	 "a protocol went to another one's map");
   vec_free (v);
   printf ("  ports in use and ports held, summed over every block\n");

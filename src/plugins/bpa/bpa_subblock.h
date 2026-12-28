@@ -27,10 +27,15 @@
 #define BPA_MAP_OTHER 2
 #define BPA_N_MAPS    3
 
+/* `proto` is a bpa_proto_t, NOT the number in the IP header: written against 6
+ * and 17 at first, this sent every protocol to the third map, one map for all
+ * again, and nine labs of the NAT passed (lab/ports-per-protocol.sh did not). */
 static_always_inline u32
 bpa_map_of (u8 proto)
 {
-  return proto == 6 ? BPA_MAP_TCP : proto == 17 ? BPA_MAP_UDP : BPA_MAP_OTHER;
+  return proto == BPA_PROTO_TCP	  ? BPA_MAP_TCP
+	 : proto == BPA_PROTO_UDP ? BPA_MAP_UDP
+				  : BPA_MAP_OTHER;
 }
 
 /*

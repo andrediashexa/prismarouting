@@ -57,12 +57,21 @@ send() {
   vppctl packet-generator delete p >/dev/null 2>&1
 }
 # <count> sessions of <proto> from <subscriber>, source ports from <first>
-fill() { i=0; while [ "$i" -lt "$4" ]; do send pg0 "$1" "$2" $(( $3 + i )) 8.8.8.8 53; i=$((i + 1)); done; }
+# what each was translated to is kept in $MAP, from the packet's own trace
+MAP=/tmp/ports-map; : > "$MAP"
+fill() {
+  i=0
+  while [ "$i" -lt "$4" ]; do
+    vppctl clear trace >/dev/null; vppctl trace add pg-input 1 >/dev/null
+    send pg0 "$1" "$2" $(( $3 + i )) 8.8.8.8 53
+    vppctl show trace | grep -o 'BPA in2out .*new session' >> "$MAP"
+    i=$((i + 1))
+  done
+}
+pubs() { grep "proto $1 " "$MAP" | grep -F "$2:" | grep -oE '200\.150\.0\.[0-9]+:[0-9]+' | sort; }
 sub() { vppctl show bpa subscriber "$1"; }
 each() { sub "$1" | sed -n "s/.*$2 \([0-9]*\),.*ports each.*/\1/p" | head -1; }
 refused() { sub "$1" | sed -n 's/.*refusals: ports \([0-9]*\).*/\1/p'; }
-# the public port of a session, by its protocol and private port
-public() { vppctl show bpa session | grep -i "$1" | grep -E "$2:$3([^0-9]|$)" | grep -oE '200\.150\.0\.[0-9]+:[0-9]+' | head -1; }
 
 echo "=========== 1. $FIRST takes every port of the block ==========="
 fill "$FIRST" 100.64.0.5 30001 8
@@ -75,18 +84,17 @@ echo
 echo "=========== 2. and UDP has as many of its own ==========="
 fill UDP 100.64.0.5 40001 8
 S2=$(sub 100.64.0.5); printf '%s\n' "$S2" | sed 's/^/  /'
-vppctl show bpa session | sed 's/^/  /' | head -24
 UDP_IN=$(each 100.64.0.5 udp); TCP_IN=$(each 100.64.0.5 tcp); AFTER=$(refused 100.64.0.5)
 BLOCKS=$(printf '%s\n' "$S2" | grep -c '^  block ')
-T_PORTS=$(vppctl show bpa session | grep -i "tcp" | grep -oE '200\.150\.0\.[0-9]+:[0-9]+' | sort)
-U_PORTS=$(vppctl show bpa session | grep -i "udp" | grep -oE '200\.150\.0\.[0-9]+:[0-9]+' | sort)
+T_PORTS=$(pubs tcp 100.64.0.5); U_PORTS=$(pubs udp 100.64.0.5)
+sed 's/^/  /' "$MAP"
 fill UDP 100.64.0.5 40101 1
 OVER=$(refused 100.64.0.5)
 
 echo
 echo "=========== 3. one public port, two sessions: each reply to its own ==========="
-PUB=$(public tcp 100.64.0.5 30003)
-UPRIV=$(vppctl show bpa session | grep -i udp | grep -E "$PUB([^0-9]|$)" | grep -oE '100\.64\.0\.5:[0-9]+' | head -1)
+PUB=$(grep "100.64.0.5:30003 .*proto tcp" "$MAP" | grep -oE '200\.150\.0\.[0-9]+:[0-9]+')
+UPRIV=$(grep -- "-> ${PUB:-none} proto udp" "$MAP" | grep -oE '100\.64\.0\.5:[0-9]+' | head -1)
 echo "  public ${PUB:-?}: tcp from 100.64.0.5:30003, udp from ${UPRIV:-?}"
 back() {  # <proto>: what the reply on $PUB was translated to
   vppctl clear trace >/dev/null; vppctl trace add pg-input 1 >/dev/null
