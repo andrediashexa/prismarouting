@@ -235,6 +235,12 @@ NO_ACTION = 0
 TO_TABLE = 1
 
 
+#: The opaque index of the redirect chain's sessions: nothing reads it on the
+#: way to a route, and it tells this chain from traffic-steering's, which uses
+#: the same input classifier, when nobody recorded which is which ("FS").
+OURS = 0x4653
+
+
 def item(mask, value, hit_next=DROP, opaque=NOT_SET, table=None):
     """
     A session to build: its mask and value, what a hit does, its opaque index,
@@ -395,6 +401,74 @@ def swap(api, new, want, old, held, message=INPUT_ACL):
     if old is not None and not stuck:
         release(api, old)
     return True, ""
+
+
+def interfaces(api):
+    """The sw_if_index of every interface, [] when the dataplane does not say."""
+    r = api.dump("sw_interface_dump", {"sw_if_index": NOT_SET,
+                                       "name_filter_valid": False,
+                                       "name_filter": ""})
+    return [row["sw_if_index"] for row in (r.fields or {}).get("rows", [])
+            if "sw_if_index" in row] if r.ok else []
+
+
+def take_back(api):
+    """
+    Every input classifier whose sessions are all marked OURS off its
+    interface and deleted: a redirect chain of a pass that was cut short and
+    recorded nothing. "" or why not. Anybody else's is left where it is.
+    """
+    heads = {}
+    for sw in interfaces(api):
+        t = attached(api, sw)
+        if t is None or t is False:
+            continue
+        d = api.dump("classify_session_dump", {"table_id": t})
+        rows = (d.fields or {}).get("rows", []) if d.ok else []
+        if rows and all(x.get("opaque_index") == OURS for x in rows):
+            if not _set(api, INPUT_ACL, sw, t, False).ok:
+                return f"interface {sw}: the old redirect did not come off"
+            heads[t] = sw
+    for t in heads:
+        release(api, t)
+    return ""
+
+
+def leftovers(api, mine, sws):
+    """
+    The heads of the policer chains whose every session names a policer of
+    `mine` (indexes), or None with why. For a pass that was cut short and
+    recorded nothing (flowspec.reclaim).
+
+    A session of an INPUT classifier says 0 or 1 in the same field (deny,
+    permit) where a policer's says its index, so every table an input
+    classifier of `sws` reaches is left alone, whatever its sessions say.
+    """
+    r = api.call("classify_table_ids", {})
+    if not r.ok:
+        return None, f"the classifier's tables could not be read: {r.reason}"
+    nexts = {}
+    for t in r.fields.get("ids") or []:
+        i = api.call("classify_table_info", {"table_id": t})
+        if not i.ok:
+            return None, f"classifier table {t} could not be read: {i.reason}"
+        nexts[t] = i.fields.get("next_table_index", NOT_SET)
+    kept = set()
+    for sw in sws:
+        t = attached(api, sw)
+        if t is False:
+            return None, f"interface {sw}: its classifier could not be read"
+        while t in nexts and t not in kept:
+            kept.add(t)
+            t = nexts[t]
+    ours = set()
+    for t in set(nexts) - kept:
+        d = api.dump("classify_session_dump", {"table_id": t})
+        hits = [x.get("hit_next_index") for x in
+                (d.fields or {}).get("rows", [])] if d.ok else []
+        if hits and set(hits) <= set(mine):
+            ours.add(t)
+    return sorted(ours - {nexts[t] for t in ours}), ""
 
 
 def count(api, tables):

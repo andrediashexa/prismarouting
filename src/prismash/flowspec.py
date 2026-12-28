@@ -534,7 +534,7 @@ def plan(found, conf, local=()):
     import flowclass
     entries, verdicts, seen, sessions, police = [], {}, set(), [], []
     mine = [ipaddress.ip_address(a) for a in local]
-    taken = 0
+    taken, by_peer, limits = 0, {}, conf.get("limits") or {}
     moves, exempt_cls, exempt_pol = [], set(), set()
     frameless = no_frame(conf["interfaces"])
     decided = {}
@@ -560,6 +560,12 @@ def plan(found, conf, local=()):
         if taken >= conf["maximum"]:
             verdicts[k] = ("refused", f"more than {conf['maximum']} rules")
             continue
+        # A peer's own ceiling: one that announces thousands takes its share
+        # and leaves the rest of the box's to the others.
+        top = limits.get(r["peer"])
+        if top is not None and by_peer.get(r["peer"], 0) >= top:
+            verdicts[k] = ("refused", f"more than {top} rules from {r['peer']}")
+            continue
         engine, got, _ = route(r["components"], r["actions"], r["family"])
         if engine in ("redirect", "police"):
             if frameless:
@@ -577,6 +583,7 @@ def plan(found, conf, local=()):
                                f"address {exact}")
                 continue
             taken += 1
+            by_peer[r["peer"]] = by_peer.get(r["peer"], 0) + 1
             decided[same] = r["peer"]
             verdicts[k] = ("enforced", engine)
             if engine == "redirect":
@@ -602,6 +609,7 @@ def plan(found, conf, local=()):
                            f"address {own}")
             continue
         taken += 1
+        by_peer[r["peer"]] = by_peer.get(r["peer"], 0) + 1
         decided[same] = r["peer"]
         verdicts[k] = ("enforced", "acl")
         for e in got:
@@ -623,11 +631,12 @@ def plan(found, conf, local=()):
                            "sport": (0, 65535), "dport": (0, 65535),
                            "tcp_flags": (0, 0)})
     entries = exempt + entries
-    permits = [flowclass.item(m, v, flowclass.PERMIT)
+    permits = [flowclass.item(m, v, flowclass.PERMIT, flowclass.OURS)
                for m, v in flowclass.exempt(sorted(exempt_cls))]
     moves.sort(key=lambda m: (m["order"], m["key"]))
     sessions = flowclass.unique(permits + [
-        flowclass.item(m, v, table=mv["table"]) for mv in moves
+        flowclass.item(m, v, opaque=flowclass.OURS, table=mv["table"])
+        for mv in moves
         for m, v in mv["sessions"]])
     police.sort(key=lambda p: (p.pop("order"), p["key"]))
     for pol in police:
@@ -813,14 +822,14 @@ def read_back(api):
 
 HIERARCHY = "flowspec"
 SAYS = ("under 'flowspec': interface <name>, peer <address> "
-        "[validation off], maximum-rules <n>")
+        "[validation off|maximum-rules <n>], maximum-rules <n>")
 _NAME = __import__("re").compile(r"^[A-Za-z0-9._/-]{1,48}$")
 
 
 def empty_conf():
     """The model of a box that enforces nothing."""
     return {"interfaces": [], "peers": [], "novalidate": [],
-            "maximum": RULES_DEFAULT}
+            "maximum": RULES_DEFAULT, "limits": {}}
 
 
 def is_empty(held):
@@ -856,6 +865,8 @@ def stage(held, words):
         return None
     if kw == "peer" and args[1:2] == ["validation"]:
         return _stage_validation(held, args[0], args[2:], neg)
+    if kw == "peer" and args[1:2] == ["maximum-rules"]:
+        return _stage_limit(held, args[0], args[2:], neg)
     if kw not in ("interface", "peer") or len(args) != 1:
         return SAYS
     key = "interfaces" if kw == "interface" else "peers"
@@ -873,6 +884,8 @@ def stage(held, words):
         held[key].remove(val)
         if key == "peers" and val in held["novalidate"]:
             held["novalidate"].remove(val)
+        if key == "peers":
+            held["limits"].pop(val, None)
     elif val not in held[key]:
         held[key].append(val)
     return None
@@ -902,6 +915,31 @@ def _stage_validation(held, peer, args, neg):
     return None
 
 
+def _stage_limit(held, peer, args, neg):
+    """
+    `peer <address> maximum-rules <n>`, and its `no`: the most rules of that
+    peer that are enforced, inside the box's own `maximum-rules`. It accepts
+    the peer as well, as `validation off` does.
+    """
+    from system import is_number
+    try:
+        val = str(ipaddress.ip_address(peer))
+    except ValueError:
+        return "peer <address>: the neighbour's address, as bgpd names it"
+    if neg:
+        if len(args) > 1 or val not in held["limits"]:
+            return f"no maximum-rules: {val} has no limit of its own"
+        del held["limits"][val]
+        return None
+    if not (len(args) == 1 and is_number(args[0])
+            and 1 <= int(args[0]) <= RULES_MAX):
+        return f"peer <address> maximum-rules <1-{RULES_MAX}>"
+    if val not in held["peers"]:
+        held["peers"].append(val)
+    held["limits"][val] = int(args[0])
+    return None
+
+
 def check(held):
     """Why this model cannot be committed, as a list of sentences."""
     out = []
@@ -912,12 +950,47 @@ def check(held):
     return out
 
 
+def pair_findings(mine, theirs):
+    """
+    Where the two boxes of an HA pair would not enforce the same FlowSpec
+    rules, as sentences for `show cgnat ha`. Nothing is copied between them:
+    each has its own BGP sessions and is sent the rules itself, so what has to
+    agree is who they are taken from and how many. The interfaces are left out,
+    each box naming its own; whether there is any is not.
+    """
+    if is_empty(mine) and is_empty(theirs):
+        return []
+    out = []
+    for a, b, here, there in ((mine, theirs, "this box", "the peer"),
+                              (theirs, mine, "the peer", "this box")):
+        if a["interfaces"] and not b["interfaces"]:
+            out.append(f"flowspec: {here} enforces rules on an interface and "
+                       f"{there} on none, so a takeover changes what is dropped")
+        out += [f"flowspec: peer {p} is accepted on {here} and not on {there}"
+                for p in sorted(set(a["peers"]) - set(b["peers"]))]
+    for p in sorted(set(mine["peers"]) & set(theirs["peers"])):
+        if (p in mine["novalidate"]) != (p in theirs["novalidate"]):
+            out.append(f"flowspec: the rules of peer {p} are validated on one "
+                       "box and not on the other")
+        a, b = mine["limits"].get(p), theirs["limits"].get(p)
+        if a != b:
+            out.append(f"flowspec: peer {p} may have {a or 'any number of'} "
+                       f"rules on this box and {b or 'any number of'} on the peer")
+    if mine["maximum"] != theirs["maximum"]:
+        out.append(f"flowspec: at most {mine['maximum']} rules on this box and "
+                   f"{theirs['maximum']} on the peer")
+    return out
+
+
 def lines(held):
     """The statements a file carries, flat, in a fixed order."""
     out = [f"{HIERARCHY} interface {i}" for i in sorted(held["interfaces"])]
     out += [f"{HIERARCHY} peer {p}"
             + (" validation off" if p in held["novalidate"] else "")
             for p in sorted(held["peers"])]
+    limits = held.get("limits") or {}
+    out += [f"{HIERARCHY} peer {p} maximum-rules {limits[p]}"
+            for p in sorted(limits)]
     if held["maximum"] != RULES_DEFAULT:
         out.append(f"{HIERARCHY} maximum-rules {held['maximum']}")
     return out
@@ -937,7 +1010,8 @@ def write_conf(held, path=None):
             json.dump({"interfaces": sorted(held["interfaces"]),
                        "peers": sorted(held["peers"]),
                        "novalidate": sorted(held["novalidate"]),
-                       "maximum": held["maximum"]}, f, indent=1)
+                       "maximum": held["maximum"],
+                       "limits": held.get("limits") or {}}, f, indent=1)
             f.write("\n")
         os.replace(tmp, path)
     except OSError as e:
@@ -959,6 +1033,10 @@ def read_conf(path=None):
             if str(ipaddress.ip_address(p)) in held["peers"]:
                 held["novalidate"].append(str(ipaddress.ip_address(p)))
         held["maximum"] = max(1, min(RULES_MAX, int(doc.get("maximum", RULES_DEFAULT))))
+        for p, n in (doc.get("limits") or {}).items():
+            if str(ipaddress.ip_address(p)) in held["peers"]:
+                held["limits"][str(ipaddress.ip_address(p))] = \
+                    max(1, min(RULES_MAX, int(n)))
     except (OSError, ValueError, TypeError, AttributeError):
         return empty_conf()
     return held
@@ -1110,8 +1188,10 @@ def tick(api, found, conf, local, last, stats=read_stats):
             "keys": [e.get("rule", "") for e in entries],
             "counts": counted,
             "raw": raw,
-            "classify": classify_tick(api, sessions, conf, last.get("classify") or {}),
-            "police": police_tick(api, police, conf, last.get("police") or {})}
+            "classify": guarded(classify_tick, api, sessions, conf,
+                                last.get("classify") or {}),
+            "police": guarded(police_tick, api, police, conf,
+                              last.get("police") or {})}
 
 
 def classify_tick(api, sessions, conf, last):
@@ -1128,8 +1208,10 @@ def classify_tick(api, sessions, conf, last):
     was = last.get("interfaces") or []
     held = flowclass.count(api, tables) if tables else 0
     if not sessions and not tables:
+        # With no record at all, a pass that was cut short may have left one.
+        left = flowclass.take_back(api) if not last else ""
         return {"signature": sig, "head": None, "tables": [], "interfaces": idx,
-                "wanted": 0, "readback": 0, "applied": True, "error": ""}
+                "wanted": 0, "readback": 0, "applied": not left, "error": left}
     # Ours only while the dataplane still holds what was written: after a
     # restart of VPP these numbers are free, or another feature's.
     alive = bool(tables) and held == last.get("held", last.get("wanted"))
@@ -1138,6 +1220,8 @@ def classify_tick(api, sessions, conf, last):
             and all(flowclass.attached(api, sw) == head for sw in idx):
         return dict(last, readback=held)
     old, err, new, made = (head if alive else None), gone, None, []
+    if not err and not alive:
+        err = flowclass.take_back(api)
     if not err and sessions:
         new, made, err = flowclass.build(api, sessions)
     if not err:
@@ -1228,9 +1312,11 @@ def police_tick(api, police, conf, last):
     A policer is read back BY NAME: policer_details carries no index. The names
     also say whether the dataplane is the one that was written: a restarted VPP
     holds none of them, and the indexes in `last` are then not ours to delete
-    (they are the ones just made). A name of ours that `last` does not list is a
-    chain nobody recorded, still on the interface: said, and not written over,
-    because an add there would answer "ok" and do nothing.
+    (they are the ones just made). A name of ours that `last` does not list is
+    of a pass that was cut short and recorded nothing, its chain perhaps on the
+    interface, where an add would answer "ok" and do nothing: reclaim() takes it
+    out first. Until 0.162.11 it was only said ("restart the dataplane"), and
+    every rate, marking and drop by length stayed out until somebody did.
     """
     import flowclass
     idx, gone = _indexes(api, conf["interfaces"])
@@ -1243,10 +1329,15 @@ def police_tick(api, police, conf, last):
              "policers": [], "names": [], "gen": gen, "wanted": 0,
              "wanted_policers": 0, "readback": 0, "readback_policers": 0,
              "applied": True, "error": ""}
-    if not police and not names:
+    if not police and not names and last:
         return empty       # nothing wanted, nothing held: no message at all
     want = len(flowclass.unique(police_items(police, range(len(police) + 1)))) \
         if police else 0
+    if _policer_names(api) is None:
+        # Not "it holds none", which is a restarted dataplane and would have
+        # this pass forget what it has there and build a second one.
+        return dict(last or empty, applied=False,
+                    error="the dataplane's policers could not be read")
     alive = bool(names) and policers_held(api, names) == len(names)
     if sig == last.get("signature") and last.get("applied") and alive \
             and flowclass.count(api, tables) == want and idx == was:
@@ -1256,7 +1347,7 @@ def police_tick(api, police, conf, last):
     err, made, fresh, new, new_tables = gone, [], [], None, []
     stray = strays(api, names)
     if stray and not err:
-        err = f"policer {stray[0]} is held and not recorded: restart the dataplane"
+        err = reclaim(api, stray)
     if police and not err:
         gen += 1
         fresh = [f"fs{gen}-{n}" for n in range(len(police))] + [f"fs{gen}-x"]
@@ -1325,12 +1416,160 @@ def strays(api, names):
                   if re.match(r"^fs\d+-(\d+|x)$", n) and n not in names)
 
 
+#: How many policer indexes reclaim() asks about. They are a pool's, given out
+#: from the lowest free one, so a box's own are the first few.
+INDEXES_MAX = 4096
+
+
+def reclaim(api, stray):
+    """
+    Take out of the dataplane the policers called `stray` and the chains that
+    lead to them; "" when they are gone, or why not. Nothing is deleted while
+    an interface may still use it: each chain comes off every interface first,
+    which is safe to ask of one that has another table or none (VPP refuses a
+    removal that does not name the table there, policer_classify.c).
+    """
+    import flowclass
+    where, left = {}, set(stray)
+    for i in range(INDEXES_MAX):
+        if not left:
+            break
+        r = api.dump("policer_dump_v2", {"policer_index": i})
+        for row in (r.fields or {}).get("rows", []) if r.ok else []:
+            name = str(row.get("name", "")).rstrip("\x00")
+            if name in left:
+                left.discard(name)
+                where[name] = i
+    if left:
+        return f"policer {min(left)} is held and its index was not found"
+    sws = flowclass.interfaces(api)
+    if not sws:
+        return "the dataplane's interfaces could not be read"
+    heads, why = flowclass.leftovers(api, where.values(), sws)
+    if heads is None:
+        return why
+    for head in heads:
+        for sw in sws:
+            api.call(flowclass.POLICER, {
+                "sw_if_index": sw, "is_add": False, "ip4_table_index": head,
+                "ip6_table_index": NO_ACL, "l2_table_index": NO_ACL})
+        if not flowclass.release(api, head):
+            return f"classifier table {head} was not deleted"
+    kept = _policers_del(api, where.values())
+    return f"policer {kept[0]} was not deleted" if kept else ""
+
+
+def unreached(last, why):
+    """
+    `last` when the dataplane could not be asked: nothing it holds is known, so
+    nothing is `enforced`, and what was made is kept to be compared next time.
+    """
+    out = dict(last, applied=False, error=why)
+    for half in ("classify", "police"):
+        if last.get(half):
+            out[half] = dict(last[half], applied=False, error=why)
+    return out
+
+
+def guarded(half, api, wanted, conf, last):
+    """
+    One half of a pass (classify_tick, police_tick), a failure inside it kept
+    to it: what the other half did is recorded all the same, and this one is
+    not `enforced` and says why.
+    """
+    try:
+        return half(api, wanted, conf, last)
+    except Exception as e:     # noqa: BLE001 - see the docstring
+        return dict(last, applied=False,
+                    error=f"the pass failed: {type(e).__name__}: {str(e)[:80]}")
+
+
 def policers_held(api, names):
     """How many of the policers called `names` the dataplane still holds, read back."""
     if not names:
         return 0
     have = _policer_names(api) or set()
     return len([n for n in names if n in have])
+
+
+def confirmations(state):
+    """{engine: the dataplane read back all this state wanted of that engine}."""
+    back = state.get("readback") or {}
+    cls = state.get("classify") or {}
+    pol = state.get("police") or {}
+    return {
+        "acl": bool(state.get("applied") and back.get("entries") == state.get("wanted")
+                    and back.get("interfaces")),
+        "redirect": bool(cls.get("applied") and cls.get("readback") == cls.get("wanted")
+                         and cls.get("interfaces")),
+        "police": bool(pol.get("applied") and pol.get("readback") == pol.get("wanted")
+                       and pol.get("readback_policers") == pol.get("wanted_policers")
+                       and pol.get("interfaces"))}
+
+
+#: More rules of one peer than this doing the same thing in one pass are said
+#: in one event. The record holds about 1500 events (events.EVENTS_MAX), and a
+#: peer whose session flaps with 1000 rules would push out everything else.
+EVENTS_EACH = 10
+
+
+def outcomes(state):
+    """
+    {rule key: (what, why)} of a state, for the audit trail: `enforced` only
+    when the dataplane read it back, `refused` with the reason. A rule still
+    pending, or of a peer nobody accepted, is not an outcome.
+    """
+    sure = confirmations(state)
+    out = {}
+    for k, v in (state.get("verdicts") or {}).items():
+        if v[0] == "enforced" and sure.get(v[1], sure["acl"]):
+            out[k] = ("enforced", "")
+        elif v[0] == "refused":
+            out[k] = ("refused", v[1])
+    return out
+
+
+def changes(last, now):
+    """
+    What one pass changed, as [(severity, peer, text, reason)] for the event
+    record: a rule enforced, refused, or no longer enforced because the peer
+    withdrew it, its session ended or the configuration changed. A rule
+    pending in both, or put back by the same pass that found it gone, is no
+    change.
+    """
+    before, after = outcomes(last), outcomes(now)
+    pending = {k for k, v in (now.get("verdicts") or {}).items()
+               if v[0] == "enforced"} - set(after)
+    groups = {}
+    for k in sorted(set(before) | set(after)):
+        was, is_ = before.get(k), after.get(k)
+        if was == is_:
+            continue
+        if is_:
+            what, why = is_
+        elif was[0] != "enforced":
+            continue
+        elif k in pending:
+            what, why = "pending", "the dataplane does not confirm it"
+        else:
+            what, why = "removed", "no longer announced or accepted"
+        groups.setdefault((k.split("|", 1)[0], what, why), []).append(k)
+    said = {"enforced": "enforced", "refused": "refused",
+            "pending": "not confirmed on the dataplane",
+            "removed": "removed from the dataplane"}
+    out = []
+    for (peer, what, why), keys in groups.items():
+        sev = "notice" if what in ("enforced", "removed") else "warning"
+        tail = f": {why}" if why else ""
+        if len(keys) > EVENTS_EACH:
+            out.append((sev, peer, f"{len(keys)} FlowSpec rules from {peer} "
+                        f"{said[what]}{tail}", why))
+            continue
+        for k in keys:
+            _, family, text, action = k.split("|", 3)
+            out.append((sev, peer, f"FlowSpec rule from {peer} {said[what]}: "
+                        f"{family} {text}, {action}{tail}", why))
+    return out
 
 
 def overlay(found, state, conf):
@@ -1343,17 +1582,9 @@ def overlay(found, state, conf):
     on the rule's dataplane line.
     """
     verdicts = state.get("verdicts") or {}
-    back = state.get("readback") or {}
     cls = state.get("classify") or {}
     pol = state.get("police") or {}
-    confirmed = {
-        "acl": bool(state.get("applied") and back.get("entries") == state.get("wanted")
-                    and back.get("interfaces")),
-        "redirect": bool(cls.get("applied") and cls.get("readback") == cls.get("wanted")
-                         and cls.get("interfaces")),
-        "police": bool(pol.get("applied") and pol.get("readback") == pol.get("wanted")
-                       and pol.get("readback_policers") == pol.get("wanted_policers")
-                       and pol.get("interfaces"))}
+    confirmed = confirmations(state)
     errors = {"acl": state.get("error"), "redirect": cls.get("error"),
               "police": pol.get("error")}
     for r in found:

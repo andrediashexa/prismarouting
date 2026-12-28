@@ -571,6 +571,14 @@ check(vppapi.encode("dhcp_client_config",
                     {"client": "vl_api_dhcp_client_t"}, _TYPES)
       == {"client": {"sw_if_index": 1, "id": b"\x00\xff"}},
       "a u8 array in hex packs as its bytes")
+check(vppapi.as_json({"mask": b"\x00\xff", "n": 1}, sort_keys=True)
+      == '{"mask": "0x00ff", "n": 1}',
+      "and vat2 is sent the bytes as that hex, not a TypeError")
+_seen = []
+vppapi.Vat2(runner=lambda a, timeout=10: _seen.append(a) or (0, "{}", "")).call(
+    "classify_add_del_table", {"mask": bytes(2)})
+check(any('"0x0000"' in w for a in _seen for w in a),
+      f"call() over vat2 takes bytes: {_seen}")
 check(vppapi.encode("x", {"name": "0xabc"}, {"name": "string"}, _TYPES)
       == {"name": "0xabc"}, "a string that looks like hex is a string")
 try:
@@ -1112,6 +1120,8 @@ check(q._connect() is None and _Conn.connects == 1,
 _Conn.fail_connect = False
 _Conn.connects = 0
 q = ElsewherePapi(papi=_fake, apidir=_apid)
+check(q.binary() == "" and vppapi.Papi(papi=_fake, apidir=_apid + ".no").binary()
+      != "", "binary: whether messages go over the socket, or why not")
 check(q._connect() is not None and q.why_vat2 == "" and _Conn.connects == 1,
       "a socket that answers is used at the first try")
 shutil.rmtree(_ns, ignore_errors=True)

@@ -217,8 +217,13 @@ Receber não é aplicar. Nada é derrubado até a operadora dizer, no `prismash`
 ```
 flowspec interface vppwan0
 flowspec peer 10.0.0.2
+flowspec peer 10.0.0.2 maximum-rules 200
 flowspec maximum-rules 500
 ```
+
+`flowspec maximum-rules` é o teto da caixa (1000 se nada for dito), e `flowspec peer <endereço> maximum-rules <n>` é o teto daquele vizinho dentro dele, para um vizinho que manda milhares de regras não ocupar o lugar dos outros. Só conta a regra que está sendo aplicada. As que passam do teto aparecem como `refused`, com o motivo: `more than 200 rules from 10.0.0.2`. Esse limite protege o dataplane, não a memória do `bgpd`.
+
+Para saber o que aconteceu e quando, use `show log kind flowspec`: cada regra aplicada, recusada ou retirada vira um evento, com o vizinho, a regra e o motivo. Mais de 10 regras do mesmo vizinho mudando juntas viram um evento só, com a quantidade.
 
 | Estado | Quer dizer |
 |--------|------------|

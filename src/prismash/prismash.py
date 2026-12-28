@@ -5527,8 +5527,8 @@ TREE = {
         "flowspec": ("drop what BGP FlowSpec peers ask to be dropped", {
             "interface": ("an interface the rules are enforced on, on the "
                           "way in", "<interface>"),
-            "peer": ("a neighbour whose rules are enforced; 'validation "
-                     "off' after it takes them without a route check",
+            "peer": ("a neighbour whose rules are enforced; then 'validation "
+                     "off' or 'maximum-rules <n>' for it alone",
                      "<address>"),
             "maximum-rules": ("rules enforced at most; the rest are refused "
                               "by name", "<1-10000>"),
@@ -20276,6 +20276,15 @@ class Shell:
                 return last
             api = vppapi.client()
             try:
+                # Not over vat2 (#751): in the seconds before a restarted
+                # VPP's socket answers, wait for the next pass.
+                why = api.binary()
+                if why:
+                    state = flowspec.unreached(
+                        last, f"the dataplane's API does not answer: {why}")
+                    if state != last:
+                        flowspec.write_state(state)
+                    return state
                 found = self.flowspec_rules(overlay=False)
                 if found is not None:
                     v = self.__dict__.setdefault("_flow_validator",
@@ -20292,6 +20301,10 @@ class Shell:
                 api.close()
             if not state.get("unchanged") and state != last:
                 flowspec.write_state(state)
+                for sev, peer, text, why in flowspec.changes(last, state):
+                    events.record(events.make_event(
+                        "routing", sev, text, kind="flowspec", subject=peer,
+                        reason=why[:events.REASON_MAX]))
             return state
         except Exception as e:     # noqa: BLE001 - see the docstring
             said = self.__dict__.setdefault("_watch_said", set())
@@ -31690,7 +31703,8 @@ class Shell:
         f.update(peer_read=True, peer_fingerprint=peer.mapping_fingerprint(),
                  peer_pools=sorted(peer.pools),
                  routers_either=bool(mine.vrrp or peer.vrrp),
-                 pair_findings=list(vrrp_pair_findings(mine.vrrp, peer.vrrp)),
+                 pair_findings=list(vrrp_pair_findings(mine.vrrp, peer.vrrp))
+                 + flowspec.pair_findings(mine.flowspec, peer.flowspec),
                  divergences=list(mine.mapping_diff_to(peer)))
         try:
             f["peer_copied"] = os.path.getmtime(where)

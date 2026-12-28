@@ -1227,7 +1227,23 @@ Enforcement is the box's own (stage 2). Off by default:
 
     flowspec interface vppwan0
     flowspec peer 10.0.0.2
+    flowspec peer 10.0.0.2 maximum-rules 200
     flowspec maximum-rules 500
+
+`flowspec maximum-rules` is the box's ceiling (1000 unless said) and
+`flowspec peer <address> maximum-rules <n>` one peer's share of it, so a peer
+that announces thousands does not use up what the others need. A peer without
+one is held to the box's only. What counts is a rule that is enforced: one
+refused for another reason takes no place. The first ones in bgpd's order are
+enforced and the rest are refused by name, `more than 200 rules from 10.0.0.2`.
+It bounds the dataplane and not bgpd's memory.
+
+`show log kind flowspec` keeps what happened: a rule enforced (once the
+dataplane read it back), refused, no longer confirmed, or removed, each with
+the peer, the rule and the reason. More than 10 rules of one peer doing the
+same thing in one pass are one event with the count: the record holds about
+1500 events, and a session that flaps with 1000 rules would push out the rest.
+A rule of a peer that is not accepted is not an event.
 
 `prismash --watch-events` (the host's watcher, a tick every 10 s) reads
 `/etc/prisma-routing/flowspec.json`, asks bgpd for its rules, and keeps ONE
