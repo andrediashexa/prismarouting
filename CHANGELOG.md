@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.162.5 - BGP FlowSpec stage 2: the dataplane drops what accepted peers announce
+
+### Added
+
 - **BGP FlowSpec is enforced** ([#730](https://github.com/andrediashexa/hexarouting/issues/730), stage 2). `flowspec interface <name>`, `flowspec peer <address>` and `flowspec maximum-rules <n>` (off by default): the host's watcher keeps one ACL in VPP's ACL plugin equal to the drop rules of the accepted peers, applied on the input of the listed interfaces through the binary API, within one tick of an announcement, a withdrawal or a lost session. `show flowspec` says `enforced` only for a rule the dataplane read back, `pending` for one chosen and not confirmed, and `refused` with the component or action the ACL cannot say (packet length, DSCP, fragment, rate, marking, redirect, a component with several operands, which FRR prints the same whether the RFC's AND or its OR bit joined them). The box's own addresses inside an attacked prefix are let through first; a rule on one is refused. `lab/flowspec.sh` proves it with traffic: matching datagrams, SYNs and echoes dropped, near misses passed, everything passed again when the peer goes.
 
 ### Fixed
