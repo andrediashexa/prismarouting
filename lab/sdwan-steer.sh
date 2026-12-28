@@ -548,6 +548,10 @@ echo "=========== no traffic-steering, then rollback ==========="
 NO=$(hx -c configure -c "no traffic-steering" -c commit 2>&1)
 expect_in "no traffic-steering commits" "commit complete" "$NO"
 on tun0 "EF follows the routing table" "$S_EF"
+# #745: VPP refuses the delete of a table sent without a mask, and says so only
+# in an answer. Counted, because the forwarding is right either way.
+TABLES=$(vppctl -s /run/vpp/b/cli.sock show classify tables 2>&1 | tr -d '\r' | grep -cE "^ +[0-9]+ +[0-9]+ ")
+expect "no classifier table is left behind ($TABLES held)" test "$TABLES" -eq 0
 expect "nothing of it in the dataplane" sh -c "! vppctl -s /run/vpp/b/cli.sock show ip fib table $EFT 2>/dev/null | grep -q tun1"
 RB=$(hx -c configure -c "rollback 1" -c commit 2>&1)
 expect_in "rollback 1 commits" "commit complete" "$RB"

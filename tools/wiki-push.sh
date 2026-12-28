@@ -32,11 +32,12 @@
 # and the same applies to the repository that mirrors it.
 set -eu
 
-# THE HOST. It did not move with the product name in #202, when the new name
-# did not resolve and renaming it here gave curl nothing to reach. Since #479
-# prismarouting.com.br does resolve, through the same Cloudflare proxy to the
-# same origin, and the API answers the token on it; the old name answers too.
-URL=${WIKI_URL:-https://prismarouting.com.br}
+# THE HOST (#743). prismarouting.com.br is the home page and the releases
+# directory; the wiki is at wiki.prismarouting.com.br since 2026-12-28. The apex
+# answers this API with a 308 to it, which curl does not follow, and what came
+# out was "is the token valid?". Not -L: curl drops the Authorization header
+# when the host changes, so the call would arrive with no token.
+URL=${WIKI_URL:-https://wiki.prismarouting.com.br}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 STAMP="$REPO/wiki/.pulled"
 INDEX="$REPO/wiki/.ids"

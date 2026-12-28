@@ -79,6 +79,9 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`traffic-steering` deletes its classifier tables** ([#745](https://github.com/andrediashexa/hexarouting/issues/745)). Every rebuild and every `no traffic-steering` left its tables in the dataplane, 1 MB each: VPP refuses a table delete sent without a mask, and the answer was not read. Measured in `lab/sdwan-steer.sh`, which now counts them: 4 left before, none after. An interface whose input classifier `flowspec` already holds is now said at the commit; VPP answered `ok` there and changed nothing.
+- **The wiki tools ask the wiki's own host** ([#743](https://github.com/andrediashexa/hexarouting/issues/743)). The wiki moved to `wiki.prismarouting.com.br`; the apex, now the home page, answers its API with a 308 that `tools/wiki-push.sh`, `wiki-create.sh` and `wiki-pull.sh` did not follow, so a push asked "is the token valid?" and a pull ended in a `JSONDecodeError`. Not `curl -L`, which drops the token when the host changes. Nothing on a box changes: `/releases` stays at the apex.
+
 ## 0.162.7 - BGP FlowSpec stage 3b: rate limit and DSCP marking, and a changed classifier rule is applied
 
 ### Added
