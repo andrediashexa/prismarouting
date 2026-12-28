@@ -192,8 +192,8 @@ if [ -z "${ISO:-}" ]; then
   done
   [ -n "$NAME" ] || { echo "  no medium among the newest releases on $PUB, and no ISO= given"; exit 2; }
   ISO=$C/$NAME
-  [ -f "$ISO" ] || curl -4 -sSf --max-time 1800 -o "$ISO" "$REL$NAME" || { echo "  download of $NAME failed"; rm -f "$ISO"; exit 2; }
-  curl -4 -sSf --max-time 30 -o "$ISO.sha256" "$REL$NAME.sha256" || true
+  [ -f "$ISO" ] || curl -4 -sSfL --max-time 1800 -o "$ISO" "$REL$NAME" || { echo "  download of $NAME failed"; rm -f "$ISO"; exit 2; }
+  curl -4 -sSfL --max-time 30 -o "$ISO.sha256" "$REL$NAME.sha256" || true
 fi
 VER=$(basename "$ISO" .iso | sed 's/^prisma-routing-//')
 echo "  $ISO"

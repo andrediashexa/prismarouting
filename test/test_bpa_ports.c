@@ -309,9 +309,9 @@ main (void)
     CHECK (bpa_portmap_reserve (&pm, 20) == 0, "reserving a free port failed");
     CHECK (pm.n_free == 63, "n_free is %u after one reservation", pm.n_free);
 
-    /* Idempotent: the same public port may be forwarded for TCP and for UDP,
-     * and the bitmap has no protocol dimension. A second reservation must not
-     * take a second port out of the count. */
+    /* Idempotent: reserving the same port of one map twice must not take a
+     * second port out of the count. The same number forwarded for TCP and for
+     * UDP is two maps (#752), one reservation in each. */
     CHECK (bpa_portmap_reserve (&pm, 20) == 1,
 	   "a second reservation of the same port did not report it taken");
     CHECK (pm.n_free == 63, "n_free is %u after reserving twice", pm.n_free);

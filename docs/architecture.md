@@ -1043,7 +1043,7 @@ flowchart LR
 
 | Structure | Sizing | Notes |
 |---|---|---|
-| Port bitmap | `block_size` bits per active subscriber | 64 bytes at 512 ports; ~13 MB for 200k |
+| Port bitmaps | three of `block_size` bits per block held: TCP, UDP and the rest ([#752](https://github.com/andrediashexa/hexarouting/issues/752)) | 192 bytes at 512 ports; ~38 MB for 200k |
 | Sessions | A pool per worker, and two bihash tables per worker | **About 300 bytes a session** all told, measured at two million sessions; all of it in the main heap ([#460](https://github.com/andrediashexa/hexarouting/issues/460)) |
 | Block ownership (dynamic) | 21 bytes per block per worker slice | owner, idle-since, pinned flag, free-list slot and its position in that list, one array each |
 | Block identity (dynamic, and only with an identity table loaded) | 40 bytes per **held** block, plus its hash entry, on the worker holding it | the name the block's allocation record carried, so its release record can carry the same one ([#397](https://github.com/andrediashexa/hexarouting/issues/397)) |
@@ -2129,9 +2129,16 @@ media pair, an ordinary new flow — by which it can be handed out. The
 alternative was a test on each allocation path, which is three places to
 remember instead of one.
 
-The bitmap has no protocol dimension, so a port forwarded for TCP is reserved
-for UDP as well. That is deliberate: two mappings on one public port would be
-two different subscribers reachable at the same address and port.
+A block has a bitmap for TCP, one for UDP and one for everything else that takes
+a number from it (ICMP identifiers, PPTP's Call IDs), since
+[#752](https://github.com/andrediashexa/hexarouting/issues/752): a block of 512
+ports is 512 of each, and a port forwarded for TCP is withheld from TCP only.
+Two sessions on one public port are the same subscriber's, because the block is,
+and `out2in` tells them apart by the protocol it has always carried. The block
+is still allocated, lent and logged as one, so a record names one subscriber for
+an address, a port and a time whatever the protocol. "In use" on the screens,
+the alarm and SNMP is the FULLEST protocol's count, never the sum: it is what
+says whether the next session is refused.
 
 For the same reason a forwarded session does **not** release its port when it
 expires. The port belongs to the configuration, not to the session, and giving

@@ -73,13 +73,15 @@ vppctl bpa timeouts udp 600 tcp-established 7440 alg-expect 600 >/dev/null
 #
 # The mapping is deterministic: 100.64.0.5 is subscriber index 5, four public
 # addresses interleaved put it on 200.150.0.17 with block 1, ports 10512-11023.
-# The control connection takes the first port of that block, and the media pair
-# takes the first free EVEN offset after it.
+# The control connection takes the first TCP port of that block, and the media
+# pair the first free EVEN offset among its UDP ports, which are ports of their
+# own (#752): the same two numbers, 10512 of TCP and 10512-10513 of UDP. Until
+# the block had one map for both, the pair had to start past the connection.
 EXP_CTRL=10512
-EXP_LO=10514
-EXP_HI=10515
+EXP_LO=10512
+EXP_HI=10513
 EXP_PAIR="$EXP_LO-$EXP_HI"
-DELTA=2          # "6970-6971" is 9 characters, "10514-10515" is 11
+DELTA=2          # "6970-6971" is 9 characters, "10512-10513" is 11
 
 echo "  pool: $(vppctl show bpa pool | grep -E 'alg|ports')"
 echo "  subscriber 100.64.0.5 -> 200.150.0.17, ports 10512-11023"

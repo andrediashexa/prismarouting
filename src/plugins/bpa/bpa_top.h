@@ -23,7 +23,9 @@ typedef struct
 {
   u32 ip_priv;
   u32 pct;
-  u32 used;
+  u32 used; /* of the fullest protocol (#752) */
+  u32 tcp;
+  u32 udp;
   u32 total;
   u32 n_blocks;
   u32 n_refused;
