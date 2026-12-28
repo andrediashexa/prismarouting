@@ -77,7 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Each FlowSpec rule says what it matched** ([#730](https://github.com/andrediashexa/hexarouting/issues/730)). `show flowspec` and `ListFlowspecRules` give packets, bytes and dropped packets since the rule was first enforced, read from the statistics segment, which stops no worker. Drops by length, DSCP, fragment or range become policers that always drop, because a classifier session has no counter: they now obey RFC 8955's order with the rates and markings, and no longer hold the classifier `traffic-steering` needs. In the lab, 5 datagrams sent are 5 counted, and a rule that did not change keeps its count when others do.
+- **FlowSpec redirects to a VRF** ([#730](https://github.com/andrediashexa/hexarouting/issues/730)). A rule with `redirect VRF <rt>` is looked up in the VRF that has `rt redirect import <rt>`; none, or two, refuses it by name. IPv4, and not counted. `lab/flowspec.sh`: 5 of 5 datagrams reach the scrubber behind the VRF and none the victim. The lab also restarts the dataplane now: every rule is put back and its count goes on.
+
 ### Fixed
+
+- **A FlowSpec marking never drops** ([#730](https://github.com/andrediashexa/hexarouting/issues/730)). The policer of a marking, and the one that lets the box's own addresses through, dropped what passed 40 Gbit/s. They mark or transmit it now. Read in the code; no lab here reaches that rate.
 
 ## 0.162.9 - FlowSpec rules are validated, and VPNv6 works both ways
 

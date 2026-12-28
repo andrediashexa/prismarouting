@@ -16,6 +16,7 @@
 #   A udp dport 5300  B tcp dport 8080  C udp port 5400 (source or destination)
 #   D source 10.10.0.99  E icmp type 8   -> dropped, and nothing else
 #   F rate-limit 1000  K mark 46  P length >= 1400 (any protocol) -> policer / classifier
+#   V redirect to a VRF whose route goes to ns scrub, which holds 10.20.0.2 too
 #   H two port operands -> refused by name, traffic passes
 #   G destination = the box's own address  -> refused, never installed
 #
@@ -57,8 +58,10 @@ start_vpp() {
     echo "VPP did not start"; tail -20 /tmp/vpp-b.log; exit 1; }
   vb create host-interface name b-s hw-addr 02:00:00:00:0b:01 >/dev/null
   vb create host-interface name b-d hw-addr 02:00:00:00:0b:02 >/dev/null
+  vb create host-interface name b-r hw-addr 02:00:00:00:0b:03 >/dev/null
   vb set interface state host-b-s up
   vb set interface state host-b-d up
+  vb set interface state host-b-r up
 }
 FRR_DAEMONS="zebra mgmtd staticd bgpd"
 start_frr_box() {
@@ -104,6 +107,7 @@ R=/run/prisma-routing/b
 mkdir -p "$E/rollback" "$R" /var/log/prisma-routing/b
 BOXENV="VPPCTL=/usr/local/bin/vppctl-b VAT2=/usr/local/bin/vat2-b
  PRISMA_API_SEGMENT=/dev/shm/hxb-global_vm PRISMA_API_SOCKET=/run/vpp/b/api.sock
+ PRISMA_STATS_SOCKET=/run/vpp/b/stats.sock
  VTYSH=/usr/local/bin/vtysh-b FRR_RELOAD=/usr/local/bin/frr-reload-b.py
  PRISMA_CONFIG=$E/prisma-routing.conf PRISMA_ROLLBACK=$E/rollback
  PRISMA_CONFIRM=$E/confirm-pending PRISMA_CONFIG_STATE=$E/config-state
@@ -131,7 +135,7 @@ PY
 typed() { _f=$(mktemp); printf '%s\n' "$@" > "$_f"; type_at "$_f"; rm -f "$_f"; }
 
 # ------------------------------------------------------------ the wires
-for x in b src dst peer; do ip netns add "$x"; ip netns exec "$x" ip link set lo up; done
+for x in b src dst peer scrub; do ip netns add "$x"; ip netns exec "$x" ip link set lo up; done
 mkveth() {  # <box side> <other ns> <other side>
   ip link add "$1" type veth peer name "$3"
   ip link set "$1" netns b; ip link set "$3" netns "$2"
@@ -141,6 +145,9 @@ mkveth() {  # <box side> <other ns> <other side>
 mkveth b-s src s-b
 mkveth b-d dst d-b
 mkveth b-c peer c-b
+mkveth b-r scrub r-b
+ip netns exec scrub ip addr add 10.30.0.2/24 dev r-b
+ip netns exec scrub ip addr add 10.20.0.2/32 dev lo
 ip netns exec src ip addr add 10.10.0.2/24 dev s-b
 ip netns exec src ip addr add 10.10.0.99/24 dev s-b
 ip netns exec src ip route add default via 10.10.0.1
@@ -149,7 +156,7 @@ ip netns exec dst ip route add default via 10.20.0.1
 ip netns exec b ip addr add 10.0.0.1/24 dev b-c
 ip netns exec peer ip addr add 10.0.0.2/24 dev c-b
 # Checksums a veth leaves to an offload that never runs (lab/sdwan-steer.sh).
-for pair in "src s-b" "dst d-b" "b b-s" "b b-d"; do
+for pair in "src s-b" "dst d-b" "scrub r-b" "b b-s" "b b-d" "b b-r"; do
   set -- $pair
   ip netns exec "$1" python3 - "$2" <<'PY'
 import array, fcntl, socket, struct, sys
@@ -166,6 +173,7 @@ start_frr_box
 # aimed at the interface's own MAC is what a router's neighbour would learn.
 ip netns exec src ip neigh replace 10.10.0.1 lladdr 02:00:00:00:0b:01 dev s-b nud permanent
 ip netns exec dst ip neigh replace 10.20.0.1 lladdr 02:00:00:00:0b:02 dev d-b nud permanent
+ip netns exec scrub ip neigh replace 10.30.0.1 lladdr 02:00:00:00:0b:03 dev r-b nud permanent
 echo "  VPP $(dpkg-query -W -f='${Version}' vpp), FRR $(dpkg-query -W -f='${Version}' frr)"
 
 # ------------------------------------------------------------ the probes
@@ -229,6 +237,12 @@ except OSError:
     print(0)
 PY
 ip netns exec dst python3 /tmp/tcpserve.py > /dev/null 2>&1 &
+scrub_got() {  # <dport>: datagrams of 5 that ns scrub got for the victim's address
+  ip netns exec scrub python3 /tmp/udprecv.py "$1" > /tmp/scrub.out 2>&1 &
+  _r=$!; sleep 0.5
+  ip netns exec src python3 /tmp/udpsend.py "$1" 10.10.0.2 0 64 0
+  wait $_r; cat /tmp/scrub.out
+}
 udp_got() {  # <dport> [source address] [source port] [size] [tos]: datagrams the victim got of 5
   ip netns exec dst python3 /tmp/udprecv.py "$1" > /tmp/udp.out 2>&1 &
   _r=$!; sleep 0.5
@@ -285,6 +299,13 @@ all_probes() {  # <phase>: the near misses pass; the rules' traffic does what $2
   fi
   passes "F near miss: udp 5501 is not limited" "$(udp_got 5501 10.10.0.2 0 900)"
   passes "P: the box's own address (10.20.0.1) answers a 1400-byte ping" "$(ping_size 10.20.0.1 1400)"
+  if [ "$_want" = drop ]; then
+    expect "V: udp dport 6200 goes to the VRF's scrubber ($(scrub_got 6200) of 5)" test "$(cat /tmp/scrub.out)" -eq 5
+    expect "V: and none to the victim" test "$(udp_got 6200)" -eq 0
+    passes "V near miss: udp dport 6201 to the victim" "$(udp_got 6201)"
+  else
+    passes "V not enforced: udp dport 6200 reaches the victim" "$(udp_got 6200)"
+  fi
   passes "H (two operands, refused): udp 5600 still passes" "$(udp_got 5600)"
 }
 
@@ -296,6 +317,11 @@ exit
 interface host-b-d
 ipv4 address 10.20.0.1/24
 exit
+interface host-b-r
+vrf 10
+ipv4 address 10.30.0.1/24
+exit
+vrf red table 10
 router bgp 65001
 bgp router-id 10.0.0.1
 no bgp ebgp-requires-policy
@@ -310,6 +336,11 @@ neighbor 10.0.0.2 activate
 neighbor 10.0.0.3 activate
 exit
 exit
+router bgp 65001 vrf red
+address-family ipv4 unicast
+rt redirect import 65001:100
+exit
+exit
 XEOF
 echo
 echo "=========== the configuration, typed at the VTY ($MODE) ==========="
@@ -318,6 +349,7 @@ printf '%s\n' "$CFG" | tail -4 | sed 's/^/  b: /'
 expect_in "the box commits it" "commit complete" "$CFG"
 # the box's pass over the frames needs the pairs up
 sleep 2
+vb ip route add 10.20.0.0/24 table 10 via 10.30.0.2 host-b-r
 cat > /tmp/exa.conf <<'XEOF'
 neighbor 10.0.0.1 {
     router-id 10.0.0.2; local-address 10.0.0.2; local-as 65002; peer-as 65001;
@@ -337,6 +369,7 @@ neighbor 10.0.0.1 {
         route Q { match { destination 10.20.0.0/24; protocol udp; dscp =46; } then { discard; } }
         route R { match { destination 10.20.0.0/24; protocol udp; fragment [ is-fragment ]; } then { discard; } }
         route X { match { destination 10.20.0.0/24; protocol udp; destination-port =6100; } then { mark 10; } }
+        route V { match { destination 10.20.0.0/24; protocol udp; destination-port =6200; } then { redirect 65001:100; } }
         route H { match { destination 10.20.0.0/24; protocol udp; destination-port [ =5600 =5601 ]; } then { discard; } }
     }
 }
@@ -361,10 +394,10 @@ ip netns exec peer env exabgp.daemon.daemonize=false exabgp.log.destination=/tmp
   exabgp /tmp/exa.conf > /tmp/exa.out 2>&1 &
 EXA=$!
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.0.0.2')" -ge 14 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.0.0.2')" -ge 15 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
 SHOW=$(hx -c "show flowspec" 2>&1)
 printf '%s\n' "$SHOW" | head -30 | sed 's/^/  show: /'
-expect_in "bgpd holds the fourteen rules" "10.0.0.2" "$SHOW"
+expect_in "bgpd holds the fifteen rules" "10.0.0.2" "$SHOW"
 
 echo
 echo "=========== before the peer is accepted: nothing is dropped ==========="
@@ -394,11 +427,22 @@ kill -USR1 "$EXA"
 echo
 echo "=========== it announces the routes: its rules are valid and act ==========="
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 12 ] || [ "$_n" -ge 60 ]; do sleep 2; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 13 ] || [ "$_n" -ge 60 ]; do sleep 2; _n=$((_n + 1)); done
 SHOW=$(hx -c "show flowspec" 2>&1)
 printf '%s\n' "$SHOW" | head -60 | sed 's/^/  show: /'
 all_probes drop
 [ "$MODE" = off ] || expect_in "X: the accepted peer's marking, not the other peer's drop" "10 10 10 10 10" "$(udp_dscp 6100 | tr '\n' ' ')"
+if [ "$MODE" != off ]; then
+  # What a rule matched, against what was sent: 5 datagrams to 5300 (an entry of
+  # the ACL) and 5 of DSCP 46 (a policer that drops), and nothing twice.
+  matched() { hx -c "show flowspec" 2>&1 | grep -A2 -F "$1" | grep -o "matched [0-9]* packets" | grep -o "[0-9]*" | head -1; }
+  sleep 12; _a=$(matched "destination port = 5300"); _q=$(matched "DSCP = 46")
+  udp_got 5300 >/dev/null; udp_got 5301 10.10.0.2 0 64 184 >/dev/null
+  sleep 14; _a2=$(matched "destination port = 5300"); _q2=$(matched "DSCP = 46")
+  expect "the ACL's rule counted the 5 datagrams it dropped (${_a:-none} then ${_a2:-none})" test "$((${_a2:-0} - ${_a:-0}))" -eq 5
+  expect "and the policer's its 5 (${_q:-none} then ${_q2:-none})" test "$((${_q2:-0} - ${_q:-0}))" -eq 5
+  hx -c "show flowspec" 2>&1 | grep -B2 "matched\|redirected" | head -30 | sed 's/^/  show: /'
+fi
 expect_in "the own-address rule is refused by name" "is this box's own address" "$SHOW"
 expect_in "a two-operand rule is refused by name" "several operands" "$SHOW"
 expect_in "the rate limit is enforced, not refused" "rate 1000 B/s" "$SHOW"
@@ -427,7 +471,8 @@ _n=0
 until hx -c "show flowspec" 2>/dev/null | grep -q "5900" || [ "$_n" -ge 40 ]; do sleep 1; _n=$((_n + 1)); done
 _n=0
 _t=$(date +%s)
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 11 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 12 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
+[ "$MODE" = off ] || { sleep 12; expect "a rule that did not change keeps its count ($(matched "destination port = 5300") after ${_a2:-none})" test "$(matched "destination port = 5300")" -ge "${_a2:-1}"; }
 echo "  the change was enforced $(($(date +%s) - _t)) s after bgpd had it"
 hx -c "show flowspec" 2>&1 | grep -A1 "enforced\|pending" | head -40 | sed 's/^/  show: /'
 if [ "$MODE" != off ]; then
@@ -437,6 +482,31 @@ if [ "$MODE" != off ]; then
   expect_not_in "and left 5800" "46" "$(udp_dscp 5800)"
 fi
 [ "$MODE" = off ] || expect "the previous tables are gone ($TABLES held before, $(tables) now)" test "$(tables)" -le "$TABLES"
+
+if [ "$MODE" != off ]; then
+  echo
+  echo "=========== the dataplane restarts: the rules are put back, and nobody else's are touched ==========="
+  # A new VPP gives out the same table and policer numbers from 0 again: the ones
+  # the watcher wrote down are then somebody else's, and in the first version
+  # they were its own new ones, deleted as the old (#744).
+  hx -c save >/dev/null 2>&1
+  _was=$(matched "destination port = 5300")
+  kill "$(cat /run/vpp/b/vpp.pid)"; sleep 3
+  start_vpp
+  hx --load "$E/prisma-routing.conf" 2>&1 | tail -3 | sed 's/^/  load: /'
+  vb ip route add 10.20.0.0/24 table 10 via 10.30.0.2 host-b-r
+  _n=0
+  until vb show acl-plugin acl | grep -q prisma-flowspec && [ "$(vb show policer | grep -c '"fs')" -gt 0 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
+  sleep 12
+  expect "every policer the screen counts on is there ($(vb show policer | grep -c '"fs') held)" test "$(vb show policer | grep -c '"fs')" -ge 6
+  dropped "A: udp dport 5300 is dropped again" "$(udp_got 5300)"
+  expect "the length rule drops 800 bytes again" test "$(udp_got 5301 10.10.0.2 0 800)" -eq 0
+  expect_in "the marking marks again" "46" "$(udp_dscp 5900)"
+  expect "the redirect redirects again ($(scrub_got 6200) of 5)" test "$(cat /tmp/scrub.out)" -eq 5
+  passes "and a near miss passes" "$(udp_got 5301)"
+  sleep 12
+  expect "A's count went on from ${_was:-none}" test "$(matched "destination port = 5300")" -gt "${_was:-999999}"
+fi
 
 echo
 echo "=========== the peer goes away: the rules go with it ==========="

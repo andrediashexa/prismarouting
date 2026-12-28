@@ -1254,8 +1254,8 @@ prefix; protocol; source, destination or either port; ICMP type and code (the
 ACL's port fields); one TCP flag bit. A component with more than one operand is
 refused by name because FRR prints the RFC's AND and OR bits the same way
 (`= 53 , = 80` is an OR, `>= 1024 , <= 2000` an AND) and the box does not
-guess. Flow label and redirect are refused by name; a rate and a marking are
-the policer's (stage 3b, below). A rule is never widened or narrowed to fit. A rule bgpd
+guess. The flow label is refused by name; a rate and a marking are the
+policer's and a redirect the input classifier's (below). A rule is never widened or narrowed to fit. A rule bgpd
 itself cannot parse (an `!=` operand on a port, measured) makes FRR 10.7.1
 reset the peer's session with an UPDATE error; that is bgpd's, and cannot be
 avoided here.
@@ -1283,6 +1283,38 @@ were read back (`classify_session_dump`) on every listed interface. The lab
 (`lab/flowspec.sh`) drops a 1200-byte datagram, DSCP 46 and a fragmented
 datagram and passes the near misses (800 bytes, DSCP 40 and 0, unfragmented).
 
+**What each rule matched, and one chain for all that a policer says
+([#730](https://github.com/andrediashexa/hexarouting/issues/730)).** `show flowspec` prints under each enforced rule `matched <n>
+packets, <n> bytes; dropped <n>`, since the rule was first enforced. The figures
+come from the statistics segment, which is shared memory: no worker stops for
+them. An ACL entry has its own counter there (`/acl/<n>/matches`, once
+`acl_stats_intf_counters_enable` was sent) and so has a policer (`/net/policer/`),
+and a classifier session has none. So a drop only the classifier can match
+(length, DSCP, fragment, a range) is a policer that always drops, in the same
+chain as the rates and the markings: it is counted, the order of RFC 8955 section
+5.1 holds between them, and `traffic-steering` may share the interface with
+them. The watcher adds up what it reads every 10 seconds, because the dataplane
+starts from zero whenever an ACL or a policer is written again; what a rule
+matched between the last reading and a rewrite in the same pass is lost.
+`lab/flowspec.sh` sends 5 datagrams to a rule of each kind and finds 5 more.
+
+**Redirect to a VRF.** A rule whose only action is `redirect VRF <rt>` sends its
+traffic to be looked up in the VRF that says it receives it, FRR's own statement:
+
+```
+router bgp 65001 vrf red
+ address-family ipv4 unicast
+  rt redirect import 65001:100
+```
+
+What a VRF imports for its VPN (`rt vpn import`) is not taken as that: it says
+whose routes the VRF takes, not that it wants an attack's traffic. No VRF, or two,
+with the route target refuses the rule by name. It is the input classifier with
+the action "look this packet up in that table", so it is one per interface with
+`traffic-steering`, IPv4 only, and not counted: the dataplane keeps no figure for
+it outside a CLI command. This box's own addresses go on as they were. A redirect
+to an IP address, or with a rate or a marking beside it, is refused by name.
+
 **Rate and marking, by a policer (stage 3b).** A rule whose only action is one
 `rate` or one `mark` becomes a VPP policer (`policer_add`, 1R2C, in kbit/s) and
 a classifier chain whose sessions name it, attached with
@@ -1305,8 +1337,9 @@ to 12.5 GB/s and a DSCP 0 to 63.
 Two rules that one packet matches are met in the order of RFC 8955 section 5.1
 (the longer destination first, then the source, then the rule with the field
 the other lacks) and the first decides. That order holds among policed rules;
-a drop is enforced before any of them, so a narrow rate or marking inside a
-broader drop does not rescue its traffic. A policer is shared by every listed
+a drop of the ACL's (what it can match: prefixes, ports, protocol) is enforced
+before any of them, so a narrow rate or marking inside such a drop does not
+rescue its traffic. A policer is shared by every listed
 interface and by every worker, and the policer classifier does not move packets
 to one worker: under several workers the limit is approximate, and how far off
 is not measured.

@@ -20282,6 +20282,10 @@ class Shell:
                                                  flowvalid.Validator(
                                                      self.frr.show, time.monotonic))
                     v.mark(found, conf)
+                    if any(n == "redirect-vrf" for r in found
+                           for n, _ in r["actions"]):
+                        conf = dict(conf, redirects=flowspec.redirects(
+                            self.frr.running(), flowspec.vrf_tables()))
                 state = flowspec.tick(api, found, conf, flowspec.own_addresses(),
                                       last)
             finally:

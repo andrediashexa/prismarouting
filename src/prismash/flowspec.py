@@ -244,10 +244,13 @@ def translate(comps, acts, family):
 
 def _police_action(acts):
     """
-    (kind, value, why): the one rate or marking a rule asks for. A rule with
-    both, or with a redirect or a sample beside it, is not one policer and is
-    refused by name (kind None). `value` is bytes per second or a DSCP.
+    (kind, value, why): the one drop, rate or marking a rule asks for. A rule
+    with two of them, or with a redirect or a sample beside it, is not one
+    policer and is refused by name (kind None). `value` is bytes per second or a
+    DSCP, and 0 for a drop.
     """
+    if [n for n, _ in acts] == ["drop"]:
+        return "drop", 0, ""
     pol = [(n, v) for n, v in acts if n in ("rate", "mark")]
     rest = [n for n, _ in actions_needed(acts) if n not in ("rate", "mark")]
     if rest:
@@ -268,28 +271,30 @@ def _police_action(acts):
 def route(comps, acts, family):
     """
     (engine, payload, gaps): how a rule is enforced. `acl` with its entries
-    when the ACL plugin can say it all; otherwise `classify` with its
-    (mask, value) sessions when the input classifier can (packet length, DSCP,
-    fragment, any range) and the action is a drop; otherwise `police` with
-    {kind, value, sessions} when the action is one rate or one marking, said by
-    the policer classifier; otherwise (None,
-    None, the reasons the ACL plugin gave).
+    when the ACL plugin can say it all, a drop of what it can match; otherwise
+    `police` with {kind, value, sessions}: a drop of what only a classifier can
+    match (packet length, DSCP, fragment, any range), one rate or one marking;
+    `redirect` with {rt, sessions} for a redirect to a VRF and nothing beside
+    it; otherwise (None, None, the reasons).
     """
     entries, gaps = translate(comps, acts, family)
     if not gaps:
         return "acl", entries, []
     import flowclass
-    if [a for a in acts if a[0] == "drop"] and not actions_needed(acts):
+    if [n for n, _ in acts] == ["redirect-vrf"]:
         sess, why = flowclass.sessions(comps, family)
-        if not why:
-            return "classify", sess, []
-        return None, None, gaps
+        if why:
+            return None, None, why
+        rt = acts[0][1]
+        return "redirect", {"rt": rt[3:] if rt.startswith("RT:") else rt,
+                            "sessions": sess}, []
     kind, value, why = _police_action(acts)
     if kind:
         sess, swhy = flowclass.sessions(comps, family)
         if not swhy:
             return "police", {"kind": kind, "value": value, "sessions": sess}, []
-        return None, None, swhy
+        # What the ACL plugin lacked says more of a drop than the classifier's.
+        return None, None, gaps if kind == "drop" else swhy
     return None, None, gaps
 
 
@@ -393,6 +398,23 @@ def _wrap(text, indent, width=79):
     return out + [indent + line] if line else out
 
 
+def is_counted(r):
+    """Whether rule `r`, overlaid, carries what the dataplane counted for it."""
+    return bool(r["state"] == "enforced" and r.get("counts")
+                and [n for n, _ in r["actions"]] != ["redirect-vrf"])
+
+
+def counted_text(r):
+    """What an enforced rule has matched so far, for its line of the screen."""
+    c = r.get("counts")
+    if [n for n, _ in r["actions"]] == ["redirect-vrf"]:
+        return "redirected; the dataplane does not count these"
+    if not c:
+        return "matched: not counted yet"
+    return (f"matched {c['packets']} packets, {c['bytes']} bytes; "
+            f"dropped {c['dropped']}")
+
+
 def screen(found, unreadable=False):
     """`show flowspec`: a rule is two or three lines, and the last says none is enforced."""
     if unreadable:
@@ -404,7 +426,9 @@ def screen(found, unreadable=False):
         out.append(f"{r['peer']:<16} {r['family'][-2:]:<6} {r['state']:<9} "
                    f"{action_text(r['actions'])[:40]}")
         out += _wrap("match " + r["text"], "  ")
-        if r["dataplane"] != "enforceable":
+        if r["state"] == "enforced":
+            out += _wrap(counted_text(r), "  ")
+        elif r["dataplane"] != "enforceable":
             out += _wrap("dataplane " + r["dataplane"], "  ")
         elif r["state"] == "received":
             out += _wrap("dataplane enforceable, not enforced: no 'flowspec "
@@ -493,12 +517,13 @@ def no_frame(interfaces):
 
 def plan(found, conf, local=()):
     """
-    (entries, verdicts, sessions, police): the ACL's deny entries; the input
-    classifier's sessions (an exempt session per address of this box inside an
-    attacked prefix first, then the drops); the policer rules; and for each rule
-    key (key_of) a pair (verdict, why): `enforced` with its engine (`acl`,
-    `classify` or `police`), `refused` with the reason, or `ignored` for a peer
-    the operator did not accept.
+    (entries, verdicts, sessions, police): the ACL's deny entries, each with the
+    `rule` (key_of) it is for; the input classifier's sessions, which redirect
+    (an exempt session per address of this box inside a redirected prefix
+    first); the policer rules; and for each rule key a pair (verdict, why):
+    `enforced` with its engine (`acl`, `redirect` or `police`), `refused` with
+    the reason, or `ignored` for a peer the operator did not accept.
+    `conf["redirects"]` is redirects()' answer: the VRF a route target means.
     `local` is the addresses of this box: a rule whose destination IS one is
     refused whichever engine would carry it (a drop or a rate limit of the box's
     own address cuts off the peer that sent it, and the management with it), and
@@ -510,7 +535,7 @@ def plan(found, conf, local=()):
     entries, verdicts, seen, sessions, police = [], {}, set(), [], []
     mine = [ipaddress.ip_address(a) for a in local]
     taken = 0
-    drops, exempt_cls, exempt_pol = [], set(), set()
+    moves, exempt_cls, exempt_pol = [], set(), set()
     frameless = no_frame(conf["interfaces"])
     decided = {}
     found = sorted(found, key=lambda r: not r.get("best", True))
@@ -536,10 +561,16 @@ def plan(found, conf, local=()):
             verdicts[k] = ("refused", f"more than {conf['maximum']} rules")
             continue
         engine, got, _ = route(r["components"], r["actions"], r["family"])
-        if engine in ("classify", "police"):
+        if engine in ("redirect", "police"):
             if frameless:
                 verdicts[k] = ("refused", frameless)
                 continue
+            to = None
+            if engine == "redirect":
+                to, why = _vrf_of(got["rt"], conf.get("redirects") or {})
+                if why:
+                    verdicts[k] = ("refused", why)
+                    continue
             exact, inside = _own_inside(r["components"], mine)
             if exact:
                 verdicts[k] = ("refused", f"its destination is this box's own "
@@ -548,8 +579,9 @@ def plan(found, conf, local=()):
             taken += 1
             decided[same] = r["peer"]
             verdicts[k] = ("enforced", engine)
-            if engine == "classify":
-                drops += got
+            if engine == "redirect":
+                moves.append({"order": precedence(r["components"]), "key": k,
+                              "table": to, "sessions": got["sessions"]})
                 exempt_cls.update(str(a) for a in inside)
             else:
                 police.append({"key": k, "kind": got["kind"],
@@ -576,7 +608,7 @@ def plan(found, conf, local=()):
             t = json.dumps(e, sort_keys=True)
             if t not in seen:
                 seen.add(t)
-                entries.append(e)
+                entries.append(dict(e, rule=k))
     # A rule for a prefix that holds one of this box's own addresses (the
     # gateway of the attacked LAN, say) must not take the box's traffic with
     # it: BGP, the management session and ARP's neighbours are addressed to
@@ -593,12 +625,58 @@ def plan(found, conf, local=()):
     entries = exempt + entries
     permits = [flowclass.item(m, v, flowclass.PERMIT)
                for m, v in flowclass.exempt(sorted(exempt_cls))]
-    # Between drops the order means nothing, so the ones of a mask share a table.
-    sessions = flowclass.unique(permits + sorted(drops))
+    moves.sort(key=lambda m: (m["order"], m["key"]))
+    sessions = flowclass.unique(permits + [
+        flowclass.item(m, v, table=mv["table"]) for mv in moves
+        for m, v in mv["sessions"]])
     police.sort(key=lambda p: (p.pop("order"), p["key"]))
     for pol in police:
         pol["exempt"] = sorted(exempt_pol)
     return entries, verdicts, sessions, police
+
+
+def redirects(lines, tables):
+    """
+    {route target: [(VRF, table), ...]}: what a FlowSpec redirect to a route
+    target means on this box, from FRR's own statement for it, `rt redirect
+    import <rt>...` in the VRF's `address-family ipv4 unicast`. `lines` is the
+    running routing and `tables` {VRF: its table}, the kernel's number and
+    VPP's. An RT that a VRF imports for its VPN is NOT one: that says whose
+    routes it takes, and nobody asked for it to receive an attack's traffic.
+    """
+    import vpnexport
+    out = {}
+    for _i, head, _above, families in vpnexport.instances(lines):
+        vrf = head.split()[head.split().index("vrf") + 1]
+        for s in families.get("address-family ipv4 unicast", []):
+            w = s.split()
+            if w[1:3] == ["redirect", "import"] and vrf in tables:
+                for rt in w[3:]:
+                    out.setdefault(rt, []).append((vrf, tables[vrf]))
+    return out
+
+
+def _vrf_of(rt, known):
+    """(table, "") of the one VRF `rt` redirects to, or (None, why)."""
+    got = known.get(rt) or []
+    if not got:
+        return None, f"no VRF has 'rt redirect import {rt}'"
+    if len(got) > 1:
+        return None, f"{rt} redirects to {' and '.join(sorted(v for v, _ in got))}"
+    return got[0][1], ""
+
+
+def vrf_tables(run=None):
+    """{VRF: its table} of this host (`ip -d -j link show type vrf`), {} unread."""
+    import subprocess
+    try:
+        out = (run or (lambda: subprocess.run(
+            ["ip", "-d", "-j", "link", "show", "type", "vrf"],
+            capture_output=True, text=True, timeout=10).stdout))()
+        return {x["ifname"]: x["linkinfo"]["info_data"]["table"]
+                for x in json.loads(out or "[]")}
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        return {}
 
 
 def _api_prefix(text):
@@ -676,6 +754,9 @@ def apply(api, entries, interfaces):
         wanted = {}
     idx = have
     if entries:
+        # Counted per entry, in the statistics segment. Asked each time the ACL
+        # is written: it is the dataplane's setting and goes with a restart.
+        api.call("acl_stats_intf_counters_enable", {"enable": True})
         r = api.call("acl_add_replace", {"acl_index": have, "tag": TAG,
                                          "count": len(acl_rules(entries)),
                                          "r": acl_rules(entries)})
@@ -911,7 +992,84 @@ def signature(entries, interfaces):
     return json.dumps([entries, sorted(interfaces)], sort_keys=True)
 
 
-def tick(api, found, conf, local, last):
+def read_stats(run=None):
+    """
+    The dataplane's counters of ACL entries and policers, from the statistics
+    segment (shared memory: no worker stops for it), summed over the workers:
+    {("acl", ACL, entry) or ("conform"|"exceed"|"violate", policer): [packets,
+    bytes]}. {} when they could not be read.
+    """
+    import subprocess
+    try:
+        text = (run or (lambda: subprocess.run(
+            [os.environ.get("PRISMA_VPP_GET_STATS", "/usr/bin/vpp_get_stats"),
+             "socket-name", os.environ.get("PRISMA_STATS_SOCKET",
+                                           "/run/vpp/stats.sock"),
+             "dump", "^/acl/", "^/net/policer/"],
+            capture_output=True, text=True, timeout=10).stdout))()
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    out = {}
+    for line in text.splitlines():
+        m = _STAT.match(line.strip())
+        if m:
+            key = ("acl", int(m[5]), int(m[1])) if m[5] else (m[4], int(m[1]))
+            c = out.setdefault(key, [0, 0])
+            c[0] += int(m[2])
+            c[1] += int(m[3])
+    return out
+
+
+#: `[3 @ 1]: 12 packets, 800 bytes /net/policer/conform`, `.../acl/0/matches`.
+_STAT = re.compile(r"^\[(\d+) @ \d+\]: (\d+) packets, (\d+) bytes "
+                   r"/(?:net/policer/(conform|exceed|violate)|acl/(\d+)/matches)$")
+
+
+def held_now(last, got):
+    """
+    {rule key: [where, packets, bytes, dropped]} as the dataplane counts what
+    `last` says it holds. `where` names the counter, so that one made again
+    from zero is told from one that went on.
+    """
+    out = {}
+    acl = (last.get("readback") or {}).get("index")
+    for i, key in enumerate(last.get("keys") or []):
+        c = got.get(("acl", acl, i))
+        if key and c:
+            h = out.setdefault(key, [f"acl {last.get('signature')}", 0, 0, 0])
+            h[1:] = [h[1] + c[0], h[2] + c[1], h[3] + c[0]]
+    pol = last.get("police") or {}
+    for key, idx, name, kind in zip(pol.get("keys") or [], pol.get("policers") or [],
+                                    pol.get("names") or [], pol.get("kinds") or []):
+        c = [got.get((x, idx), [0, 0]) for x in ("conform", "exceed", "violate")]
+        lost = {"drop": c, "rate": c[1:]}.get(kind, [])
+        out[key] = [name, sum(x[0] for x in c), sum(x[1] for x in c),
+                    sum(x[0] for x in lost)]
+    return out
+
+
+def count(last, got, keep):
+    """
+    (counts, raw): since each rule of `keep` was first enforced, {key:
+    {"packets", "bytes", "dropped"}}; and held_now() for the next pass to
+    subtract. A counter that is another one, or that went back, started again
+    from zero, so what it shows is all new. Nothing read is nothing added.
+    """
+    before, counts = last.get("raw") or {}, {}
+    now = held_now(last, got) if got else before
+    for key in keep:
+        c = dict((last.get("counts") or {}).get(key)
+                 or {"packets": 0, "bytes": 0, "dropped": 0})
+        n, b = now.get(key), before.get(key)
+        if n and got:
+            zero = not b or b[0] != n[0] or n[1] < b[1]
+            for i, name in enumerate(("packets", "bytes", "dropped"), 1):
+                c[name] += n[i] - (0 if zero else b[i])
+        counts[key] = c
+    return counts, {k: v for k, v in now.items() if k in keep}
+
+
+def tick(api, found, conf, local, last, stats=read_stats):
     """
     One pass of the enforcer: `last` is the state it wrote before ({} for
     none), and what it returns is the state to write now:
@@ -931,6 +1089,11 @@ def tick(api, found, conf, local, last):
                                  else "this box's addresses could not be read"),
                     unchanged=True)
     entries, verdicts, sessions, police = plan(found, conf, local)
+    # Before anything is written: a rule about to be replaced has its last
+    # packets in the counters of what is there now.
+    counted, raw = count(last, stats() if last.get("keys") or
+                         (last.get("police") or {}).get("names") else {},
+                         {k for k, v in verdicts.items() if v[0] == "enforced"})
     sig = signature(entries, conf["interfaces"])
     back = read_back(api)
     want = {api.interface_index(i) for i in conf["interfaces"]} - {None}
@@ -944,6 +1107,9 @@ def tick(api, found, conf, local, last):
     return {"signature": sig, "applied": not err, "error": err,
             "verdicts": {k: list(v) for k, v in verdicts.items()},
             "readback": back, "wanted": len(entries),
+            "keys": [e.get("rule", "") for e in entries],
+            "counts": counted,
+            "raw": raw,
             "classify": classify_tick(api, sessions, conf, last.get("classify") or {}),
             "police": police_tick(api, police, conf, last.get("police") or {})}
 
@@ -1008,27 +1174,34 @@ def police_config(kind, value):
     exceeds to a drop, with a burst of a tenth of a second at that rate and
     never under 3000 bytes (two full frames; measured: a 1000-byte burst at
     8 kbit/s passed 2 of 5 datagrams of 400 bytes). A `mark` (a DSCP) transmits
-    everything marked: the rate is set at 40 Gbit/s and the exceed action marks
-    too, so a rule never turns into a rate limit by accident. Any other kind is
+    everything marked: the rate is set at 40 Gbit/s and the exceed and violate
+    actions mark too, so a rule never turns into a rate limit by accident. A
+    `drop` drops whatever the bucket says: the policer is there to be found by
+    the classifier and to count. Any other kind is
     the unmetered policer an own address of this box is sent to: it transmits
     and marks nothing.
     """
     tx = {"type": "SSE2_QOS_ACTION_API_TRANSMIT", "dscp": 0}
     drop = {"type": "SSE2_QOS_ACTION_API_DROP", "dscp": 0}
+    violate = drop
     if kind == "rate":
         cir = max(1, -(-int(value) * 8 // 1000))
         cb, conform, exceed = max(3000, int(value) // 10), tx, drop
     elif kind == "mark":
         mark = {"type": "SSE2_QOS_ACTION_API_MARK_AND_TRANSMIT", "dscp": int(value)}
         cir, cb, conform, exceed = 40_000_000, 1 << 20, mark, mark
+        violate = mark
+    elif kind == "drop":
+        cir, cb, conform, exceed = 40_000_000, 1 << 20, drop, drop
     else:
         cir, cb, conform, exceed = 40_000_000, 1 << 20, tx, tx
+        violate = tx
     return {"cir": cir, "eir": 0, "cb": cb, "eb": 0,
             "rate_type": "SSE2_QOS_RATE_API_KBPS",
             "round_type": "SSE2_QOS_ROUND_API_TO_CLOSEST",
             "type": "SSE2_QOS_POLICER_TYPE_API_1R2C", "color_aware": False,
             "conform_action": conform, "exceed_action": exceed,
-            "violate_action": drop}
+            "violate_action": violate}
 
 
 def _policers_del(api, indexes):
@@ -1106,13 +1279,16 @@ def police_tick(api, police, conf, last):
         _policers_del(api, made)
         return dict(empty, head=head, tables=tables, interfaces=was,
                     policers=held, names=names, gen=gen, wanted=want,
+                    keys=last.get("keys") or [], kinds=last.get("kinds") or [],
                     wanted_policers=len(police) + 1 if police else 0,
                     readback_policers=policers_held(api, names),
                     applied=False, error=err)
     _policers_del(api, held)
     if not police:
         return dict(empty, gen=gen)
-    return dict(empty, head=new, tables=new_tables, interfaces=idx,
+    return dict(empty, keys=[p["key"] for p in police],
+                kinds=[p["kind"] for p in police],
+                head=new, tables=new_tables, interfaces=idx,
                 policers=made, names=fresh, gen=gen, wanted=want,
                 wanted_policers=len(made),
                 readback=flowclass.count(api, new_tables),
@@ -1173,17 +1349,19 @@ def overlay(found, state, conf):
     confirmed = {
         "acl": bool(state.get("applied") and back.get("entries") == state.get("wanted")
                     and back.get("interfaces")),
-        "classify": bool(cls.get("applied") and cls.get("readback") == cls.get("wanted")
+        "redirect": bool(cls.get("applied") and cls.get("readback") == cls.get("wanted")
                          and cls.get("interfaces")),
         "police": bool(pol.get("applied") and pol.get("readback") == pol.get("wanted")
                        and pol.get("readback_policers") == pol.get("wanted_policers")
                        and pol.get("interfaces"))}
-    errors = {"acl": state.get("error"), "classify": cls.get("error"),
+    errors = {"acl": state.get("error"), "redirect": cls.get("error"),
               "police": pol.get("error")}
     for r in found:
         v = verdicts.get(key_of(r))
         if not v or conf_empty(conf):
             continue
+        if key_of(r) in (state.get("counts") or {}):
+            r["counts"] = state["counts"][key_of(r)]
         if v[0] == "enforced":
             engine = v[1] if v[1] in confirmed else "acl"
             ok = confirmed[engine]

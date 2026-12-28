@@ -4388,10 +4388,18 @@ message FlowspecRule {
   string rule = 3;
   // "drop", "rate 9600 B/s", "mark 10", "redirect-vrf RT:65001:10"...
   string action = 4;
-  // "received" while nothing installs a rule (stage 1 of #730).
+  // "received", "pending", "enforced" or "refused".
   string state = 5;
-  // "enforceable", or "unsupported: <what the dataplane cannot say>".
+  // What the dataplane does with it, or why it does not.
   string dataplane = 6;
+  // Whether the three below are a count: false for a redirect, which the
+  // dataplane does not count, and for a rule that is not enforced.
+  bool counted = 7;
+  // Matched since the rule was first enforced, at most 10 seconds old.
+  uint64 packets = 8;
+  uint64 bytes = 9;
+  // Of those packets, the ones dropped: all of a drop's, a rate's excess.
+  uint64 dropped = 10;
 }
 
 message ListFlowspecRulesResponse {

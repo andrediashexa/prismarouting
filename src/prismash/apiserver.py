@@ -1727,7 +1727,9 @@ def flowspec_of(sh):
             "rules": [{"peer": r["peer"], "family": r["family"],
                        "rule": r["text"],
                        "action": flowspec.action_text(r["actions"]),
-                       "state": r["state"], "dataplane": r["dataplane"]}
+                       "state": r["state"], "dataplane": r["dataplane"],
+                       "counted": flowspec.is_counted(r),
+                       **(r["counts"] if flowspec.is_counted(r) else {})}
                       for r in found or []]}
 
 
