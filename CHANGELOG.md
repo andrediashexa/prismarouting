@@ -79,6 +79,15 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **The check for a customer's values reads every tracked file** ([#750](https://github.com/andrediashexa/hexarouting/issues/750)).
+  It skipped this file, where an AS number stood in public. The values it
+  looks for are no longer in the repository, not even hashed, and
+  `tools/git-hooks/pre-push` refuses a push whose commits hold one. The
+  history of `master`, of the tags from v0.155.19 to v0.162.10 and of six
+  branches was rewritten on 2026-12-28 to take the values out: **a clone made
+  before that date MUST be made again**. The files of those releases did not
+  change.
+
 ## 0.162.10 - FlowSpec redirects to a VRF, and each rule says what it matched
 
 ### Added
