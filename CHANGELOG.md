@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.162.7 - BGP FlowSpec stage 3b: rate limit and DSCP marking, and a changed classifier rule is applied
+
+### Added
+
 - **FlowSpec limits the rate and marks the DSCP** ([#730](https://github.com/andrediashexa/hexarouting/issues/730), stage 3b). A rule whose action is one `rate` or one `mark` becomes a VPP policer, found by an input classifier chain over the binary API: a rate transmits what conforms and drops the excess (a burst of a tenth of a second, never under 3000 bytes); a marking rewrites the DSCP and limits nothing. The policers are read back by name before `show flowspec` says `enforced`. Measured on VPP 26.06: the policer classifier takes the policer's index in the session's `hit_next_index` and reads from the start of the frame, like the input ACL (a first reading, from the CLI, said the IP header, and a table built so never hit). `lab/flowspec.sh` proves it with traffic: 3 of 5 datagrams through a 1000 B/s limit, all 5 arriving with DSCP 46, a length rule dropping a ping of 1400 bytes in any protocol, and the near misses untouched. Flow label and redirect are still refused by name.
 
 ### Fixed
