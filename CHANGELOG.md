@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.162.11 - The customer check reads every tracked file, and a push is checked too
+
+### Fixed
+
 - **The check for a customer's values reads every tracked file** ([#750](https://github.com/andrediashexa/hexarouting/issues/750)).
   It skipped this file, where an AS number stood in public. The values it
   looks for are no longer in the repository, not even hashed, and
