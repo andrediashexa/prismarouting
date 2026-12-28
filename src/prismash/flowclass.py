@@ -229,9 +229,20 @@ INPUT_ACL = "input_acl_set_interface"
 POLICER = "policer_classify_set_interface"
 
 
-def item(mask, value, hit_next=DROP, opaque=NOT_SET):
-    """A session to build: its mask and value, what a hit does, and its opaque index."""
-    return (mask, value, hit_next, opaque)
+#: A session's action: none, or the packet looked up in another IPv4 table (its
+#: metadata: the table's id) instead of its interface's (vnet_classify.h).
+NO_ACTION = 0
+TO_TABLE = 1
+
+
+def item(mask, value, hit_next=DROP, opaque=NOT_SET, table=None):
+    """
+    A session to build: its mask and value, what a hit does, its opaque index,
+    and with `table` a hit that goes on and is looked up there.
+    """
+    if table is not None:
+        return (mask, value, NOT_SET, opaque, TO_TABLE, table)
+    return (mask, value, hit_next, opaque, NO_ACTION, 0)
 
 
 def unique(found):
@@ -242,7 +253,7 @@ def unique(found):
     """
     out, seen = [], set()
     for it in found:
-        full = it if len(it) > 2 else item(*it)
+        full = tuple(it) if len(it) == 6 else item(*it)
         if full[:2] not in seen:
             seen.add(full[:2])
             out.append(tuple(full))
@@ -260,10 +271,10 @@ def build(api, found):
     the first so each table knows the one it misses into.
     """
     runs = []
-    for mask, value, hit, opq in unique(found):
+    for mask, value, *does in unique(found):
         if not runs or runs[-1][0] != mask:
             runs.append((mask, []))
-        runs[-1][1].append((value, hit, opq))
+        runs[-1][1].append((value, does))
     tables, nxt, why = [], NOT_SET, ""
     for mask, held in reversed(runs):
         skip, match, raw = window(mask)
@@ -278,12 +289,12 @@ def build(api, found):
             break
         nxt = r.fields.get("new_table_index")
         tables.append(nxt)
-        for value, hit, opq in held:
+        for value, (hit, opq, action, metadata) in held:
             key = key_for(value, skip, match)
             r = api.call("classify_add_del_session", {
                 "is_add": True, "table_index": nxt, "hit_next_index": hit,
-                "opaque_index": opq, "advance": 0, "action": 0,
-                "metadata": 0, "match_len": len(key), "match": key})
+                "opaque_index": opq, "advance": 0, "action": action,
+                "metadata": metadata, "match_len": len(key), "match": key})
             if not r.ok:
                 why = f"a classifier session was refused: {r.reason}"
                 break

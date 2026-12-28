@@ -219,7 +219,8 @@ def main():
     check("ListFlowspecRules' reading: strings, readable",
           len(api["rules"]) == 5 and not api["unreadable"]
           and all(set(r) == {"peer", "family", "rule", "action", "state",
-                             "dataplane"} for r in api["rules"]), str(api)[:200])
+                             "dataplane", "counted"} and not r["counted"]
+                  for r in api["rules"]), str(api)[:200])
     check("silent bgpd is unreadable, not empty",
           apiserver.flowspec_of(shell({})) == {"unreadable": True,
                                                "rules": []})

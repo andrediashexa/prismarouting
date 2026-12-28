@@ -235,7 +235,7 @@ def main():
     check("a refused swap says so", not ok and "interface 1" in why)
     check("unique: the first of two sessions with one match is the one kept",
           c.unique([("m", "v", 1, 2), ("m", "v", 3, 4), ("m", "w")])
-          == [("m", "v", 1, 2), ("m", "w", c.DROP, c.NOT_SET)])
+          == [c.item("m", "v", 1, 2), c.item("m", "w")])
     o = FakeApi()
     c.build(o, [c.item("ff" + "00" * 47, "01" + "00" * 47, 1),
                 c.item("f0" + "00" * 47, "10" + "00" * 47, 2),
@@ -246,7 +246,8 @@ def main():
     print("the choice of engine")
     drop = [("drop", "")]
     eng, pay, gaps = f.route({"to": "10.20.0.0/24", "dscp": "= 46 "}, drop, "ipv4")
-    check("DSCP goes to the classifier", eng == "classify" and len(pay) == 1)
+    check("a drop by DSCP is a policer that drops",
+          eng == "police" and pay["kind"] == "drop" and len(pay["sessions"]) == 1)
     eng, pay, gaps = f.route({"to": "10.20.0.0/24", "proto": "= 17 ", "dstp": "= 53 "},
                              drop, "ipv4")
     check("what the ACL plugin says stays on it", eng == "acl")
@@ -255,6 +256,13 @@ def main():
     check("a rate is the policer's, not the drop classifier's", eng == "police" and not gaps)
     eng, pay, gaps = f.route({"to": "10.20.0.0/24", "flwlbl": "= 1"}, drop, "ipv4")
     check("a field neither can say is refused with the reasons", eng is None and gaps)
+    eng, pay, gaps = f.route({"to": "10.20.0.0/24", "proto": "= 17 "},
+                             [("redirect-vrf", "RT:65001:100")], "ipv4")
+    check("a redirect is the input classifier's, by its route target",
+          eng == "redirect" and pay["rt"] == "65001:100" and not gaps)
+    check("a redirect with a rate beside it is refused",
+          f.route({"to": "10.20.0.0/24"}, [("redirect-vrf", "RT:1:1"), ("rate", "9")],
+                  "ipv4")[0] is None)
     check("dataplane() says enforceable for a classifier rule",
           f.dataplane({"to": "10.20.0.0/24", "dscp": "= 46 "}, drop) == "enforceable")
 
@@ -262,12 +270,24 @@ def main():
     conf = f.empty_conf()
     conf["peers"], conf["interfaces"] = ["10.0.0.2"], ["host-b-s"]
     rule = {"peer": "10.0.0.2", "family": "ipv4", "state": "received",
-            "components": {"to": "10.20.0.0/24", "dscp": "= 46 "}, "actions": drop,
-            "text": "dscp", "dataplane": "enforceable"}
+            "components": {"to": "10.20.0.0/24", "dscp": "= 46 "},
+            "actions": [("redirect-vrf", "RT:65001:100")], "text": "dscp", "dataplane": "enforceable"}
     api = FakeApi()
     api.lists = {}
+    got = f.plan([rule], conf, [])
+    check("plan: a redirect to a route target no VRF receives is refused, saying how",
+          got[1][f.key_of(rule)] == ("refused", "no VRF has 'rt redirect import 65001:100'"),
+          got[1])
+    conf["redirects"] = {"65001:100": [("red", 10), ("blue", 20)]}
+    check("plan: nor one that two VRFs receive",
+          "blue and red" in f.plan([rule], conf, [])[1][f.key_of(rule)][1])
+    conf["redirects"] = {"65001:100": [("red", 10)]}
+    check("_vrf_of: the one VRF's table", f._vrf_of("65001:100", conf["redirects"]) == (10, ""))
+    sess = f.plan([rule], conf, ["10.20.0.1"])[2]
+    check("plan: the box's own address goes on as it was, then the redirect to table 10",
+          [(x[2], x[4], x[5]) for x in sess] == [(c.PERMIT, c.NO_ACTION, 0),
+                                                 (c.NOT_SET, c.TO_TABLE, 10)], sess)
     sess = f.plan([rule], conf, [])[2]
-    check("plan returns the classifier sessions", len(sess) == 1)
     st = f.classify_tick(api, sess, conf, {})
     check("classify_tick builds, attaches, reads back",
           st["applied"] and st["readback"] == 1 == st["wanted"] and api.attached == {1: st["head"]})
@@ -281,7 +301,7 @@ def main():
           and not api.tables)
     refused = f.classify_tick(FakeApi(refuse="input_acl_set_interface"), sess, conf, {})
     check("a refusal is said and not applied", not refused["applied"] and refused["error"])
-    st = {"verdicts": {f.key_of(rule): ["enforced", "classify"]}, "applied": True,
+    st = {"verdicts": {f.key_of(rule): ["enforced", "redirect"]}, "applied": True,
           "wanted": 0, "readback": {"entries": 0, "interfaces": []},
           "classify": healed}
     out = f.overlay([dict(rule)], st, conf)[0]
@@ -302,7 +322,7 @@ def main():
     check("exempt: a base moves the field",
           at(c.exempt(["10.20.0.1"], 0)[0][0], 16, 4) == 0xFFFFFFFF)
     check("item: a drop by default, the policer when given",
-          c.item("m", "v") == ("m", "v", c.DROP, c.NOT_SET)
+          c.item("m", "v") == ("m", "v", c.DROP, c.NOT_SET, c.NO_ACTION, 0)
           and c.item("m", "v", 7)[2] == 7)
     api = FakeApi()
     head, tables, why = c.build(api, [c.item(ex[0][0], ex[0][1], c.PERMIT)])
@@ -342,6 +362,14 @@ def main():
     check("police_config: the unmetered one transmits and marks nothing",
           cfg["conform_action"]["type"] == cfg["exceed_action"]["type"]
           == "SSE2_QOS_ACTION_API_TRANSMIT")
+    cfg = f.police_config("drop", 0)
+    check("police_config: a drop drops whatever the bucket says, and a marking or an "
+          "unmetered address is never dropped",
+          {cfg[x]["type"] for x in ("conform_action", "exceed_action", "violate_action")}
+          == {"SSE2_QOS_ACTION_API_DROP"}
+          and f.police_config("mark", 46)["violate_action"]["dscp"] == 46
+          and f.police_config("unmetered", 0)["violate_action"]["type"]
+          == "SSE2_QOS_ACTION_API_TRANSMIT")
     mine = [ipaddress.ip_address(a) for a in ("10.20.0.1", "10.0.0.1", "fd00::1")]
     check("_own_inside: a /32 that IS an address",
           f._own_inside({"to": "10.20.0.1/32"}, mine) == (mine[0], [mine[0]]))
@@ -376,6 +404,53 @@ def main():
     st5 = f.police_tick(FakeApi(refuse="policer_add"), [rule], conf, {})
     check("police_tick: a refused policer is said and not applied",
           not st5["applied"] and "policer was refused" in st5["error"], str(st5))
+    print("what each rule matched")
+    check("read_stats: ACL entries and policers, summed over the workers",
+          f.read_stats(lambda: "[1 @ 0]: 3 packets, 300 bytes /acl/2/matches\n"
+                       "[1 @ 1]: 4 packets, 400 bytes /acl/2/matches\n"
+                       "[5 @ 1]: 7 packets, 70 bytes /net/policer/exceed\nnoise\n")
+          == {("acl", 2, 1): [7, 700], ("exceed", 5): [7, 70]})
+    last = {"signature": "s", "keys": ["", "A", "A"], "readback": {"index": 2},
+            "police": {"names": ["fs1-0", "fs1-1", "fs1-x"], "policers": [5, 6, 7],
+                       "keys": ["R", "D"], "kinds": ["rate", "drop"]}}
+    got = {("acl", 2, 0): [99, 99], ("acl", 2, 1): [3, 300], ("acl", 2, 2): [4, 400],
+           ("conform", 5): [10, 100], ("exceed", 5): [2, 20], ("conform", 6): [8, 80]}
+    now = f.held_now(last, got)
+    check("held_now: a rule of two entries is one rule; a rate dropped only its excess",
+          now == {"A": ["acl s", 7, 700, 7], "R": ["fs1-0", 12, 120, 2],
+                  "D": ["fs1-1", 8, 80, 8]}, now)
+    keep = {"A", "R", "D"}
+    n1, raw = f.count(last, got, keep)
+    n2, _r = f.count(dict(last, counts=n1, raw=raw), got, keep)
+    check("count: the same reading twice adds nothing", n1 == n2
+          and n1["R"] == {"packets": 12, "bytes": 120, "dropped": 2}, n2)
+    again = {k: v for k, v in got.items() if k[0] != "acl"}
+    again[("acl", 2, 1)] = [1, 100]
+    n3, _r = f.count(dict(last, signature="t", counts=n1, raw=raw), again, keep)
+    check("count: an ACL written again starts from zero, and the rule keeps its total",
+          n3["A"] == {"packets": 8, "bytes": 800, "dropped": 8}, n3)
+    n4, _r = f.count(dict(last, counts=n1, raw=raw), {}, {"A", "NEW"})
+    check("count: nothing read adds nothing, a rule that is gone is forgotten",
+          n4 == {"A": n1["A"], "NEW": {"packets": 0, "bytes": 0, "dropped": 0}}, n4)
+    line = dict(rule, actions=[("drop", "")], counts=n1["A"])
+    check("counted_text: matched and dropped, and what is not counted says so",
+          "matched 7 packets, 700 bytes; dropped 7" == f.counted_text(line)
+          and "does not count" in f.counted_text(dict(line, actions=[("redirect-vrf", "x")]))
+          and "not counted yet" in f.counted_text({"actions": [("drop", "")]}))
+    check("is_counted: an enforced rule with a count, and not a redirect",
+          f.is_counted(dict(line, state="enforced")) and not f.is_counted(dict(line, state="received"))
+          and not f.is_counted(dict(line, state="enforced", actions=[("redirect-vrf", "x")])))
+    check("redirects: FRR's statement for it, in the VRFs this host has, not the VPN's import",
+          f.redirects(["router bgp 1 vrf red", " address-family ipv4 unicast",
+                       "  rt redirect import 65001:100 65001:101", "  rt vpn import 65001:9",
+                       " exit-address-family", "exit", "router bgp 1 vrf gone",
+                       " address-family ipv4 unicast", "  rt redirect import 65001:100",
+                       "exit"], {"red": 10})
+          == {"65001:100": [("red", 10)], "65001:101": [("red", 10)]})
+    check("vrf_tables: the host's, and {} when it cannot be read",
+          f.vrf_tables(lambda: '[{"ifname":"red","linkinfo":{"info_data":{"table":10}}}]')
+          == {"red": 10} and f.vrf_tables(lambda: "x") == {})
+
     print("rules that change, and a dataplane that restarts (#744)")
     r2 = dict(rule, key="k2", value=2000, sessions=[(ex[0][0], "00" * 48)])
     api = FakeApi()

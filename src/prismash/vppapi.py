@@ -1104,6 +1104,7 @@ VTY_MESSAGES = frozenset({
     # policer classifier puts a table on an interface.
     "policer_add", "policer_del", "policer_dump",
     "policer_classify_set_interface",
+    "acl_stats_intf_counters_enable",
     # A WAN that dials by PPPoE (#643): the session's interface, the session
     # the host's watcher hands it, and the dump the running configuration
     # and `show pppoe client` read.
