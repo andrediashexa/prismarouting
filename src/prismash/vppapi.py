@@ -1096,6 +1096,9 @@ VTY_MESSAGES = frozenset({
     # applied, and the dumps that read both back.
     "acl_add_replace", "acl_del", "acl_dump", "acl_interface_set_acl_list",
     "acl_interface_list_dump",
+    # ...and the input classifier for what the ACL cannot say (stage 3): its
+    # sessions read back.
+    "classify_session_dump",
     # A WAN that dials by PPPoE (#643): the session's interface, the session
     # the host's watcher hands it, and the dump the running configuration
     # and `show pppoe client` read.

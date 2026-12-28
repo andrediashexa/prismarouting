@@ -77,6 +77,8 @@ version has a chance of seeing it.
 
 ### Added
 
+- **FlowSpec drops by packet length, DSCP, fragment and ranges** ([#730](https://github.com/andrediashexa/hexarouting/issues/730), stage 3a). What the ACL plugin cannot say, VPP's input classifier does: a drop rule with a packet length, a DSCP, a fragment kind or a range of ports, lengths, ICMP types or codes becomes a chain of classifier tables on the same interfaces, built over the binary API (no barrier) and swapped in before the old chain goes. A range is a cover of aligned mask/value sessions; a rule needing more than 64 is refused by name, never approximated. `show flowspec` says `enforced` only for sessions the dataplane read back. IPv4 without VLAN tag or options only. `lab/flowspec.sh` proves it with traffic: a 1200-byte datagram, DSCP 46 and a fragmented datagram dropped, the near misses passed. Rate, marking, redirect and flow label are still refused by name (the policer, stage 3b).
+
 ### Fixed
 
 ## 0.162.5 - BGP FlowSpec stage 2: the dataplane drops what accepted peers announce
