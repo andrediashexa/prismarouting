@@ -270,7 +270,7 @@ def main():
           f.dataplane({"to": "10.0.0.0/8"}, []).startswith("unsupported"))
 
     print("the plan")
-    conf = {"interfaces": ["host-b-s"], "peers": ["10.0.0.2"], "maximum": 3}
+    conf = {"interfaces": ["host-b-s"], "peers": ["10.0.0.2"], "novalidate": [], "maximum": 3}
     r1 = mkdrop(to="10.20.0.0/24", proto="= 17 ", dstp="= 53 ")
     r2 = mkdrop(to="10.20.0.0/24", proto="= 6 ", dstp="= 80 ")
     r3 = dict(mkdrop(to="10.0.0.1/32"), peer="10.0.0.2")
@@ -385,7 +385,7 @@ def main():
     check("a statement for each part", f.stage(held, ["flowspec", "interface", "vppwan0"]) is None
           and f.stage(held, ["flowspec", "peer", "10.0.0.2"]) is None
           and f.stage(held, ["flowspec", "maximum-rules", "50"]) is None
-          and held == {"interfaces": ["vppwan0"], "peers": ["10.0.0.2"], "maximum": 50}, str(held))
+          and held == {"interfaces": ["vppwan0"], "peers": ["10.0.0.2"], "novalidate": [], "maximum": 50}, str(held))
     check("refusals say what they wanted",
           "peer <address>" in f.stage(held, ["flowspec", "peer", "x"])
           and "maximum-rules" in f.stage(held, ["flowspec", "maximum-rules", "0"])
@@ -400,13 +400,28 @@ def main():
           and f.stage(held, ["no", "flowspec", "maximum-rules"]) is None
           and held["maximum"] == f.RULES_DEFAULT)
     f.stage(held, ["no", "flowspec"])
+    v = f.empty_conf()
+    check("peer <a> validation off accepts the peer and says so",
+          f.stage(v, "flowspec peer 10.0.0.9 validation off".split()) is None
+          and v["peers"] == v["novalidate"] == ["10.0.0.9"]
+          and f.lines(v) == ["flowspec peer 10.0.0.9 validation off"], str(v))
+    check("its no puts the check back and keeps the peer",
+          f.stage(v, "no flowspec peer 10.0.0.9 validation".split()) is None
+          and v["peers"] == ["10.0.0.9"] and v["novalidate"] == [])
+    check("_stage_validation: refusals",
+          "validated already" in f._stage_validation(v, "10.0.0.9", [], True)
+          and "address" in f._stage_validation(v, "x", ["off"], False)
+          and "validation off" in f._stage_validation(v, "10.0.0.9", ["on"], False))
+    f.stage(v, "flowspec peer 10.0.0.9 validation off".split())
+    f.stage(v, "no flowspec peer 10.0.0.9".split())
+    check("no peer takes its validation with it", f.is_empty(v), str(v))
     check("`no flowspec` clears it all", f.is_empty(held) and held == f.empty_conf())
     check("a peer without an interface, or the opposite, is not committed",
-          len(f.check({"interfaces": [], "peers": ["10.0.0.2"], "maximum": 1})) == 1
-          and len(f.check({"interfaces": ["a"], "peers": [], "maximum": 1})) == 1
+          len(f.check({"interfaces": [], "peers": ["10.0.0.2"], "novalidate": [], "maximum": 1})) == 1
+          and len(f.check({"interfaces": ["a"], "peers": [], "novalidate": [], "maximum": 1})) == 1
           and f.check(conf) == [])
     check("lines: flat, in a fixed order",
-          f.lines({"interfaces": ["b", "a"], "peers": ["10.0.0.3"], "maximum": 7})
+          f.lines({"interfaces": ["b", "a"], "peers": ["10.0.0.3"], "novalidate": [], "maximum": 7})
           == ["flowspec interface a", "flowspec interface b",
               "flowspec peer 10.0.0.3", "flowspec maximum-rules 7"]
           and f.lines(f.empty_conf()) == [])
@@ -415,6 +430,10 @@ def main():
     path = os.path.join(d, "sub", "flowspec.json")
     check("write_conf then read_conf is the same model",
           f.write_conf(conf, path)[0] and f.read_conf(path) == conf)
+    off = dict(f.empty_conf(), interfaces=["a"], peers=["10.0.0.9"],
+               novalidate=["10.0.0.9"])
+    f.write_conf(off, path)
+    check("validation off is in the file and read back", f.read_conf(path) == off)
     check("an empty model removes the file", f.write_conf(f.empty_conf(), path) ==
           (True, "not configured") and not os.path.exists(path))
     check("a file that is not the shape is no configuration",
@@ -436,7 +455,7 @@ def main():
     sh = shell({})
     import config as cfgmod
     tgt = cfgmod.Config()
-    tgt.flowspec = {"interfaces": [], "peers": ["10.0.0.2"], "maximum": 5}
+    tgt.flowspec = {"interfaces": [], "peers": ["10.0.0.2"], "novalidate": [], "maximum": 5}
     got = said(lambda: sh.check_flowspec(tgt))
     check("check_flowspec says why", "no 'interface'" in got, got)
     tgt.flowspec["interfaces"] = ["vppwan0"]

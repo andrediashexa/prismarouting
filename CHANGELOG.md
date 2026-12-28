@@ -77,7 +77,11 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A FlowSpec rule is validated before it is enforced** ([#730](https://github.com/andrediashexa/hexarouting/issues/730)), as RFC 8955 section 6 and RFC 9117 say: the peer has to be the one that routes the rule's destination, or the rule has to be made inside this network (empty AS_PATH), and no more specific route may come from another AS. FRR does not do this. **It is on for every accepted peer, so it changes what a box already configured does:** a mitigation system in another AS that announces rules for prefixes it has no route to is refused until `flowspec peer <address> validation off`. `show flowspec` says which condition failed. A new rule is judged at once; a unicast route that changes is seen within a minute.
+
 ### Fixed
+
+- **With two peers announcing one FlowSpec rule, each keeps its own action** ([#748](https://github.com/andrediashexa/hexarouting/issues/748)). Since 0.162.4 the action of bgpd's first path was given to the peer of its last one, so what a peer nobody accepted asked for could be enforced as the accepted peer's. `lab/flowspec.sh` now has that second peer.
 
 ## 0.162.8 - traffic-steering deletes its classifier tables, and the wiki tools ask the wiki's own host
 
