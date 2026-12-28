@@ -540,7 +540,9 @@ BLOCK_ENTRIES = {"config": ("nat", "rpki", "bfd", "router", "interface", "mpls",
                             "policy-options", "user", "snmp-user",
                             "route-map", "pppoe", "aaa",
                             # #642: the block, and a rule in it.
-                            "traffic-steering"),
+                            "traffic-steering",
+                            # #730: three statements, read from flowspec.json.
+                            "flowspec"),
                  "traffic-steering": ("rule",),
                  # #597: `aaa` holds one level, `radius`.
                  "aaa": ("radius",),

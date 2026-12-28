@@ -617,11 +617,9 @@ def check(held):
     """Why this model cannot be committed, as a list of sentences."""
     out = []
     if held["peers"] and not held["interfaces"]:
-        out.append("flowspec: a peer is accepted but no 'interface' says "
-                   "where its rules are enforced")
+        out.append("flowspec: 'peer' is set but no 'interface' to enforce on")
     if held["interfaces"] and not held["peers"]:
-        out.append("flowspec: an interface is listed but no 'peer' is "
-                   "accepted, so nothing would be enforced on it")
+        out.append("flowspec: 'interface' is set but no 'peer' to accept from")
     return out
 
 
