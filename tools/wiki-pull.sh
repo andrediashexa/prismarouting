@@ -26,10 +26,10 @@
 # reused to log in anywhere.
 set -eu
 
-# THE HOST IS INFRASTRUCTURE and did not move with the product name
-# (#202): this is the machine the wiki runs on, and renaming it here
-# gave curl a host that does not resolve.
-URL=${WIKI_URL:-https://prismarouting.com.br}
+# THE HOST (#743): the wiki's own name, not the home page's. The apex
+# answers this API with a 308, curl does not follow it, and the pull ended
+# in a JSONDecodeError. tools/wiki-push.sh says why it is not `curl -L`.
+URL=${WIKI_URL:-https://wiki.prismarouting.com.br}
 [ -n "${WIKI_TOKEN:-}" ] || {
   echo "error: set WIKI_TOKEN to an Outline API token." >&2
   echo "       No token or address is kept in this repository on purpose." >&2

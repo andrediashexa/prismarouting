@@ -41,7 +41,7 @@ flowing, BGP/OSPF/IS-IS routes reaching the VPP FIB.
 
 | You want to | Go to |
 |---|---|
-| **Install it** and get a first CGNAT running | the wiki, [prismarouting.com.br](https://prismarouting.com.br): *Começar aqui* (Portuguese; English and Spanish copies alongside). [docs/appliance.md](docs/appliance.md#installing-to-disk) is the authoritative text |
+| **Install it** and get a first CGNAT running | the wiki, [wiki.prismarouting.com.br](https://wiki.prismarouting.com.br): *Começar aqui* (Portuguese; English and Spanish copies alongside). [docs/appliance.md](docs/appliance.md#installing-to-disk) is the authoritative text |
 | **Configure** it: interfaces, routing, CGNAT pools, PPPoE, tunnels, HA | [docs/routing.md](docs/routing.md) for the VTY and the commit model, and the wiki's *VTY guide* for every command |
 | **Operate** it: monitoring, logging, upgrades, what to check when something is wrong | the wiki's *Operar* section, and [docs/logging.md](docs/logging.md) |
 | **Understand** why it is built this way | [docs/context.md](docs/context.md), the eleven facts that make the rest of the repository legible and a reading order per task; then [docs/architecture.md](docs/architecture.md) |
@@ -84,7 +84,7 @@ flowchart LR
 |---|---|
 | [docs/context.md](docs/context.md) | **Start here.** The invariants, a map of what question each part answers, and a reading order per task. |
 | `docs/`, `README.md`, `TESTING.md` | **Authoritative about the product.** What it does and why. |
-| <https://prismarouting.com.br> | The wiki: how somebody *uses* it. A usage layer, and currently a **draft** — see below. |
+| <https://wiki.prismarouting.com.br> | The wiki: how somebody *uses* it. A usage layer, and currently a **draft** — see below. |
 
 The wiki is public and still being written. It is **not** a source: where a page
 disagrees with `docs/`, the page is a defect. `wiki/` here is a read-only mirror
