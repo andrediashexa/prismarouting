@@ -1339,6 +1339,48 @@ with tempfile.TemporaryDirectory() as root:
           f"an override claims its card and no other, hot or not: "
           f"{out[-200:]!r}")
 
+print("\n=== a card DPDK has no driver for stays on the kernel's (#754) ===")
+# The DL360 Gen9 this came from: BCM5719 ports (tg3) that DPDK cannot drive,
+# taken from tg3 and bound to vfio-pci, working on neither side.
+
+
+def card_ids(root, pci, vendor, device):
+    """The ids sysfs gives a fixture's card."""
+    w(f"{root}/sys/bus/pci/devices/{pci}/vendor", vendor)
+    w(f"{root}/sys/bus/pci/devices/{pci}/device", device)
+
+
+_IDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dpdk-pci-ids")
+with tempfile.TemporaryDirectory() as root:
+    build(root, sockets=1, cores_per_socket=4, threads=1, nic_node=0,
+          nic_pci="0000:02:00.0", hugepages_gb=8, isolated="1-3")
+    card_ids(root, "0000:02:00.0", "0x14e4", "0x1657")
+    add_nic(root, "eno2", "0000:02:00.1")
+    card_ids(root, "0000:02:00.1", "0x14e4", "0x1657")
+    out = run(root, "--dpdk-ids", _IDS)
+    check("no-pci" in out and "dev 0000:02:00" not in out
+          and "no card on this box has a DPDK driver" in out,
+          "no onboard port is given to DPDK, and the dataplane still starts")
+    check("(AF_XDP)" in out and "eno2 eth0" in out,
+          f"and both are named as the kernel's: "
+          f"{[l for l in out.splitlines() if 'AF_XDP' in l]}")
+    out = run(root, "--dpdk-ids", _IDS, "--kernel-cards")
+    check(out.split() == ["eno2", "eth0"], f"--kernel-cards lists them: {out!r}")
+    out = run(root, "--dpdk-ids", _IDS, "--would-claim", "eno2")
+    check("claim-kernel: eno2" in out, f"and --would-claim says how: {out!r}")
+    reserve(root, "eth0")
+    out = run(root, "--dpdk-ids", _IDS, "--kernel-cards")
+    check(out.split() == ["eno2"], f"the management card is not one: {out!r}")
+    # An X520 beside them: it goes to DPDK, and the port beside it does not.
+    add_nic(root, "ens2f0", "0000:04:00.0")
+    card_ids(root, "0000:04:00.0", "0x8086", "0x10fb")
+    out = run(root, "--dpdk-ids", _IDS)
+    check("dev 0000:04:00.0" in out and "dev 0000:02:00" not in out
+          and "no-pci" not in out, "a card DPDK drives is claimed as before")
+    out = run(root, "--dpdk-ids", root + "/none")
+    check("dev 0000:02:00.1" in out and "dev 0000:04:00.0" in out,
+          "and with no list the claim is what it was before there was one")
+
 print("\n=== the memory given to the CGNAT sizes the pool and the heap (#454) ===")
 # The maintainer's figure, in place of the estimate from the subscriber count:
 # the pool is heap + buffers + 1, so on a box given its request the heap is

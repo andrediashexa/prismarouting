@@ -1210,6 +1210,22 @@ then
   # dangerous case below - the first version of this check conflated them and
   # failed every live medium.
   say "  [info] DPDK is off until hugepages exist; no NIC can be claimed yet"
+elif grep -q "no card on this box has a DPDK driver" "$STARTUP" 2>/dev/null; then
+  # NOT A BOX THAT CLAIMED NOTHING (#754): its cards are on the dataplane
+  # through the kernel's driver, attached after it started. Asked of the
+  # record the attach writes, so a card that would not go is not called there.
+  _xdp=$(awk '$4 == "kernel" {printf "%s%s", (n++ ? " " : ""), $1}' \
+           "$ROOT/run/prisma-routing/hot-cards" 2>/dev/null)
+  if [ -n "$_xdp" ]; then
+    say "  [info] forwarding through the kernel's driver, slower than DPDK,"
+    say "         which has none for these cards: $_xdp"
+  else
+    noforward="no interface to forward on"
+    warn "no dataplane interface: DPDK has no driver for this box's network"
+    say "         card(s), and none was attached through the kernel's driver."
+    say "         'journalctl -u prisma-routing' says why. A card this box is"
+    say "         reached on stays with Linux: it takes a second port."
+  fi
 elif grep -q "no-pci" "$STARTUP" 2>/dev/null; then
   # The remedy is a command in the VTY now, not a path and an editor (#283).
   # This is the account an operator reads on the console of a box that has

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""
+A card DPDK has no driver for (#754): the list of the ones it has, the rule
+that leaves the others to the kernel, and what the screens say of them.
+
+The box this is about is a DL360 Gen9: four onboard ports, BCM5719, driven by
+tg3 in Linux and by nothing in DPDK.
+"""
+import importlib.machinery
+import importlib.util
+import io
+import contextlib
+import os
+import struct
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "src", "prismash"))
+FAILURES = 0
+
+
+def check(ok, what):
+    """One assertion, counted."""
+    global FAILURES
+    print(f"  {'[ ok ]' if ok else 'FAIL:'} {what}")
+    FAILURES += 0 if ok else 1
+
+
+def load(name, path):
+    """A program of the product, as a module."""
+    ld = importlib.machinery.SourceFileLoader(name, os.path.join(REPO, path))
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, ld))
+    ld.exec_module(m)
+    return m
+
+
+gen = load("dpdk_pci_ids", "tools/dpdk-pci-ids.py")
+tune = load("tuner", "appliance/prisma-routing-tune")
+import prismash                                                   # noqa: E402
+
+LIST = os.path.join(REPO, "appliance", "dpdk-pci-ids")
+
+
+def row(vendor, device):
+    """One struct rte_pci_id."""
+    return struct.pack("<IHHHH", 0xffffff, vendor, device, 0xffff, 0xffff)
+
+
+print("=== the list is read out of the plugin's own tables ===")
+blob = (b"\x01" * 8 + row(0x8086, 0x10fb) + row(0x8086, 0x1521) + bytes(12)
+        + b"\x07" * 4 + row(0x4800, 0x1234) + b"\x07" * 12)
+check(gen.table_ids(blob) == [(0x8086, 0x10fb), (0x8086, 0x1521)],
+      f"a run closed by zeros is a table, and a row that is not closed is "
+      f"not: {gen.table_ids(blob)}")
+check(gen.entry(blob, 8) == (0x8086, 0x10fb) and gen.entry(blob, 0) is None
+      and gen.entry(blob, -12) is None and gen.entry(blob, len(blob)) is None,
+      "a row is read where there is one, and nowhere else")
+check(gen.ends(blob, 32) and not gen.ends(blob, 8), "zeros end a table")
+with tempfile.TemporaryDirectory() as tmp:
+    so = os.path.join(tmp, "p.so")
+    with open(so, "wb") as f:
+        f.write(blob)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = gen.main(["x", so])
+    check(rc == 0 and out.getvalue().splitlines()[-2:]
+          == ["8086:10fb", "8086:1521"], "and written one a line")
+    with contextlib.redirect_stderr(io.StringIO()):
+        check(gen.main(["x"]) == 2, "with no plugin named, it says how")
+
+print("=== the list that ships ===")
+ids = tune.dpdk_ids(LIST)
+for card, want, what in (((0x14e4, 0x1657), False, "BCM5719, tg3: DL360 Gen9 onboard"),
+                         ((0x14e4, 0x168e), False, "BCM57810, bnx2x"),
+                         ((0x10ec, 0x8139), False, "rtl8139, the lab's card"),
+                         ((0x14e4, 0x16d7), True, "BCM57414, bnxt"),
+                         ((0x8086, 0x10fb), True, "X520"),
+                         ((0x8086, 0x1521), True, "i350"),
+                         ((0x8086, 0x1572), True, "X710"),
+                         ((0x1af4, 0x1000), True, "virtio"),
+                         ((0x1af4, 0x1041), True, "virtio 1.0")):
+    check((card in ids) is want, f"{what}: {'' if want else 'no '}DPDK driver")
+check(all(c in ids for c in tune.RING_IDS),
+      "every card whose rings the tuner knows is in it")
+check(tune.dpdk_ids("/nonexistent") is None, "no list is not known, not none")
+with tempfile.TemporaryDirectory() as tmp:
+    p = os.path.join(tmp, "l")
+    with open(p, "w") as f:
+        f.write("# nothing\n")
+    check(tune.dpdk_ids(p) is None, "and so is an empty one")
+    with open(p, "w") as f:
+        f.write("zz:1\n")
+    check(tune.dpdk_ids(p) is None, "and one that is not a list")
+
+
+class Topo:
+    """The two readings without_dpdk() makes, by netdev."""
+
+    def __init__(self, cards):
+        self.cards = cards
+
+    def nic_pci(self, name):
+        """The card's address, or None for one that is not PCI."""
+        return name if name in self.cards else None
+
+    def pci_ids(self, pci):
+        """The card's vendor and device."""
+        return self.cards[pci]
+
+
+topo = Topo({"eno1": (0x14e4, 0x1657), "ens2f0": (0x8086, 0x10fb),
+             "odd": (None, None)})
+check(tune.without_dpdk(topo, ["eno1", "ens2f0", "odd", "veth0"], ids)
+      == ["eno1"], "only a card known to have none is said to have none")
+check(tune.without_dpdk(topo, ["eno1"], None) == [],
+      "and with no list, no card is")
+
+print("=== what the VTY reads and says ===")
+with tempfile.TemporaryDirectory() as tmp:
+    rec = os.path.join(tmp, "hot-cards")
+    with open(rec, "w") as f:
+        f.write("eno2 0000:02:00.1 xdp-eno2 kernel\n"
+                "ens20 0000:00:14.0 xdp-ens20\n")
+    check(prismash.kernel_cards(rec) == {"xdp-eno2": "eno2"},
+          "the record says which cards are the kernel's for good")
+    check(prismash.kernel_cards(rec + "x") == {}, "and no record is no card")
+    notes = prismash.hot_card_notes(["eno2", "ens20"], rec)
+    joined = " ".join(notes)
+    check("eno2: DPDK has no driver for it" in joined
+          and "ens20: added to the running box" in joined
+          and "eno2, ens20" not in joined,
+          f"`show interface` says each for what it is: {notes}")
+    check(all(len(l) <= 79 for l in notes), "inside a 79-column console")
+    check(prismash.hot_card_notes(["ens3"], rec) == [],
+          "and nothing about a card on DPDK")
+    for v, d, want in (("0x14e4", "0x1657", False), ("0x8086", "0x10fb", True)):
+        for n, t in (("vendor", v), ("device", d)):
+            with open(os.path.join(tmp, n), "w") as f:
+                f.write(t + "\n")
+        check(prismash.dpdk_has_driver(tmp, LIST) is want,
+              f"{v}:{d} has {'a' if want else 'no'} DPDK driver")
+    check(prismash.dpdk_has_driver(tmp, tmp + "/none") is None
+          and prismash.dpdk_has_driver(tmp + "/none", LIST) is None,
+          "and a list or a card that cannot be read is not a no")
+
+print()
+print("ALL TESTS PASSED" if not FAILURES else f"{FAILURES} FAILURES")
+sys.exit(1 if FAILURES else 0)

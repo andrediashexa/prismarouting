@@ -1848,6 +1848,47 @@ def hot_cards(path=None):
     return out
 
 
+def kernel_cards(path=None):
+    """
+    {netdev: name} of the cards on AF_XDP because DPDK has no driver for them
+    (#754): what the kernel calls each now, and the name the operator knows.
+    The last word of a row of the record says which kind it is.
+    """
+    out = {}
+    try:
+        with open(path or HOT_CARDS) as f:
+            for line in f:
+                w = line.split()
+                if len(w) > 3 and w[3] == "kernel":
+                    out[w[2]] = w[0]
+    except OSError:
+        pass
+    return out
+
+
+#: The cards the shipped dataplane has a DPDK driver for (#754), the list the
+#: tuner decides on.
+DPDK_IDS = os.environ.get("PRISMA_DPDK_IDS",
+                          "/usr/lib/prisma-routing/dpdk-pci-ids")
+
+
+def dpdk_has_driver(card, path=None):
+    """
+    Whether DPDK can drive `card`, a sysfs device directory; None when the
+    list or the card's ids cannot be read, which is not a no.
+    """
+    try:
+        ids = []
+        for what in ("vendor", "device"):
+            with open(os.path.join(card, what)) as f:
+                ids.append(int(f.read().strip(), 16))
+        with open(path or DPDK_IDS) as f:
+            known = {l.strip() for l in f if l[:1] not in ("#", "\n", "")}
+    except (OSError, ValueError):
+        return None
+    return f"{ids[0]:04x}:{ids[1]:04x}" in known if known else None
+
+
 def hot_card_notes(names, path=None):
     """
     The rows `show interface` prints under its count for the cards among
@@ -1859,10 +1900,17 @@ def hot_card_notes(names, path=None):
     through the kernel's driver, and on a one-queue virtio card the kernel
     itself warned of "a slower locked tx mode" (measured, #453).
     """
-    hot = sorted(n for n in hot_cards(path) if n in names)
+    kernel = sorted(n for n in kernel_cards(path).values() if n in names)
+    out = []
+    if kernel:
+        # #754: how such a card is on every start. A restart does not move it.
+        out = ["  " + ", ".join(kernel) + ": DPDK has no driver for it, so it "
+               "forwards through",
+               "    the kernel's driver (AF_XDP), slower than a card on DPDK"]
+    hot = sorted(n for n in hot_cards(path) if n in names and n not in kernel)
     if not hot:
-        return []
-    return ["  " + ", ".join(hot) + ": added to the running box, forwarding "
+        return out
+    return out + ["  " + ", ".join(hot) + ": added to the running box, forwarding "
             "through AF_XDP",
             "    until the dataplane restarts; 'system dataplane restart' "
             "moves it to DPDK"]
@@ -21071,7 +21119,7 @@ class Shell:
         if not self.require(CAP_OPERATOR, "system dataplane restart"):
             return
         self.record_restart_asked("dataplane")
-        hot = sorted(hot_cards())
+        hot = sorted(set(hot_cards()) - set(kernel_cards().values()))
         print("restarting the dataplane")
         print_prose("forwarding stops until it is back, and every subscriber's "
                     "port block and open sessions are dropped; blocks are "
@@ -27917,6 +27965,9 @@ class Shell:
             names = sorted(os.listdir(self.SYS_CLASS_NET))
         except OSError:
             return out
+        # A card the dataplane reads through the kernel's driver is still
+        # Linux's, as xdp-eno2: listed by the name the operator knows (#754).
+        known_as = kernel_cards()
         for name in names:
             base = os.path.join(self.SYS_CLASS_NET, name)
             addr = pci_address_of(os.path.join(base, "device"))
@@ -27930,9 +27981,10 @@ class Shell:
                 driver = os.path.basename(os.path.realpath(link))
             speed = self._sysfs(os.path.join(base, "speed"))
             out.append({
-                "name": name,
+                "name": known_as.get(name, name),
                 "pci": addr,
                 "driver": driver,
+                "dpdk_driver": dpdk_has_driver(os.path.join(base, "device")),
                 "dpdk": driver in self.DPDK_DRIVERS,
                 "state": (self._sysfs(os.path.join(base, "operstate"))
                           or "unknown"),
@@ -28145,7 +28197,15 @@ class Shell:
             else:
                 said = "no driver is bound to it at all"
             print(f"    {n['mac']}  {said}")
-            if not n["dpdk"]:
+            if not n["dpdk"] and n.get("dpdk_driver") is False:
+                # Not the sentence below: the box does not move this card, and
+                # saying it would is how a DL360's onboard ports came to be
+                # promised to vfio-pci and work nowhere (#754).
+                print_prose("DPDK has no driver for this card, so it stays on "
+                            "this one and the dataplane forwards through it "
+                            "(AF_XDP), slower than a card on DPDK",
+                            indent="      ")
+            elif not n["dpdk"]:
                 # ASKED, NOT RE-DERIVED. appliance/bind-dataplane-nic decides
                 # this from the IOMMU groups at boot, and a second copy of
                 # that rule here is how a screen comes to promise vfio-pci on

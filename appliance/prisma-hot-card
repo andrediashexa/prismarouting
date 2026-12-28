@@ -3,6 +3,8 @@
 #
 #   prisma-hot-card add <netdev>       udev runs this, through
 #                                      prisma-routing-hot-card@.service
+#   prisma-hot-card attach-kernel      every card DPDK has no driver for (#754),
+#                                      attached before the configuration loads
 #   prisma-hot-card list               the cards attached this way, one a line
 #   prisma-hot-card restart-dataplane  hand them back and restart the dataplane,
 #                                      so the next start claims them through
@@ -100,6 +102,12 @@ add() {  # <netdev>
     say "$n: no longer a Linux interface; nothing to attach"
     return 0
   fi
+  # The kernel's name of a card already attached: the tuner lists it, since it
+  # is a PCI card Linux has, and renamed again it would be cut off.
+  if [ -f "$STATE" ] && awk -v k="$n" '$3 == k {f=1} END {exit !f}' "$STATE"; then
+    say "$n: a card the dataplane already reads through the kernel"
+    return 0
+  fi
   if [ ! -e "$SYSNET/$n/device" ]; then
     say "$n: not a PCI card, left to Linux"
     return 0
@@ -121,8 +129,12 @@ add() {  # <netdev>
   over=$(sed -n 's/^PRISMA_DATAPLANE_IF=\(.*\)$/\1/p' "$TUNE_ENV" 2>/dev/null | tail -1)
   verdict=$("$TUNE" --sysfs-root "${ROOT:-/}" --mgmt-conf "$MGMT_CONF" \
               ${over:+--interface "$over"} --would-claim "$n" 2>/dev/null | tail -1)
+  # `claim-kernel`: DPDK has no driver for the card (#754), so this is how it
+  # is on the dataplane at every start, and not only until the next one.
+  kind=until-restart
   case "$verdict" in
     "claim: $n") ;;
+    "claim-kernel: $n") kind=kernel ;;
     *) say "${verdict:-$n: the tuner gave no answer; left to Linux}"; return 0 ;;
   esac
   if linux_uses "$n"; then
@@ -163,10 +175,60 @@ add() {  # <netdev>
   fi
   [ -n "$mac" ] && $VPPCTL set interface mac address "$n" "$mac" >/dev/null 2>&1
   mkdir -p "$(dirname "$STATE")"
-  echo "$n ${pci:--} $k" >> "$STATE"
+  # One row a card: a dataplane Docker started again is given its cards again.
+  if [ -f "$STATE" ]; then
+    awk -v n="$n" '$1 != n' "$STATE" > "$STATE.new" && mv "$STATE.new" "$STATE"
+  fi
   say "$n: on the dataplane through AF_XDP (kernel name $k), forwarding now."
-  say "    'system dataplane restart' moves it to DPDK when you choose."
+  if [ "$kind" = kernel ]; then
+    echo "$n ${pci:--} $k kernel" >> "$STATE"
+    say "    DPDK has no driver for this card, so it stays on the kernel's."
+  else
+    echo "$n ${pci:--} $k" >> "$STATE"
+    say "    'system dataplane restart' moves it to DPDK when you choose."
+  fi
   return 0
+}
+
+# THE CARDS DPDK HAS NO DRIVER FOR, ON THE DATAPLANE BEFORE ITS CONFIGURATION
+# (#754). prisma-routing.service runs this once the dataplane answers and
+# before it loads the saved file: a statement naming eno2 needs eno2 there.
+# udev offers the same cards at boot; whichever comes first, the other finds
+# the card on the dataplane, and the lock keeps the two from meeting half way.
+#
+# A CARD LEFT AS xdp-<name> BY A DATAPLANE THAT DIED takes its name back first:
+# Docker starts the dataplane again, the configuration is loaded again, and the
+# card is still called what the dead one had it called.
+attach_kernel() {
+  if ! $VPPCTL show version >/dev/null 2>&1; then
+    say "the dataplane is not answering; no card was attached"
+    return 1
+  fi
+  if [ -f "$STATE" ]; then
+    while read -r n _pci k _kind; do
+      [ -n "$k" ] && [ -e "$SYSNET/$k/device" ] || continue
+      $VPPCTL show hardware "$n" 2>/dev/null < /dev/null | grep -q "^$n " && continue
+      $IP link set dev "$k" down 2>/dev/null
+      $IP link set dev "$k" name "$n" 2>/dev/null \
+        && say "$n: the dataplane that held it is gone; attaching it again"
+    done < "$STATE"
+  fi
+  over=$(sed -n 's/^PRISMA_DATAPLANE_IF=\(.*\)$/\1/p' "$TUNE_ENV" 2>/dev/null | tail -1)
+  rc=0
+  for c in $("$TUNE" --sysfs-root "${ROOT:-/}" --mgmt-conf "$MGMT_CONF" \
+               ${over:+--interface "$over"} --kernel-cards 2>/dev/null); do
+    add "$c" || rc=1
+  done
+  return $rc
+}
+
+# One at a time: udev's unit and the configuration's own start both attach.
+locked() {
+  mkdir -p "$(dirname "$STATE")"
+  (
+    flock -w 120 9 || say "another attach is still running; going on without the lock"
+    "$@"
+  ) 9> "$STATE.lock"
 }
 
 list() {
@@ -433,8 +495,9 @@ api_socket_back() {
 
 case "${1:-}" in
   add) [ -n "${2:-}" ] || { echo "usage: prisma-hot-card add <netdev>" >&2; exit 2; }
-       add "$2" ;;
+       locked add "$2" ;;
+  attach-kernel) locked attach_kernel ;;
   list) list ;;
   restart-dataplane) restart_dataplane ;;
-  *) echo "usage: prisma-hot-card add <netdev> | list | restart-dataplane" >&2; exit 2 ;;
+  *) echo "usage: prisma-hot-card add <netdev> | attach-kernel | list | restart-dataplane" >&2; exit 2 ;;
 esac
