@@ -89,6 +89,11 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`lab/snmp-traps.sh` gives the agent the binary API's client**
+  ([#752](https://github.com/andrediashexa/hexarouting/issues/752)). Since
+  0.161.18 the agent reads a port's link from it, and the lab did not install
+  it, so linkDown never fired there. The box installs it and was not affected.
+
 ## 0.162.12 - FlowSpec: a limit per peer, a record of what happened, and rules that come back after a restart
 
 ### Added
