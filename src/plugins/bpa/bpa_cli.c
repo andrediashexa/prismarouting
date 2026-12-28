@@ -1972,12 +1972,13 @@ bpa_show_top_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	u32 pool_index = (u32) (key >> 32);
 	u32 sub_idx = (u32) key;
 	bpa_sub_t *sub;
-	u32 used = 0, total = 0, ip_priv = 0;
+	u32 used = 0, total = 0, ip_priv = 0, each[BPA_N_MAPS];
 
 	if (pool_is_free_index (bm->pools, pool_index))
 	  continue;
 	sub = pool_elt_at_index (pt->subs, value);
 	bpa_sub_usage (sub, &used, &total);
+	bpa_subblocks_usage_each (sub->blocks, each, &total);
 	if (total == 0)
 	  continue;
 	if (!pool_elt_at_index (bm->pools, pool_index)->is_nat64
@@ -1989,6 +1990,8 @@ bpa_show_top_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	r->ip_priv = ip_priv;
 	r->sub_idx = sub_idx;
 	r->used = used;
+	r->tcp = each[BPA_MAP_TCP];
+	r->udp = each[BPA_MAP_UDP];
 	r->total = total;
 	r->pct = (used * 100) / total;
 	r->n_blocks = vec_len (sub->blocks);
@@ -2005,8 +2008,8 @@ bpa_show_top_command_fn (vlib_main_t *vm, unformat_input_t *input,
     }
 
   vec_sort_with_function (rows, bpa_top_cmp);
-  vlib_cli_output (vm, "%-16s %-12s %11s %5s %7s %9s", "subscriber", "pool",
-		   "ports", "full", "blocks", "refusals");
+  vlib_cli_output (vm, "%-16s %-12s %11s %5s %7s %9s %5s %5s", "subscriber",
+		   "pool", "ports", "full", "blocks", "refusals", "tcp", "udp");
   for (i = 0; i < vec_len (rows) && i < want; i++)
     {
       bpa_pool_t *p = pool_elt_at_index (bm->pools, rows[i].pool_index);
@@ -2022,8 +2025,9 @@ bpa_show_top_command_fn (vlib_main_t *vm, unformat_input_t *input,
        * every other column the same way (#558): a 13-letter pool, 131072
        * ports or ten digits of refusals were cut by their widths too. */
       who = bpa_column (who, 16, 0);
-      vlib_cli_output (vm, "%v %v %v/%v %4u%% %7u %v", who, pool, used,
-		       total, rows[i].pct, rows[i].n_blocks, refused);
+      vlib_cli_output (vm, "%v %v %v/%v %4u%% %7u %v %5u %5u", who, pool, used,
+		       total, rows[i].pct, rows[i].n_blocks, refused,
+		       rows[i].tcp, rows[i].udp);
       vec_free (who);
       vec_free (pool);
       vec_free (used);

@@ -362,10 +362,11 @@ subscriber 100.64.0.5   pool residencial, index 5, worker thread 0
 subscriber 100.64.0.5   pool residencial, index 5, worker thread 0
   the formula gives it 203.0.113.5 ports 1024-1535
   block 0  203.0.113.5  ports 1024-1535   3 of 512 in use (0%), 509 free
-  sessions 3   refusals: ports 0, session cap 0, rate cap 0
+           tcp 3, udp 1, other 0, of 512 ports each
+  sessions 4   refusals: ports 0, session cap 0, rate cap 0
 ```
 
-`3 of 512 in use` são as conexões dele naquele momento. `refusals` em zero quer dizer que nada dele foi recusado por falta de porta.
+`3 of 512 in use` são as portas em uso naquele momento pelo protocolo que mais usa. A linha de baixo separa: o bloco tem 512 portas de TCP **e** 512 de UDP, e a mesma porta pública serve aos dois ao mesmo tempo (até a 0.162.12, os dois dividiam as 512). `refusals` em zero quer dizer que nada dele foi recusado por falta de porta.
 
 O tráfego do assinante para a **própria caixa** — o `ping` para o gateway `100.64.0.1`, um `ssh` ou uma consulta DNS a ela — não é traduzido nem abre sessão: ele chega à caixa com o endereço do assinante, e `show cgnat drops` o conta em `everything else it counted`, na linha `packets to this box itself, left untranslated`: não é perda.
 
@@ -376,8 +377,8 @@ prisma> show cgnat top
 ```
 
 ```
-subscriber       pool               ports  full  blocks  refusals
-100.64.0.5       residencial      3/512      0%       1         0
+subscriber       pool               ports  full  blocks  refusals   tcp   udp
+100.64.0.5       residencial      3/512      0%       1         0     3     1
 1 subscriber(s) holding blocks
 ```
 

@@ -26,7 +26,7 @@ São **três contadores separados, e cada um leva a uma ação diferente**:
 
 | Contador | O que significa | O que fazer |
 |----------|-----------------|-------------|
-| `ports`  | o bloco do assinante está cheio | venda mais portas, ou eleve `max-blocks` (num pool determinístico, isso exige `reserve`) |
+| `ports`  | o bloco do assinante está cheio para aquele protocolo | venda mais portas, ou eleve `max-blocks` (num pool determinístico, isso exige `reserve`) |
 | `session cap` | ele está no limite configurado | o limite está funcionando, ou está baixo demais para esse cliente |
 | `rate cap` | ele abre sessões mais rápido do que o permitido | normalmente é infecção, não é cliente |
 
@@ -44,7 +44,7 @@ Para achar quem está mais perto do limite antes de alguém ligar:
 show cgnat top
 ```
 
-Ele lista os assinantes mais carregados com as portas que cada um segura, por exemplo `3/512`.
+Ele lista os assinantes mais carregados com as portas em uso de cada um, por exemplo `3/512`. O número é o do protocolo mais cheio, porque TCP e UDP têm, cada um, todas as portas do bloco; as colunas `tcp` e `udp` mostram os dois.
 
 # Quantos estão perto do limite, e o alarme que avisa sozinho
 

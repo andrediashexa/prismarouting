@@ -2888,7 +2888,9 @@ message TopSubscriber {
   // An IPv4 inside address, or a NAT64 subscriber's delegated prefix.
   string subscriber = 1;
   string pool = 2;
-  // Gauge: ports in use across all of the subscriber's blocks.
+  // Gauge: ports in use across all of the subscriber's blocks, of the
+  // protocol that has most in use: TCP and UDP each have every port of a
+  // block, so this and not their sum is how close it is to running out.
   uint32 ports_used = 3;
   // Gauge: ports in all of its blocks.
   uint32 ports_total = 4;
@@ -2898,6 +2900,9 @@ message TopSubscriber {
   uint32 blocks = 6;
   // Counter: connections it was refused for want of a port.
   uint32 refusals = 7;
+  // Gauges: ports in use by TCP and by UDP, each out of ports_total.
+  uint32 ports_tcp = 8;
+  uint32 ports_udp = 9;
 }
 
 message ListTopResponse {

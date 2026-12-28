@@ -123,7 +123,9 @@ prPortsInUse OBJECT-TYPE
     STATUS      current
     DESCRIPTION
         "Ports allocated to subscribers now, over every pool, including a
-        port in hold-down: it is not free to hand out either."
+        port in hold-down: it is not free to hand out either. For each
+        subscriber, those of the protocol with most in use: TCP and UDP
+        each have every port of a block."
     ::= { prObjects 2 }
 
 prPortsHeld OBJECT-TYPE
@@ -319,7 +321,8 @@ prPoolPortsInUse OBJECT-TYPE
     MAX-ACCESS  read-only
     STATUS      current
     DESCRIPTION
-        "Ports allocated in this pool now, hold-down included."
+        "Ports allocated in this pool now, hold-down included, counted as in
+        prPortsInUse."
     ::= { prPoolEntry 14 }
 
 prPoolSubscribersNearFull OBJECT-TYPE

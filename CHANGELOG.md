@@ -77,6 +77,16 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A block of 512 ports is 512 of TCP and 512 of UDP**
+  ([#752](https://github.com/andrediashexa/hexarouting/issues/752)). The two
+  shared one set of ports; now one public port serves a TCP and a UDP session of
+  the same subscriber at once, and ICMP and PPTP take from neither. Another
+  block is given when one of the protocols is full, and a forward for TCP leaves
+  the port free for UDP. There is nothing to configure, and the blocks and their
+  log records are the same. `show cgnat subscriber` and `show cgnat top` say TCP
+  and UDP apart; `ports in use`, the fill alarm and SNMP are the fullest
+  protocol's, not the sum.
+
 ### Fixed
 
 ## 0.162.12 - FlowSpec: a limit per peer, a record of what happened, and rules that come back after a restart
