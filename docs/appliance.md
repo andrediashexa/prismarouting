@@ -1659,7 +1659,7 @@ What that looks like on the box, measured on an installed disk after a
 handover that worked:
 
 ```
-GigabitEthernet0/9/0       error  9000   10.0.2.15/24        tap4096 ens9
+GigabitEthernet0/9/0       error  9000   10.0.2.15/24        ens9
 ```
 
 and in its journal:

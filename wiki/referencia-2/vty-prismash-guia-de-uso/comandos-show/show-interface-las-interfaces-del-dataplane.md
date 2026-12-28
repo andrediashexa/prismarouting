@@ -7,7 +7,7 @@ Todo lo que `show interface` muestra de cada puerto del dataplane, y cómo leerl
 ```
 prisma> show interface
   Interface                  State  MTU    Address             Linux
-  enp1s0                     up     9000   203.0.113.1/24      tap0 enp1s0
+  enp1s0                     up     9000   203.0.113.1/24      enp1s0
   enp2s0                     up     1500   -                   -
 
   2 interface(s) on the dataplane can forward
@@ -15,7 +15,7 @@ prisma> show interface
 
 Responde por el **dataplane**, con estado, MTU, direcciones y el par del `linux_cp`. Esto último porque es el nombre que usan el FRR y el `ip`, y quien transita entre las dos herramientas necesita los dos lado a lado.
 
-**La placa aparece con el nombre que le daba Linux.** El equipo reclama las placas solo y bautiza cada una, en el dataplane, con el nombre que tenía en Linux: la `enp1s0` sigue siendo `enp1s0`, y así aparece aquí, en el prompt y en el enrutamiento. Una placa con bloque `interface` entra en Linux con ese mismo nombre, y es el que muestra la columna **Linux**, al lado del `tap` interno que usa el par - `linux-name` solo hace falta para elegir otro. Un puerto cuyo nombre tiene barras es una placa que nadie nombró; el enrutamiento rechaza nombres de más de 16 caracteres, y el `commit` lo dice antes de intentarlo.
+**La placa aparece con el nombre que le daba Linux.** El equipo reclama las placas solo y bautiza cada una, en el dataplane, con el nombre que tenía en Linux: la `enp1s0` sigue siendo `enp1s0`, y así aparece aquí, en el prompt y en el enrutamiento. Una placa con bloque `interface` entra en Linux con ese mismo nombre, y es el que muestra la columna **Linux** - `linux-name` solo hace falta para elegir otro. Un puerto cuyo nombre tiene barras es una placa que nadie nombró; el enrutamiento rechaza nombres de más de 16 caracteres, y el `commit` lo dice antes de intentarlo.
 
 
 :::warning
@@ -25,7 +25,7 @@ Es la misma trampa del `show ip route`: la pregunta respondida por el lado equiv
 
 :::
 
-**La lista es de lo que usted configuró**: placas, subinterfaces de VLAN y loopbacks. El `local0` no aparece — es la interfaz nula del VPP y no configura nada — y el `tap` del par `linux_cp` tampoco: lo crea y lo destruye este producto, y su nombre ya está en la columna **Linux** de la interfaz a la que pertenece.
+**La lista es de lo que usted configuró**: placas, subinterfaces de VLAN y loopbacks. El `local0` no aparece — es la interfaz nula del VPP y no configura nada — y el `tap` del par `linux_cp` tampoco: lo crea y lo destruye este producto. Su nombre también salió de la columna **Linux**, que trae solo el nombre que Linux conoce; `-` es una interfaz sin par.
 
 Los dos aparecían hasta la 0.103.0, con el argumento de que ocultar lo que informa el dataplane sería el comando decidiendo lo que usted puede ver. El argumento vale para interfaces que tiene el equipo; no vale para un artefacto del VPP ni para la mitad de un par — y el precio de mantenerlos era un conteo equivocado del número de placas, cada una contada dos veces, una como ella misma y otra como su `tap`. La mitad del argumento que se refería al diagnóstico sigue en pie: un `tap` **nombrado explícitamente** todavía responde, así que `show interface tap4096` muestra lo que existe en un equipo con el par roto.
 

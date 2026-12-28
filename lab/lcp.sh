@@ -138,14 +138,15 @@ IF_ROWS=$(printf '%s\n' "$IFLIST" \
                  END { print n + 0 }')
 IF_SAYS=$(printf '%s\n' "$IFLIST" \
           | sed -n 's/^  \([0-9]*\) interface(s) on the dataplane can forward$/\1/p')
-# The TAP as a ROW of its own, which is what was wrong - its name is still on
-# its partner's row, in the Linux column, and must stay there. A substring
-# test would be answered by that column and assert nothing.
+# The TAP as a ROW of its own (#403), and the TAP anywhere on somebody else's
+# row (#753): the Linux column printed it beside the Linux name.
 IF_TAP_ROWS=$(printf '%s\n' "$IFLIST" \
               | awk -v t="$TAPNAME" '$1 == t { n++ } END { print n + 0 }')
 IF_TAP_COL=$(printf '%s\n' "$IFLIST" \
              | awk -v t="$TAPNAME" '$1 != t && index($0, t) { n++ }
                                     END { print n + 0 }')
+IF_LINUX=$(printf '%s\n' "$IFLIST" | awk '$1 == "host-veth-vpp" { print $5 }')
+echo "  the Linux column of host-veth-vpp: ${IF_LINUX:-<none>}"
 echo "  rows in the table: $IF_ROWS; the count under it says: ${IF_SAYS:-<none>}"
 # And the TAP still answers when it is NAMED, which is the half of the old
 # argument that was about diagnosis.
@@ -212,10 +213,12 @@ expect "the lab found the pair's TAP to assert against" \
   test -n "${TAPNAME:-}"
 expect "the TAP half of the pair is not a row of its own" \
   test "${IF_TAP_ROWS:-1}" -eq 0
-# And it did not simply disappear: the name an operator needs in order to find
-# the pair is still on the interface it belongs to.
-expect "but its name is still on its partner's row, in the Linux column" \
-  test "${IF_TAP_COL:-0}" -ge 1
+# #753: nor is its name on its partner's row. What that row carries is the
+# name FRR and `ip` use, alone.
+expect "and its name is on no other row either" \
+  test "${IF_TAP_COL:-1}" -eq 0
+expect "the Linux column carries the Linux end's name and nothing else" \
+  test "${IF_LINUX:-}" = vppctl0
 expect_not_in "and neither is VPP's null interface" "local0" "$IFLIST"
 # The count and the rows agree, which they did not while either was listed:
 # on this box the TAP made them disagree by one, and on a box with two cards

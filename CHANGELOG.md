@@ -79,6 +79,14 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`show interface` names the Linux interface only, without the internal TAP**
+  ([#753](https://github.com/andrediashexa/hexarouting/issues/753)): the
+  **Linux** column read `tap0 enp1s0` and now reads `enp1s0`, and so does the
+  `linux` row of one interface. The TAP is made and removed by this product and
+  Linux has no interface by that name. `show interface tap0` still answers, for
+  a pair that is broken. In the API, the `linux_name` of a tunnel carried the
+  same two names and now carries one.
+
 ## 0.162.13 - A block of 512 ports is 512 of TCP and 512 of UDP
 
 ### Added

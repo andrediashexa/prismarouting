@@ -618,18 +618,12 @@ def parse_interfaces(show_interface: str, show_addr: str = "",
         if m and current in out:
             out[current]["addresses"].append(m.group(1))
 
-    for name, names in lcp_pairs(show_lcp).items():
-        if name in out:
-            # The other names the pair answers to - the TAP and the Linux
-            # end. A card paired as itself (#389) lists its own name twice,
-            # `ens19 tap0 ens19`, and leaving out every occurrence of it
-            # would print the TAP alone in the Linux column: the name FRR
-            # acts on is the one that is on both sides, and it goes last, in
-            # the position the Linux name has always had.
-            others = list(dict.fromkeys(n for n in names if n != name))
-            if names.count(name) > 1:
-                others.append(name)
-            out[name]["host"] = " ".join(others)
+    # The Linux end and nothing else (#753). The TAP was printed beside it,
+    # `tap0 ens19`, and so was in a tunnel's `linux_name` in the API: a name
+    # this product makes, nobody configures, and Linux has no netdev by.
+    pairs = lcp_pairs(show_lcp)
+    for name in out:
+        out[name]["host"] = linux_end(pairs, name, set(out)) or ""
     return out
 
 
@@ -648,8 +642,7 @@ def operator_interfaces(names):
 
       * `local0`, VPP's null interface, which configures nothing;
       * the TAP half of every linux_cp pair, which THIS PRODUCT creates and
-        destroys and which is already on its partner's row, in the `Linux`
-        column. Listing it again as an interface invites somebody to configure
+        destroys. Listing it as an interface invites somebody to configure
         one half of a pair, which is how the two halves come to disagree.
 
     Measured on the maintainer's box: one card, one sub-interface and one
