@@ -153,8 +153,8 @@ bpa_portmap_alloc_pair (bpa_portmap_t *pm, u32 parity)
  * Not bpa_portmap_alloc(pm, off): that one treats the offset as a PREFERENCE
  * and hands out a different port when it is busy, which is right for port
  * preservation and wrong for a static forward - a forward that lands on
- * another port is not a forward. Idempotent, because the same public port may
- * be forwarded for TCP and for UDP and the bitmap has no protocol dimension.
+ * another port is not a forward. Idempotent, because it is asked for again
+ * when a block that already withholds the port is handed out.
  *
  * Returns 0 when it took the offset, 1 when it was already taken, -1 when it
  * is not in the block.

@@ -1639,7 +1639,7 @@ bpa_show_subscriber_command_fn (vlib_main_t *vm, unformat_input_t *input,
       for (i = 0; i < vec_len (sub->blocks); i++)
 	{
 	  bpa_subblock_t *sb = vec_elt_at_index (sub->blocks, i);
-	  u32 used = sb->map.n_ports - sb->map.n_free;
+	  u32 each[BPA_N_MAPS], used = 0, m, held = sb->map[0].n_ports;
 	  ip4_address_t pub;
 	  /* The pin is on the subscriber's own block, which is not
 	   * necessarily blocks[0]: a pin that arrived while the subscriber
@@ -1649,15 +1649,26 @@ bpa_show_subscriber_command_fn (vlib_main_t *vm, unformat_input_t *input,
 			    && sb->blk.ip_pub == own.ip_pub
 			    && sb->blk.port_lo == own.port_lo;
 
+	  for (m = 0; m < BPA_N_MAPS; m++)
+	    {
+	      each[m] = held - sb->map[m].n_free;
+	      used = clib_max (used, each[m]);
+	    }
 	  pub.as_u32 = clib_host_to_net_u32 (sb->blk.ip_pub);
+	  /* The first figure is the fullest protocol's, as in "show bpa top"
+	   * and the alarm; each has the whole block to itself (#752). */
 	  vlib_cli_output (
 	    vm,
 	    "  block %u  %U  ports %u-%u   %u of %u in use (%u%%), %u free%s",
 	    i, format_ip4_address, &pub, sb->blk.port_lo, sb->blk.port_hi,
-	    used, sb->map.n_ports,
-	    sb->map.n_ports ? (used * 100) / sb->map.n_ports : 0, sb->map.n_free,
+	    used, held, held ? (used * 100) / held : 0, held - used,
 	    this_pinned ? "   (pinned by a forward)"
 			: (i ? "   (extension)" : ""));
+	  vlib_cli_output (vm,
+			   "           tcp %u, udp %u, other %u, of %u ports "
+			   "each",
+			   each[BPA_MAP_TCP], each[BPA_MAP_UDP],
+			   each[BPA_MAP_OTHER], held);
 	}
     }
     vlib_cli_output (vm,
@@ -1966,12 +1977,7 @@ bpa_show_top_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	if (pool_is_free_index (bm->pools, pool_index))
 	  continue;
 	sub = pool_elt_at_index (pt->subs, value);
-	for (i = 0; i < vec_len (sub->blocks); i++)
-	  {
-	    bpa_subblock_t *sb = vec_elt_at_index (sub->blocks, i);
-	    used += sb->map.n_ports - sb->map.n_free;
-	    total += sb->map.n_ports;
-	  }
+	bpa_sub_usage (sub, &used, &total);
 	if (total == 0)
 	  continue;
 	if (!pool_elt_at_index (bm->pools, pool_index)->is_nat64
