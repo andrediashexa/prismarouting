@@ -216,12 +216,22 @@ echo "$OUTFIRST" | sed 's/^/  /'
 echo
 echo "=========== 7. the forwarded port is reserved ==========="
 echo "the same request as section 1 - source port 1600, so port preservation"
-echo "asks for public port 1600 - and it must be refused this time. On UDP,"
-echo "because the bitmap has no protocol dimension: a port forwarded for TCP"
-echo "is a port, and handing it out for UDP would put two mappings on it."
-udp 100.64.0.5 8.8.8.8 1600 8443 pg0
+echo "asks for public port 1600 - and it must be refused this time. On TCP,"
+echo "the protocol that was forwarded: a subscriber's block is one of TCP and"
+echo "one of UDP (#752), so the forward holds 1600 for TCP and only for TCP."
+tcp 100.64.0.5 8.8.8.8 1600 8443 syn pg0
 RESERVED=$(trace)
 echo "$RESERVED" | sed 's/^/  /'
+echo "and closes it, so section 10 asks for a port with no mapping behind it:"
+HELD=$(sess)
+tcp 100.64.0.5 8.8.8.8 1600 8443 rst pg0
+n=0
+until [ "$(sess)" -lt "$HELD" ] || [ "$n" -ge 20 ]; do sleep 1; n=$((n+1)); done
+echo "  sessions: $HELD -> $(sess) (after ${n}s)"
+echo "the same port on UDP is another port, and the subscriber may have it:"
+udp 100.64.0.5 8.8.8.8 1600 8443 pg0
+OTHER_PROTO=$(trace)
+echo "$OTHER_PROTO" | sed 's/^/  /'
 
 echo
 echo "=========== 8. what has to be refused, and why ==========="
@@ -423,6 +433,8 @@ expect_not_in "the forwarded port was not handed to another flow" \
   "-> 200.150.0.17:1600" "$RESERVED"
 expect_in "the reserved request still got a port" \
   "100.64.0.5:1600 -> 200.150.0.17:" "$RESERVED"
+expect_in "and on UDP the same port number is free: a forward is of one protocol" \
+  "100.64.0.5:1600 -> 200.150.0.17:1600 proto udp" "$OTHER_PROTO"
 # "show errors" truncates the description, so the assertion matches what it
 # actually prints rather than the string the counter is declared with.
 expect_in "sessions opened from a forward were counted" \
