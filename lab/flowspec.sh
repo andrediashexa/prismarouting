@@ -483,6 +483,31 @@ if [ "$MODE" != off ]; then
 fi
 [ "$MODE" = off ] || expect "the previous tables are gone ($TABLES held before, $(tables) now)" test "$(tables)" -le "$TABLES"
 
+if [ "$MODE" != off ]; then
+  echo
+  echo "=========== the dataplane restarts: the rules are put back, and nobody else's are touched ==========="
+  # A new VPP gives out the same table and policer numbers from 0 again: the ones
+  # the watcher wrote down are then somebody else's, and in the first version
+  # they were its own new ones, deleted as the old (#744).
+  hx -c save >/dev/null 2>&1
+  _was=$(matched "destination port = 5300")
+  kill "$(cat /run/vpp/b/vpp.pid)"; sleep 3
+  start_vpp
+  hx --load "$E/prisma-routing.conf" 2>&1 | tail -3 | sed 's/^/  load: /'
+  vb ip route add 10.20.0.0/24 table 10 via 10.30.0.2 host-b-r
+  _n=0
+  until vb show acl-plugin acl | grep -q prisma-flowspec && [ "$(vb show policer | grep -c '"fs')" -gt 0 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
+  sleep 12
+  expect "every policer the screen counts on is there ($(vb show policer | grep -c '"fs') held)" test "$(vb show policer | grep -c '"fs')" -ge 6
+  dropped "A: udp dport 5300 is dropped again" "$(udp_got 5300)"
+  expect "the length rule drops 800 bytes again" test "$(udp_got 5301 10.10.0.2 0 800)" -eq 0
+  expect_in "the marking marks again" "46" "$(udp_dscp 5900)"
+  expect "the redirect redirects again ($(scrub_got 6200) of 5)" test "$(cat /tmp/scrub.out)" -eq 5
+  passes "and a near miss passes" "$(udp_got 5301)"
+  sleep 12
+  expect "A's count went on from ${_was:-none}" test "$(matched "destination port = 5300")" -gt "${_was:-999999}"
+fi
+
 echo
 echo "=========== the peer goes away: the rules go with it ==========="
 kill "$EXA" "$EXA3" 2>/dev/null; pkill exabgp 2>/dev/null
