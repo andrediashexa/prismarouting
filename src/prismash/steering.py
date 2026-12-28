@@ -788,8 +788,11 @@ def teardown(api, applied, index_of) -> list:
         for k in ("A", "B"):
             if t.get(k) is not None:
                 api.call("classify_add_del_table", {
-                    "is_add": False, "del_chain": False,
-                    "table_index": t[k], "mask_len": 0, "mask": b""})
+                    "is_add": False, "del_chain": False, "table_index": t[k],
+                    # A mask of one vector, though nothing reads it: VPP checks
+                    # its length before is_add and refused the delete without
+                    # one, -7 (#745: 4 tables left by `no traffic-steering`).
+                    "match_n_vectors": 1, "mask_len": 16, "mask": bytes(16)})
     for tid, v6 in policy_tables(api):
         for prefix, paths in sorted((route_paths(api, tid, v6, every=True)
                                      or {}).items()):
@@ -881,6 +884,12 @@ def build(api, conf_plan, index_of, suppressed=()) -> tuple:
             idx = index_of.get(name)
             if idx is None:
                 failed.append(f"{name}: the dataplane does not have it")
+                continue
+            # VPP answers "ok" to an add over a table and changes nothing (#744).
+            r = api.call("classify_table_by_interface", {"sw_if_index": idx})
+            field = "ip6_table_id" if v6 else "ip4_table_id"
+            if _ok(r) and r.fields.get(field, NOT_SET) not in (NOT_SET, rec["A"]):
+                failed.append(f"{name}: flowspec holds its input classifier")
                 continue
             r = api.call("input_acl_set_interface", {
                 "sw_if_index": idx, "is_add": True,

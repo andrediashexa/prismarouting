@@ -79,6 +79,8 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **`traffic-steering` deletes its classifier tables** ([#745](https://github.com/andrediashexa/hexarouting/issues/745)). Every rebuild and every `no traffic-steering` left its tables in the dataplane, 1 MB each: VPP refuses a table delete sent without a mask, and the answer was not read. Measured in `lab/sdwan-steer.sh`, which now counts them: 4 left before, none after. An interface whose input classifier `flowspec` already holds is now said at the commit; VPP answered `ok` there and changed nothing.
+
 ## 0.162.7 - BGP FlowSpec stage 3b: rate limit and DSCP marking, and a changed classifier rule is applied
 
 ### Added

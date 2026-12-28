@@ -99,6 +99,9 @@ class Dp:
                                     "next": a["next_table_index"],
                                     "sessions": {}}
                 return self._r(new_table_index=i)
+            # classify_api.c looks at the mask's length before is_add (#745).
+            if a["mask_len"] != a.get("match_n_vectors", 1) * 16:
+                return self._r(False)
             return self._r(self.classify.pop(a["table_index"], None)
                            is not None)
         if msg == "classify_add_del_session":
@@ -116,7 +119,8 @@ class Dp:
             for fam, f in (("4", "ip4_table_index"), ("6", "ip6_table_index")):
                 if a[f] != S.NOT_SET:
                     if a["is_add"]:
-                        cur[fam] = a[f]
+                        # in_out_acl.c: ok over a table, and nothing changes
+                        cur.setdefault(fam, a[f])
                     else:
                         cur.pop(fam, None)
             return self._r()
@@ -477,6 +481,12 @@ dp6 = Dp(names=("tun0", "tun1"))
 _a, f6b = S.build(dp6, p, S.index_map(dp6))
 check(any("ens20: the dataplane does not have it" in x for x in f6b),
       "an interface the dataplane has not got is said")
+dp7 = Dp()
+dp7.inacl[1] = {"4": 7}
+_a, f7 = S.build(dp7, p, S.index_map(dp7))
+check(dp7.inacl[1]["4"] == 7
+      and [x for x in f7 if "flowspec holds its input classifier" in x],
+      f"an interface whose classifier flowspec holds is said: {f7}")
 check(S.link_states(Dp(down=("tun1",)))["tun1"] == (False, False)
       and S.link_states(dp)["tun0"] == (True, True), "links from flags")
 dpx = Dp()
