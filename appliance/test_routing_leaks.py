@@ -424,7 +424,7 @@ check(not lk.installed("MPLS-VRF:0, fib_index:0 locks:[interface:2, ]\n", L16),
       "a table with no entry for the label has none")
 check(not lk.installed(MFIB_HAVE.replace("16:eos/21", "160:eos/21"), L16),
       "label 160 is not label 16")
-check(lk.describe(L16, vrfs) == "label 16 for red (VPP's MPLS table 0, a lookup in table 10)",
+check(lk.describe(L16, vrfs) == "label 16 (IPv4) for red (VPP's MPLS table 0, a lookup in table 10)",
       f"{lk.describe(L16, vrfs)!r}")
 mpls_ran = []
 
@@ -448,6 +448,50 @@ check(L16 in kept_w, "a kernel that cannot answer for labels dropped an owned on
 none_w, _ = lk.wanted(only_links)
 check(not any(l[0] == lk.LABEL for l in none_w), "labels were wanted from nothing")
 print("  a VPN label for a VRF: read, told to VPP, read back, kept when the kernel cannot say")
+
+# Which family a label serves (#742): the kernel does not say, bgpd does.
+L16v6 = (lk.LABEL6, 0, "16", 10)
+MFIB6 = MFIB_HAVE.replace("-1 ip4, pipe", "-1 ip6, pipe").replace(
+    "lookup in vrf10", "lookup in ipv6-VRF:10")
+check(lk.route_command("add", L16v6)
+      == "mpls local-label add eos 16 via ip6-lookup-in-table 10", "IPv6's vppctl line")
+check(lk.installed(MFIB6, L16v6) and not lk.installed(MFIB6, L16)
+      and not lk.installed(MFIB_HAVE, L16v6),
+      "an entry for one family was taken for the other's")
+check(lk.installed(MFIB_HAVE.replace("vrf10", "ipv4-VRF:10"), L16),
+      "a table with no name of the box's is still the table")
+check("(IPv6)" in lk.describe(L16v6, vrfs), "the family is not said")
+VPN = {afi: json.dumps({"routes": {"routeDistinguishers": {
+    "65001:1": {net: [{"local": True, "nhVrfName": "red", "remoteLabel": n}]},
+    "65001:7": {"far": [{"remoteLabel": 18, "peer": {"peerId": "x"}}]}}}})
+    for afi, net, n in (("ipv4", "10.7.7.0/24", 17), ("ipv6", "2001:db8:7::/64", 16))}
+ask = lambda a: VPN["ipv6" if "ipv6" in a[-1] else "ipv4"]
+check(lk.label_families(ask) == {"17": lk.LABEL, "16": lk.LABEL6},
+      f"{lk.label_families(ask)}: another PE's label is not this box's")
+check(lk.label_families(lambda a: None) == {} and lk.label_families(lambda a: "[]") == {},
+      "bgpd silent, or no table: nothing is known")
+known, asked = {}, []
+
+
+def asking():
+    asked.append(1)
+    return lk.label_families(ask)
+
+
+L17, ROUTE = (0, 0, "17", 10), (4, 30, "10.0.0.0/8", 10)
+check(lk.with_families({L16, L17, ROUTE}, known, asking) == {L16v6, L17, ROUTE},
+      "each label under its family, a route as it was")
+lk.with_families({L16, L17}, known, asking)
+check(len(asked) == 1, "bgpd asked again about labels it had answered for")
+check(lk.with_families({L16}, {}, dict) == {L16}, "unknown is IPv4's, as before")
+lk.with_families({L17}, known, asking)
+check(known == {"17": lk.LABEL}, "a label that is gone was remembered: its number is "
+      "given again, perhaps to the other family")
+check(lk.owned_labels({L16v6, ROUTE}) == {L16}, "an owned label is wanted again by number")
+state6 = os.path.join(tempfile.mkdtemp(), "leaks")
+lk.save_state(state6, {L16v6, L17})
+check(lk.load_state(state6) == {L16v6, L17}, "a family lost across a restart")
+print("  the family of a label: from bgpd, once, and forgotten with the label")
 
 print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)

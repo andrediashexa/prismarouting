@@ -77,7 +77,11 @@ version has a chance of seeing it.
 
 ### Added
 
+- **VPNv6: an L3VPN carries IPv6 customers, over an IPv6 core** ([#749](https://github.com/andrediashexa/hexarouting/issues/749)). The route a PE announces already reached the VRF; what came back was dropped, because the box's own label was looked up in the IPv4 table. `prisma-routing-leaks` now asks bgpd which family each label serves. `lab/mpls-vpn6.sh` pings both ways and then gives the VRF IPv4 with the session up. 6PE and VPNv6 over an IPv4-only core are still not possible: FRR refuses them.
+
 ### Fixed
+
+- **A VRF's VPN routes survive a commit, and keep their route target** ([#749](https://github.com/andrediashexa/hexarouting/issues/749)). Two defects of FRR 10.7.1 that the L3VPN of 0.161.22 has, IPv4 included: a VRF with no `bgp router-id` had its export route target replaced by the RD when its first IPv4 address arrived, and `rd vpn export` said twice with the same value, which is what a reload does, could leave the routes withdrawn. The box gives such a VRF its own router-id (it shows in the configuration) and exports again after a commit that changed the VRF's instance.
 
 ## 0.162.8 - traffic-steering deletes its classifier tables, and the wiki tools ask the wiki's own host
 
