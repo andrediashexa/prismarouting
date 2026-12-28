@@ -90,7 +90,8 @@ def parse_translation(text):
 
 
 # --------------------------------------------------------- show cgnat top
-_TOP_ROW = re.compile(r"^(\S+)\s+(\S+)\s+(\d+)/(\d+)\s+(\d+)%\s+(\d+)\s+(\d+)\s*$")
+_TOP_ROW = re.compile(r"^(\S+)\s+(\S+)\s+(\d+)/(\d+)\s+(\d+)%\s+(\d+)\s+(\d+)"
+                      r"(?:\s+(\d+)\s+(\d+))?\s*$")
 
 
 def parse_top(text):
@@ -104,7 +105,11 @@ def parse_top(text):
                          "ports_total": int(m.group(4)),
                          "percent_full": int(m.group(5)),
                          "blocks": int(m.group(6)),
-                         "refusals": int(m.group(7))})
+                         "refusals": int(m.group(7)),
+                         # Two columns since #752; a dataplane from before
+                         # it has none.
+                         "ports_tcp": int(m.group(8) or 0),
+                         "ports_udp": int(m.group(9) or 0)})
     m = re.search(r"^(\d+) subscriber\(s\) holding blocks", text, re.M)
     return {"rows": rows, "holding": int(m.group(1)) if m else 0}
 

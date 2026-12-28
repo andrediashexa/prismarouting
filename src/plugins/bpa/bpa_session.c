@@ -84,13 +84,14 @@ bpa_per_thread_init (bpa_per_thread_t *pt, u32 thread_index)
 static void
 bpa_sub_add_block (bpa_sub_t *sub, const bpa_pool_t *p, const bpa_block_t *b)
 {
-  u32 n_words = (p->block_size + 63) / 64;
   bpa_subblock_t *sb;
   u32 i, n;
 
   vec_add2 (sub->blocks, sb, 1);
   sb->blk = *b;
-  bpa_portmap_init (&sb->map, p->block_size, clib_mem_alloc (n_words * sizeof (u64)));
+  bpa_subblock_init (
+    sb, p->block_size,
+    clib_mem_alloc (bpa_subblock_words (p->block_size) * sizeof (u64)));
 
   n = vec_len (p->statics);
   if (PREDICT_TRUE (n == 0))
@@ -100,7 +101,8 @@ bpa_sub_add_block (bpa_sub_t *sub, const bpa_pool_t *p, const bpa_block_t *b)
   for (i = bpa_static_lower (p->statics, n, b->port_lo);
        i < n && p->statics[i].port_pub <= b->port_hi; i++)
     if (p->statics[i].ip_pub == b->ip_pub)
-      bpa_portmap_reserve (&sb->map, p->statics[i].port_off);
+      bpa_portmap_reserve (&sb->map[bpa_map_of (p->statics[i].proto)],
+			   p->statics[i].port_off);
 }
 
 /* Returns the subscriber's port state, creating it on first use. */
@@ -177,7 +179,7 @@ bpa_sub_put (bpa_per_thread_t *pt, u32 pool_index, u32 sub_idx,
   if (sub->near_full)
     BPA_STAT (near_full, pt, pool_index, -1);
   vec_foreach (sb, sub->blocks)
-    clib_mem_free (sb->map.bits);
+    clib_mem_free (sb->map[0].bits);
   vec_free (sub->blocks);
   hash_unset (pt->sub_by_idx, bpa_sub_key (pool_index, sub_idx));
   pool_put (pt->subs, sub);
@@ -434,7 +436,8 @@ bpa_alg_reserve_pair (bpa_per_thread_t *pt, const bpa_pool_t *p,
       if (sb->blk.ip_pub != want_ip_pub)
 	continue;
 
-      off = bpa_portmap_alloc_pair (&sb->map, sb->blk.port_lo & 1);
+      off = bpa_portmap_alloc_pair (&sb->map[bpa_map_of (proto)],
+				    sb->blk.port_lo & 1);
       if (off < 0)
 	continue;
 
@@ -480,11 +483,11 @@ bpa_alg_reserve_pair (bpa_per_thread_t *pt, const bpa_pool_t *p,
 	  if (s0)
 	    bpa_session_free (pt, s0, now);
 	  else
-	    bpa_portmap_free (&sb->map, (u16) off);
+	    bpa_portmap_free (&sb->map[bpa_map_of (proto)], (u16) off);
 	  if (s1)
 	    bpa_session_free (pt, s1, now);
 	  else
-	    bpa_portmap_free (&sb->map, (u16) (off + 1));
+	    bpa_portmap_free (&sb->map[bpa_map_of (proto)], (u16) (off + 1));
 	  return -1;
 	}
 
@@ -566,7 +569,7 @@ bpa_session_create (bpa_per_thread_t *pt, const bpa_pool_t *p, u32 pool_index,
 
   /* The blocks the subscriber already holds, oldest first, keeping the
    * original port where its block allows (bpa_subblocks_alloc). */
-  off = bpa_subblocks_alloc (sub->blocks, port_priv, &blk_idx);
+  off = bpa_subblocks_alloc (sub->blocks, bpa_map_of (proto), port_priv, &blk_idx);
   if (off >= 0)
     sb = vec_elt_at_index (sub->blocks, blk_idx);
 
@@ -623,7 +626,7 @@ bpa_session_create (bpa_per_thread_t *pt, const bpa_pool_t *p, u32 pool_index,
 			port_priv, proto, fib, now);
   if (s == 0)
     {
-      bpa_portmap_free (&sb->map, (u16) off);
+      bpa_portmap_free (&sb->map[bpa_map_of (proto)], (u16) off);
       *why = BPA_CREATE_NO_PORT;
       bpa_sub_put (pt, pool_index, b->sub_idx, sub);
       return 0;
@@ -680,7 +683,7 @@ bpa_session_create_gre (bpa_per_thread_t *pt, const bpa_pool_t *p,
       sb = vec_elt_at_index (sub->blocks, blk_idx);
       if (sb->blk.ip_pub != ip_pub)
 	continue;
-      off = bpa_portmap_alloc (&sb->map, -1);
+      off = bpa_portmap_alloc (&sb->map[BPA_MAP_OTHER], -1);
       if (off >= 0)
 	break;
     }
@@ -691,7 +694,7 @@ bpa_session_create_gre (bpa_per_thread_t *pt, const bpa_pool_t *p,
    * so it needs the drain gate of its own. See the one there. */
   if (PREDICT_FALSE (p->deleted) || PREDICT_FALSE (!bpa_session_room (pt)))
     {
-      bpa_portmap_free (&sb->map, (u16) off);
+      bpa_portmap_free (&sb->map[BPA_MAP_OTHER], (u16) off);
       return 0;
     }
 
@@ -712,7 +715,7 @@ bpa_session_create_gre (bpa_per_thread_t *pt, const bpa_pool_t *p,
 
   if (bpa_set_addr_of (&p->inside, sub_idx, &s->ip_priv))
     {
-      bpa_portmap_free (&sb->map, (u16) off);
+      bpa_portmap_free (&sb->map[BPA_MAP_OTHER], (u16) off);
       pool_put (pt->sessions, s);
       return 0;
     }
@@ -959,8 +962,9 @@ bpa_quarantine_drain (bpa_per_thread_t *pt, f64 now, u32 budget)
 	{
 	  sub = pool_elt_at_index (pt->subs, h[0]);
 	  if (q->blk_idx < vec_len (sub->blocks))
-	    bpa_portmap_free (&vec_elt_at_index (sub->blocks, q->blk_idx)->map,
-			      q->port_off);
+	    bpa_portmap_free (
+	      &vec_elt_at_index (sub->blocks, q->blk_idx)->map[q->map],
+	      q->port_off);
 	}
       pt->quarantine_head++;
       done++;
@@ -995,7 +999,7 @@ bpa_quarantine_drain (bpa_per_thread_t *pt, f64 now, u32 budget)
  * what a released port does next on a box. */
 static void
 bpa_port_release (bpa_per_thread_t *pt, u32 pool_index, u32 sub_idx,
-		  u8 blk_idx, u16 port_off, f64 now)
+		  u8 blk_idx, u8 map, u16 port_off, f64 now)
 {
   bpa_main_t *bm = &bpa_main;
   bpa_quarantine_t *q;
@@ -1009,8 +1013,8 @@ bpa_port_release (bpa_per_thread_t *pt, u32 pool_index, u32 sub_idx,
 	{
 	  sub = pool_elt_at_index (pt->subs, h[0]);
 	  if (blk_idx < vec_len (sub->blocks))
-	    bpa_portmap_free (&vec_elt_at_index (sub->blocks, blk_idx)->map,
-			      port_off);
+	    bpa_portmap_free (
+	      &vec_elt_at_index (sub->blocks, blk_idx)->map[map], port_off);
 	}
       return;
     }
@@ -1030,6 +1034,7 @@ bpa_port_release (bpa_per_thread_t *pt, u32 pool_index, u32 sub_idx,
   q->pool_index = pool_index;
   q->sub_idx = sub_idx;
   q->port_off = port_off;
+  q->map = map;
   q->blk_idx = blk_idx;
   q->until = now + (f64) bm->timeouts.port_holddown;
 }
@@ -1117,7 +1122,7 @@ bpa_session_free (bpa_per_thread_t *pt, bpa_session_t *s, f64 now)
        * somebody else's flow. */
       if (PREDICT_TRUE (!s->is_static && s->proto != BPA_PROTO_ESP))
 	bpa_port_release (pt, s->pool_index, s->sub_idx, s->blk_idx,
-			  s->port_off, now);
+			  bpa_map_of (s->proto), s->port_off, now);
       if (sub->n_sessions)
 	{
 	  sub->n_sessions--;
@@ -1202,7 +1207,7 @@ bpa_session_static_open (bpa_per_thread_t *pt, const bpa_pool_t *p,
   /* Reserved at block creation, so this normally reports "already taken".
    * It is called anyway for the one case it is not: a block created before
    * this forward existed, on a box that was already carrying traffic. */
-  bpa_portmap_reserve (&sb->map, sf->port_off);
+  bpa_portmap_reserve (&sb->map[bpa_map_of (sf->proto)], sf->port_off);
 
   s = bpa_session_bind (pt, p, pool_index, sub, sb, blk_idx, sf->port_off,
 			sf->port_priv, sf->proto,
@@ -1231,7 +1236,7 @@ bpa_session_static_open (bpa_per_thread_t *pt, const bpa_pool_t *p,
  * same subscriber asks for it again. lab/icmp-tcp.sh drives it. */
 static void
 bpa_quarantine_cancel (bpa_per_thread_t *pt, u32 pool_index, u32 sub_idx,
-		       u8 blk_idx, u16 port_off)
+		       u8 blk_idx, u8 map, u16 port_off)
 {
   u32 i;
 
@@ -1240,7 +1245,8 @@ bpa_quarantine_cancel (bpa_per_thread_t *pt, u32 pool_index, u32 sub_idx,
       bpa_quarantine_t *q = vec_elt_at_index (pt->quarantine, i);
 
       if (q->pool_index == pool_index && q->sub_idx == sub_idx
-	  && q->blk_idx == blk_idx && q->port_off == port_off)
+	  && q->blk_idx == blk_idx && q->map == map
+	  && q->port_off == port_off)
 	q->pool_index = ~0u;
     }
 }
@@ -1346,8 +1352,8 @@ bpa_static_install (u32 pool_index, const bpa_static_t *sf)
       /* Order matters: the frees above may have queued this very port for
        * hold-down, and the reservation has to outlive the drain. */
       bpa_quarantine_cancel (pt, pool_index, blk.sub_idx, (u8) blk_idx,
-			     sf->port_off);
-      bpa_portmap_reserve (&sb->map, sf->port_off);
+			     bpa_map_of (sf->proto), sf->port_off);
+      bpa_portmap_reserve (&sb->map[bpa_map_of (sf->proto)], sf->port_off);
     }
 }
 
@@ -1383,7 +1389,7 @@ bpa_static_uninstall (u32 pool_index, const bpa_static_t *sf)
 
       sb = bpa_static_block (pt, pool_index, blk.sub_idx, sf, &blk_idx);
       if (sb)
-	bpa_portmap_free (&sb->map, sf->port_off);
+	bpa_portmap_free (&sb->map[bpa_map_of (sf->proto)], sf->port_off);
     }
 }
 

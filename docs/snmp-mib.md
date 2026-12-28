@@ -382,7 +382,7 @@ counters should be told so.
 | OID | Object | Type | What it is |
 |---|---|---|---|
 | `.1.1.0` | `prSubscribers` | Gauge32 | subscribers holding a block now |
-| `.1.2.0` | `prPortsInUse` | Gauge32 | ports allocated now, hold-down included |
+| `.1.2.0` | `prPortsInUse` | Gauge32 | ports allocated now, hold-down included: of each subscriber, the protocol with most in use, since TCP and UDP each have every port of a block (#752) |
 | `.1.3.0` | `prPortsHeld` | Gauge32 | ports in the blocks held now |
 | `.1.4.0` | `prSubscribersNearFull` | Gauge32 | subscribers using 90% or more of their ports |
 | `.1.5.0` | `prPortRefusals` | Counter32 | ports refused since the dataplane started |

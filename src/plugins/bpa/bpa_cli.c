@@ -1639,7 +1639,7 @@ bpa_show_subscriber_command_fn (vlib_main_t *vm, unformat_input_t *input,
       for (i = 0; i < vec_len (sub->blocks); i++)
 	{
 	  bpa_subblock_t *sb = vec_elt_at_index (sub->blocks, i);
-	  u32 used = sb->map.n_ports - sb->map.n_free;
+	  u32 each[BPA_N_MAPS], used = 0, m, held = sb->map[0].n_ports;
 	  ip4_address_t pub;
 	  /* The pin is on the subscriber's own block, which is not
 	   * necessarily blocks[0]: a pin that arrived while the subscriber
@@ -1649,15 +1649,26 @@ bpa_show_subscriber_command_fn (vlib_main_t *vm, unformat_input_t *input,
 			    && sb->blk.ip_pub == own.ip_pub
 			    && sb->blk.port_lo == own.port_lo;
 
+	  for (m = 0; m < BPA_N_MAPS; m++)
+	    {
+	      each[m] = held - sb->map[m].n_free;
+	      used = clib_max (used, each[m]);
+	    }
 	  pub.as_u32 = clib_host_to_net_u32 (sb->blk.ip_pub);
+	  /* The first figure is the fullest protocol's, as in "show bpa top"
+	   * and the alarm; each has the whole block to itself (#752). */
 	  vlib_cli_output (
 	    vm,
 	    "  block %u  %U  ports %u-%u   %u of %u in use (%u%%), %u free%s",
 	    i, format_ip4_address, &pub, sb->blk.port_lo, sb->blk.port_hi,
-	    used, sb->map.n_ports,
-	    sb->map.n_ports ? (used * 100) / sb->map.n_ports : 0, sb->map.n_free,
+	    used, held, held ? (used * 100) / held : 0, held - used,
 	    this_pinned ? "   (pinned by a forward)"
 			: (i ? "   (extension)" : ""));
+	  vlib_cli_output (vm,
+			   "           tcp %u, udp %u, other %u, of %u ports "
+			   "each",
+			   each[BPA_MAP_TCP], each[BPA_MAP_UDP],
+			   each[BPA_MAP_OTHER], held);
 	}
     }
     vlib_cli_output (vm,
@@ -1961,17 +1972,13 @@ bpa_show_top_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	u32 pool_index = (u32) (key >> 32);
 	u32 sub_idx = (u32) key;
 	bpa_sub_t *sub;
-	u32 used = 0, total = 0, ip_priv = 0;
+	u32 used = 0, total = 0, ip_priv = 0, each[BPA_N_MAPS];
 
 	if (pool_is_free_index (bm->pools, pool_index))
 	  continue;
 	sub = pool_elt_at_index (pt->subs, value);
-	for (i = 0; i < vec_len (sub->blocks); i++)
-	  {
-	    bpa_subblock_t *sb = vec_elt_at_index (sub->blocks, i);
-	    used += sb->map.n_ports - sb->map.n_free;
-	    total += sb->map.n_ports;
-	  }
+	bpa_sub_usage (sub, &used, &total);
+	bpa_subblocks_usage_each (sub->blocks, each, &total);
 	if (total == 0)
 	  continue;
 	if (!pool_elt_at_index (bm->pools, pool_index)->is_nat64
@@ -1983,6 +1990,8 @@ bpa_show_top_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	r->ip_priv = ip_priv;
 	r->sub_idx = sub_idx;
 	r->used = used;
+	r->tcp = each[BPA_MAP_TCP];
+	r->udp = each[BPA_MAP_UDP];
 	r->total = total;
 	r->pct = (used * 100) / total;
 	r->n_blocks = vec_len (sub->blocks);
@@ -1999,8 +2008,8 @@ bpa_show_top_command_fn (vlib_main_t *vm, unformat_input_t *input,
     }
 
   vec_sort_with_function (rows, bpa_top_cmp);
-  vlib_cli_output (vm, "%-16s %-12s %11s %5s %7s %9s", "subscriber", "pool",
-		   "ports", "full", "blocks", "refusals");
+  vlib_cli_output (vm, "%-16s %-12s %11s %5s %7s %9s %5s %5s", "subscriber",
+		   "pool", "ports", "full", "blocks", "refusals", "tcp", "udp");
   for (i = 0; i < vec_len (rows) && i < want; i++)
     {
       bpa_pool_t *p = pool_elt_at_index (bm->pools, rows[i].pool_index);
@@ -2016,8 +2025,9 @@ bpa_show_top_command_fn (vlib_main_t *vm, unformat_input_t *input,
        * every other column the same way (#558): a 13-letter pool, 131072
        * ports or ten digits of refusals were cut by their widths too. */
       who = bpa_column (who, 16, 0);
-      vlib_cli_output (vm, "%v %v %v/%v %4u%% %7u %v", who, pool, used,
-		       total, rows[i].pct, rows[i].n_blocks, refused);
+      vlib_cli_output (vm, "%v %v %v/%v %4u%% %7u %v %5u %5u", who, pool, used,
+		       total, rows[i].pct, rows[i].n_blocks, refused,
+		       rows[i].tcp, rows[i].udp);
       vec_free (who);
       vec_free (pool);
       vec_free (used);

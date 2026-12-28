@@ -281,6 +281,8 @@ typedef struct
    * hold more than one, and freeing an offset into the wrong bitmap would
    * hand out a port that is still in use. */
   u8 blk_idx;
+  /* ... and which of that block's maps (bpa_map_of), for the same reason. */
+  u8 map;
   f64 until;
 } bpa_quarantine_t;
 

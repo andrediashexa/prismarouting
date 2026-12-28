@@ -88,17 +88,19 @@ print("=== show cgnat top ===")
 top = ("subscriber       pool               ports  full  blocks  refusals\n"
        "100.64.0.5       nb            1990/2048    97%       1         0\n"
        "2001:db8:1200:ab00::/56 residential-nat64 131000/131072   99%      64        12\n"
-       "100.64.0.9       nb               3/2048     0%       1 4294967295\n"
+       "100.64.0.9       nb               3/2048     0%       1 4294967295     3     1\n"
        "3 subscriber(s) holding blocks\n")
 r = C.parse_top(top)
 check(r["holding"] == 3 and len(r["rows"]) == 3, f"three rows and the count: {r}")
 check(r["rows"][1] == {"subscriber": "2001:db8:1200:ab00::/56",
                        "pool": "residential-nat64", "ports_used": 131000,
                        "ports_total": 131072, "percent_full": 99, "blocks": 64,
-                       "refusals": 12},
+                       "refusals": 12, "ports_tcp": 0, "ports_udp": 0},
       f"a NAT64 prefix overrunning its column, a 17-letter pool and six-digit "
       f"ports read whole: {r['rows'][1]}")
 check(r["rows"][2]["refusals"] == 4294967295, "ten digits of refusals")
+check((r["rows"][2]["ports_tcp"], r["rows"][2]["ports_udp"]) == (3, 1),
+      "and TCP and UDP apart (#752)")
 check(C.parse_top("no subscriber holds a block right now\n") == {"rows": [], "holding": 0},
       "nobody holding a block")
 

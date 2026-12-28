@@ -49,6 +49,9 @@ install -D -m 0755 /src/appliance/prisma-routing-snmp-agent /usr/lib/prisma-rout
 # The modules' decoder beside it, as the box installs it (#590): the agent
 # serves prXcvrState from it.
 install -D -m 0644 /src/src/prismash/transceiver.py /usr/lib/prisma-routing/transceiver.py
+# And the binary API's client (#728), without which the agent has no link state
+# to serve: every port reads down from the start, and linkDown never fires.
+install -D -m 0644 /src/src/prismash/vppapi.py /usr/lib/prisma-routing/vppapi.py
 
 vpp -c "$(startup_conf test)" > /tmp/vpp.log 2>&1 &
 wait_vpp
