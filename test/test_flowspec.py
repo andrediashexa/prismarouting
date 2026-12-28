@@ -75,6 +75,70 @@ def said(fn):
     return out.getvalue()
 
 
+class Reply:
+    def __init__(self, ok=True, fields=None, reason=""):
+        self.ok, self.fields, self.reason = ok, fields or {}, reason
+
+
+class FakeApi:
+    """The ACL plugin as the messages see it: ACLs by index, lists by interface."""
+
+    def __init__(self, interfaces=None, refuse=None):
+        self.acls, self.lists, self.next = {}, {}, 0
+        self.ifaces = interfaces or {"host-b-s": 1, "host-b-d": 2}
+        self.refuse, self.sent = refuse, []
+
+    def interface_index(self, name):
+        return self.ifaces.get(name)
+
+    def dump(self, message, args):
+        if message == "acl_dump":
+            rows = [{"acl_index": i, "tag": a["tag"], "r": a["r"]}
+                    for i, a in self.acls.items()
+                    if args["acl_index"] in (0xFFFFFFFF, i)]
+        else:
+            rows = [{"sw_if_index": sw, "n_input": n, "acls": acls}
+                    for sw, (n, acls) in self.lists.items()]
+        return Reply(fields={"rows": rows})
+
+    def call(self, message, args):
+        self.sent.append(message)
+        if self.refuse == message:
+            return Reply(False, reason="refused")
+        if message == "acl_add_replace":
+            i = args["acl_index"] if args["acl_index"] != 0xFFFFFFFF else self.next
+            self.next += 1 if args["acl_index"] == 0xFFFFFFFF else 0
+            self.acls[i] = {"tag": args["tag"], "r": args["r"]}
+            return Reply(fields={"acl_index": i})
+        if message == "acl_interface_set_acl_list":
+            self.lists[args["sw_if_index"]] = (args["n_input"], args["acls"])
+            return Reply()
+        if message == "acl_del":
+            self.acls.pop(args["acl_index"], None)
+            return Reply()
+        return Reply(False, reason="unknown")
+
+
+class FakeApiRefusingDel:
+    """The same dataplane, refusing to take the ACL out."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def call(self, message, args):
+        return Reply(False, reason="refused") if message == "acl_del" \
+            else self.inner.call(message, args)
+
+
+def mkdrop(**comps):
+    return {"peer": "10.0.0.2", "family": "ipv4", "components": comps,
+            "actions": [("drop", "")], "text": str(sorted(comps.items())),
+            "state": "received", "dataplane": "enforceable"}
+
+
 def main():
     print("the readings")
     check("loads: several arrays in a row, one array, none",
@@ -159,6 +223,248 @@ def main():
     check("silent bgpd is unreadable, not empty",
           apiserver.flowspec_of(shell({})) == {"unreadable": True,
                                                "rules": []})
+
+    print("the translation")
+    ok = f.translate({"to": "10.7.7.0/24", "proto": "= 17 ", "dstp": "= 53 "},
+                     [("drop", "")], "ipv4")
+    check("a destination port is one entry on the destination port",
+          len(ok[0]) == 1 and ok[0][0]["dport"] == (53, 53)
+          and ok[0][0]["proto"] == 17 and ok[1] == [], str(ok))
+    both = f.translate({"to": "10.7.7.0/24", "proto": "= 6 ", "port": "= 80 "},
+                       [("drop", "")], "ipv4")[0]
+    check("`port` is source OR destination: two entries",
+          [(e["sport"], e["dport"]) for e in both]
+          == [((80, 80), (0, 65535)), ((0, 65535), (80, 80))], str(both))
+    check("a range operator is a range", f.span(">= 1024 ", 65535) == (1024, 65535)
+          and f.span("< 100 ", 65535) == (0, 99) and f.span("> 65535", 65535) is None
+          and f.span("= 5 , = 6", 65535) is None and f.span("x", 65535) is None)
+    check("term: one operand or none", f.term("= 53 ") == ("=", 53)
+          and f.term("= 53 , = 80 ") is None and f.term("! 1") is None)
+    check("an ICMP type and code are the port fields",
+          f.translate({"proto": "= 1 ", "type": "= 8 ", "code": "= 0 "},
+                      [("drop", "")], "ipv4")[0][0]["sport"] == (8, 8))
+    check("one TCP flag bit is a flags mask",
+          f.translate({"proto": "= 6 ", "tcp": "\u220b 2"}, [("drop", "")],
+                      "ipv4")[0][0]["tcp_flags"] == (2, 2))
+    for name, comps, word in (
+            ("a port with no protocol", {"dstp": "= 53 "}, "protocol TCP or UDP"),
+            ("a port over ICMP", {"proto": "= 1 ", "dstp": "= 53 "}, "protocol TCP or UDP"),
+            ("TCP flags of a bit mask", {"proto": "= 6 ", "tcp": "= 2,&= 16"}, "one bit"),
+            ("a negated flag", {"proto": "= 6 ", "tcp": "\u220b ! 1"}, "one bit"),
+            ("an ICMP field over UDP", {"proto": "= 17 ", "type": "= 8 "}, "ICMP field"),
+            ("a protocol list", {"proto": "= 6 , = 17 "}, "several operands"),
+            ("an offset prefix", {"to": "2001:db8::/32/off 4"}, "prefix")):
+        got = f.translate(comps, [("drop", "")], "ipv6" if "off" in str(comps) else "ipv4")
+        check(f"refused by name: {name}", got[0] == [] and any(word in g for g in got[1]),
+              str(got))
+    check("an IPv6 rule is an IPv6 entry",
+          f.translate({"to": "2001:db8:7::/64/off 0", "proto": "= 17 "},
+                      [("drop", "")], "ipv6")[0][0]["is_ipv6"] is True)
+    check("_prefix: a family mismatch is none",
+          f._prefix("10.0.0.0/8", True) is None
+          and f._prefix("2001:db8::/32/off 0", True) == "2001:db8::/32")
+    check("actions_needed: what the ACL plugin cannot take",
+          f.actions_needed([("drop", ""), ("rate", "9"), ("sample", "")])
+          == [("rate", "9"), ("sample", "")])
+    check("dataplane: a rule with no action is refused",
+          f.dataplane({"to": "10.0.0.0/8"}, []).startswith("unsupported"))
+
+    print("the plan")
+    conf = {"interfaces": ["host-b-s"], "peers": ["10.0.0.2"], "maximum": 3}
+    r1 = mkdrop(to="10.20.0.0/24", proto="= 17 ", dstp="= 53 ")
+    r2 = mkdrop(to="10.20.0.0/24", proto="= 6 ", dstp="= 80 ")
+    r3 = dict(mkdrop(to="10.0.0.1/32"), peer="10.0.0.2")
+    r4 = dict(mkdrop(to="10.30.0.0/24"), peer="10.9.9.9")
+    r5 = dict(mkdrop(to="10.31.0.0/24"), dataplane="unsupported: rate")
+    ents, ver = f.plan([r1, r2, r3, r4, r5], conf, ["10.0.0.1", "10.20.0.1"])
+    check("a peer that is not accepted is ignored", ver[f.key_of(r4)][0] == "ignored")
+    check("a rule on the box's own address is refused", ver[f.key_of(r3)][0] == "refused"
+          and "own address" in ver[f.key_of(r3)][1])
+    check("an unsupported rule keeps its reason", ver[f.key_of(r5)] == ("refused",
+          "unsupported: rate"))
+    check("the box's address inside an attacked prefix is let through first",
+          ents[0].get("permit") and ents[0]["dst"] == "10.20.0.1/32"
+          and len(ents) == 3, str(ents))
+    ents, ver = f.plan([r1, r2, mkdrop(to="10.40.0.0/24"), mkdrop(to="10.41.0.0/24")],
+                       conf, [])
+    check("beyond the maximum a rule is refused by name",
+          ver[f.key_of(mkdrop(to="10.41.0.0/24"))] == ("refused", "more than 3 rules"))
+    check("the same entry from two rules is held once",
+          len(f.plan([r1, dict(r1, text="again")], conf, [])[0]) == 1)
+    check("key_of names peer, family, match and action",
+          f.key_of(r1).startswith("10.0.0.2|ipv4|") and f.key_of(r1).endswith("|drop"))
+
+    print("the dataplane")
+    api = FakeApi()
+    ents = f.plan([r1], conf, [])[0]
+    rules = f.acl_rules(ents)
+    check("acl_rules: the denies, then a permit for each family",
+          [x["is_permit"] for x in rules] == [0, 1, 1]
+          and rules[1]["dst_prefix"]["len"] == 0
+          and rules[0]["dst_prefix"]["address"]["un"] == {"ip4": "10.20.0.0"}
+          and f._api_prefix("2001:db8::/32")["address"]["af"] == "ADDRESS_IP6")
+    check("apply: ACL added and put on the interface",
+          f.apply(api, ents, ["host-b-s"]) == (True, "")
+          and f.held_index(api) == 0 and f.lists(api) == {1: ([0], [])})
+    check("read_back: what the dataplane holds, not what was meant",
+          f.read_back(api) == {"index": 0, "entries": 1, "interfaces": [1]})
+    api.lists[2] = (1, [7])
+    f.apply(api, ents, ["host-b-s"])
+    check("another feature's ACL on a listed interface is kept",
+          f.apply(api, ents, ["host-b-s", "host-b-d"]) == (True, "")
+          and api.lists[2] == (2, [7, 0]), str(api.lists))
+    f.apply(api, ents, ["host-b-s"])
+    check("an interface no longer listed loses the ACL, the other ACL stays",
+          api.lists[2] == (1, [7]) and api.lists[1] == (1, [0]), str(api.lists))
+    check("_set_list: inputs then outputs",
+          f._set_list(api, 5, [1], [2]).ok and api.lists[5] == (1, [1, 2]))
+    check("no entry takes the ACL out, not a permit-everything one",
+          f.apply(api, [], ["host-b-s"]) == (True, "") and api.acls == {}
+          and api.lists[1] == (0, []) and f.held_index(api) == 0xFFFFFFFF)
+    check("an interface the dataplane has not is a refusal",
+          f.apply(api, ents, ["nope"])[0] is False)
+    check("a refused ACL is reported",
+          "refused" in f.apply(FakeApi(refuse="acl_add_replace"), ents, ["host-b-s"])[1])
+    check("a refused list is reported",
+          f.apply(FakeApi(refuse="acl_interface_set_acl_list"), ents,
+                  ["host-b-s"])[0] is False)
+    check("a refused removal is reported", f.apply(
+        api := FakeApi(), ents, ["host-b-s"]) and
+          f.apply(FakeApiRefusingDel(api), [], [])[0] is False)
+
+    print("the tick")
+    st = f.tick(FakeApi(), [r1], conf, ["10.0.0.1"], {})
+    check("a tick applies and reads back", st["applied"] and st["wanted"] == 1
+          and st["readback"]["entries"] == 1 and st["readback"]["interfaces"] == [1], str(st))
+    api = FakeApi()
+    st = f.tick(api, [r1], conf, ["10.0.0.1"], {})
+    n = len(api.sent)
+    st2 = f.tick(api, [r1], conf, ["10.0.0.1"], st)
+    check("a tick that changes nothing writes nothing", len(api.sent) == n and st2 == st)
+    api.acls.clear(); api.lists.clear()
+    f.tick(api, [r1], conf, ["10.0.0.1"], st)
+    check("a dataplane that lost it is written again", len(api.sent) > n and api.acls)
+    check("bgpd silent keeps what is held and says why",
+          f.tick(api, None, conf, [], st)["error"] == "bgpd does not answer"
+          and "addresses" in f.tick(api, [], conf, None, st)["error"])
+    st3 = f.tick(api, [], conf, [], st)
+    check("the rule withdrawn takes the ACL out", st3["applied"] and not api.acls
+          and st3["readback"]["index"] is None, str(st3))
+    st4 = f.tick(FakeApi(refuse="acl_add_replace"), [r1], conf, [], {})
+    check("a refused write is `applied` false with its reason",
+          st4["applied"] is False and "refused" in st4["error"], str(st4))
+    check("signature: entries and interfaces", f.signature([1], ["b", "a"])
+          == f.signature([1], ["a", "b"]))
+
+    print("the state laid over the rules")
+    rules5 = [dict(r1), dict(r5), dict(r4)]
+    for r in rules5:
+        r["text"] = r["text"] + "!"
+    st = {"applied": True, "wanted": 1, "readback": {"entries": 1, "interfaces": [1]},
+          "verdicts": {f.key_of(rules5[0]): ["enforced", ""],
+                       f.key_of(rules5[1]): ["refused", "unsupported: rate"],
+                       f.key_of(rules5[2]): ["ignored", "its peer is not accepted here"]}}
+    got = f.overlay([dict(x) for x in rules5], st, conf)
+    check("enforced only when the dataplane read it back",
+          got[0]["state"] == "enforced" and got[1]["state"] == "refused"
+          and got[2]["state"] == "received", str([g["state"] for g in got]))
+    st["readback"]["entries"] = 0
+    check("chosen but not confirmed is pending, never enforced",
+          f.overlay([dict(rules5[0])], st, conf)[0]["state"] == "pending")
+    check("nothing configured, nothing overlaid",
+          f.overlay([dict(rules5[0])], st, f.empty_conf())[0]["state"] == "received"
+          and f.conf_empty(f.empty_conf()) and not f.conf_empty(conf))
+    out = f.screen(f.overlay([dict(x) for x in rules5], dict(st, readback={"entries": 1, "interfaces": [1]}), conf))
+    check("the screen stops saying none is enforced once one is",
+          "none of these is enforced" not in "\n".join(out) and all(len(x) <= 79 for x in out))
+    check("a rule that could be enforced says why it is not",
+          "no 'flowspec peer' accepts it" in "\n".join(f.screen([mkdrop(to="10.0.0.0/8")])))
+
+    print("the configuration")
+    held = f.empty_conf()
+    check("a statement for each part", f.stage(held, ["flowspec", "interface", "vppwan0"]) is None
+          and f.stage(held, ["flowspec", "peer", "10.0.0.2"]) is None
+          and f.stage(held, ["flowspec", "maximum-rules", "50"]) is None
+          and held == {"interfaces": ["vppwan0"], "peers": ["10.0.0.2"], "maximum": 50}, str(held))
+    check("refusals say what they wanted",
+          "peer <address>" in f.stage(held, ["flowspec", "peer", "x"])
+          and "maximum-rules" in f.stage(held, ["flowspec", "maximum-rules", "0"])
+          and "maximum-rules" in f.stage(held, ["flowspec", "maximum-rules", "x"])
+          and "interface <name>" in f.stage(held, ["flowspec", "interface", "a b;"])
+          and f.stage(held, ["flowspec"]) == f.SAYS
+          and f.stage(held, ["flowspec", "nope", "x"]) == f.SAYS
+          and f.stage(held, ["mpls"]) == f.SAYS)
+    check("no removes, and says when it was never there",
+          f.stage(held, ["no", "flowspec", "peer", "10.0.0.2"]) is None
+          and "not configured" in f.stage(held, ["no", "flowspec", "peer", "10.0.0.2"])
+          and f.stage(held, ["no", "flowspec", "maximum-rules"]) is None
+          and held["maximum"] == f.RULES_DEFAULT)
+    f.stage(held, ["no", "flowspec"])
+    check("`no flowspec` clears it all", f.is_empty(held) and held == f.empty_conf())
+    check("a peer without an interface, or the opposite, is not committed",
+          len(f.check({"interfaces": [], "peers": ["10.0.0.2"], "maximum": 1})) == 1
+          and len(f.check({"interfaces": ["a"], "peers": [], "maximum": 1})) == 1
+          and f.check(conf) == [])
+    check("lines: flat, in a fixed order",
+          f.lines({"interfaces": ["b", "a"], "peers": ["10.0.0.3"], "maximum": 7})
+          == ["flowspec interface a", "flowspec interface b",
+              "flowspec peer 10.0.0.3", "flowspec maximum-rules 7"]
+          and f.lines(f.empty_conf()) == [])
+    import tempfile
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "sub", "flowspec.json")
+    check("write_conf then read_conf is the same model",
+          f.write_conf(conf, path)[0] and f.read_conf(path) == conf)
+    check("an empty model removes the file", f.write_conf(f.empty_conf(), path) ==
+          (True, "not configured") and not os.path.exists(path))
+    check("a file that is not the shape is no configuration",
+          f.read_conf(os.path.join(d, "missing")) == f.empty_conf())
+    open(os.path.join(d, "bad"), "w").write('{"peers": ["not an address"]}')
+    check("a bad address in the file is no configuration",
+          f.read_conf(os.path.join(d, "bad")) == f.empty_conf())
+    check("an unwritable place is said", not f.write_conf(conf, "/proc/x/y")[0])
+    sp = os.path.join(d, "run", "state.json")
+    check("state: written whole, read back, {} when absent",
+          f.write_state({"a": 1}, sp) and f.read_state(sp) == {"a": 1}
+          and f.read_state(os.path.join(d, "none")) == {}
+          and not f.write_state({}, "/proc/x/y"))
+    check("own_addresses: from `ip -j address`, None when it cannot",
+          f.own_addresses(lambda: '[{"addr_info":[{"local":"10.0.0.1"},{"local":"fe80::1%x"}]}]')
+          == ["10.0.0.1", "fe80::1"] and f.own_addresses(lambda: "not json") is None)
+
+    print("the VTY's commit and the watcher")
+    sh = shell({})
+    import config as cfgmod
+    tgt = cfgmod.Config()
+    tgt.flowspec = {"interfaces": [], "peers": ["10.0.0.2"], "maximum": 5}
+    got = said(lambda: sh.check_flowspec(tgt))
+    check("check_flowspec says why", "no 'interface'" in got, got)
+    tgt.flowspec["interfaces"] = ["vppwan0"]
+    check("check_flowspec passes a complete one", sh.check_flowspec(tgt) is True)
+    old = f.CONF_PATH
+    f.CONF_PATH = path
+    try:
+        check("apply_flowspec writes the file", sh.apply_flowspec(tgt) is True
+              and f.read_conf(path)["peers"] == ["10.0.0.2"])
+        tgt2 = cfgmod.Config()
+        check("and a model with nothing removes it", sh.apply_flowspec(tgt2) is True
+              and not os.path.exists(path))
+        ws = shell({})
+        check("watch_flowspec: nothing configured and held is no work",
+              ws.watch_flowspec({}) == {})
+        got = ws.watch_flowspec({"wanted": 1})
+        check("watch_flowspec: bgpd silent keeps what is held and says why",
+              got["wanted"] == 1 and got["error"] == "bgpd does not answer", str(got))
+        real = prismash.vppapi.client
+        prismash.vppapi.client = lambda: 1 / 0
+        try:
+            said(lambda: ws.watch_flowspec({"wanted": 1}))
+            check("watch_flowspec: a failure is taken as no pass",
+                  ws.watch_flowspec({"wanted": 1}) == {"wanted": 1})
+        finally:
+            prismash.vppapi.client = real
+    finally:
+        f.CONF_PATH = old
 
     print()
     if FAILED:

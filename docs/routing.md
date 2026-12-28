@@ -1190,23 +1190,53 @@ not help a connected route, which has no next hop to label.
 * **Over an IPv6 core the ingress half works with no new code.** With IPv6 on the links and on the PEs' loopbacks and an IPv6 labeled transport, FRR hands the box a VPNv6 route and zebra writes it through the kernel to VPP with two labels (`2001:db8:9::/64  mpls-label[102][17] via 2001:db8:a::2` in VPP's ip6 table 10).
 * **Open.** The box's own VRF never exported its connected IPv6 route to the VPN (the other PE, configured the same, did: "waiting for a valid per-label nexthop"), so the return path was not reached; and the box's per-VRF label would need `ip6-lookup-in-table`, which `prisma-routing-leaks` cannot know from the kernel's `16 dev red`. No lab is added for the half that works: it would read as VPNv6 support.
 
-#### BGP FlowSpec, stage 1: what bgpd holds (#730)
+#### BGP FlowSpec: what bgpd holds, and what the dataplane drops (#730)
 
 `show flowspec` lists every FlowSpec rule bgpd has received, from both
-families, with its peer, its actions and its components. It does **not**
-enforce anything, and says so on its last line: FRR 10.7.1 receives and keeps
-every component and action of RFC 8955/8956 (measured with ExaBGP announcing
-rules of each kind), but its own installation is zebra's policy routing into
-the Linux kernel, which does not carry this box's traffic (VPP does). Every rule
-reads "not installed in PBR" there, and the box must never say "installed" on
-that evidence, so the only state is `received`.
+families, with its peer, its action, its components and a state: `received`,
+`pending`, `enforced` or `refused`. FRR 10.7.1 receives and keeps every
+component and action of RFC 8955/8956 (measured with ExaBGP announcing rules
+of each kind), but its own installation is zebra's policy routing into the
+Linux kernel, which does not carry this box's traffic (VPP does): every rule
+reads "not installed in PBR" there, so that is NOT used and the box never says
+"installed" on that evidence.
 
-The `dataplane` line names what stage 2 cannot say. Measured on VPP 26.06: the
-ACL plugin takes prefixes, protocol, port ranges, ICMP type and code (as the
-port fields) and TCP flags with a mask; it has no packet length, DSCP, fragment
-or flow label, which need the classifier, and rate, mark and redirect to a VRF
-need the policer and a FIB change. Those rules read `unsupported: ...` rather
-than being widened to something the dataplane can say.
+Enforcement is the box's own (stage 2). Off by default:
+
+    flowspec interface vppwan0
+    flowspec peer 10.0.0.2
+    flowspec maximum-rules 500
+
+`prismash --watch-events` (the host's watcher, a tick every 10 s) reads
+`/etc/prisma-routing/flowspec.json`, asks bgpd for its rules, and keeps ONE
+ACL in VPP's ACL plugin (tag `prisma-flowspec`) equal to the rules of the
+accepted peers: a deny entry per rule, the box's own addresses inside an
+attacked prefix let through first, and a permit-everything entry per family
+last (an ACL with no match is a deny). It is applied on the INPUT of each
+listed interface through the binary API (`acl_add_replace`,
+`acl_interface_set_acl_list`), which does not stop the workers. A withdrawal or
+a lost session takes the entry out at the next tick; no entry at all takes the
+ACL off the interface rather than leaving a permit-everything one on the path.
+
+`enforced` is only said for a rule the watcher chose AND whose entries the
+dataplane read back, on every listed interface; a rule chosen and not
+confirmed is `pending`. Which side of the NAT: an input ACL runs when the frame
+arrives, so on a WAN interface it sees a packet to the public pool BEFORE the
+reverse translation (the attacked address is the destination) and on a LAN
+interface a subscriber's packet BEFORE the translation (the private address is
+the source). A rule written for what the upstream sees belongs on the WAN
+interface, which is what this stage is for.
+
+What the dataplane says, measured on VPP 26.06: drop; source and destination
+prefix; protocol; source, destination or either port; ICMP type and code (the
+ACL's port fields); one TCP flag bit. A component with more than one operand is
+refused by name because FRR prints the RFC's AND and OR bits the same way
+(`= 53 , = 80` is an OR, `>= 1024 , <= 2000` an AND) and the box does not
+guess; packet length, DSCP, fragment, flow label, rate, marking and redirect
+are refused by name until stage 3 (the classifier and the policer). A rule is
+never widened or narrowed to fit. A rule bgpd itself cannot parse (an `!=`
+operand on a port, measured) makes FRR 10.7.1 reset the peer's session with an
+UPDATE error; that is bgpd's, and cannot be avoided here.
 
 #### RSVP-TE (#739)
 

@@ -692,7 +692,7 @@ FORCE_VAT2 = os.environ.get("PRISMA_API", "") == "vat2"
 #: for every message it sends and fails if one would take that way.
 # gre and mss_clamp for the tunnels (#626), wireguard for its mode (#627);
 # ipip is VPP's core, already read.
-API_PLUGINS = ("bpa", "dhcp", "gre", "lcp", "mss_clamp", "urpf", "vrrp",
+API_PLUGINS = ("acl", "bpa", "dhcp", "gre", "lcp", "mss_clamp", "urpf", "vrrp",
                "wireguard")
 
 
@@ -1092,6 +1092,10 @@ VTY_MESSAGES = frozenset({
     "classify_add_del_table", "classify_add_del_session",
     "classify_table_by_interface", "input_acl_set_interface",
     "ip_route_dump",
+    # FlowSpec (#730): the ACL plugin's list of drop rules, and where it is
+    # applied, and the dumps that read both back.
+    "acl_add_replace", "acl_del", "acl_dump", "acl_interface_set_acl_list",
+    "acl_interface_list_dump",
     # A WAN that dials by PPPoE (#643): the session's interface, the session
     # the host's watcher hands it, and the dump the running configuration
     # and `show pppoe client` read.
