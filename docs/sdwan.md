@@ -659,7 +659,7 @@ Cipher suites for IPsec MUST be AES-GCM, or AES-CBC with SHA-2, with DH group
 | Policy-based IPsec (traffic selectors as the route) | No interface for a routing protocol to run on |
 | L2TP, PPTP | Carry PPP, for remote users rather than sites; PPTP is broken cryptography |
 | OpenVPN, SSL VPN | A user-space data path beside the dataplane |
-| VXLAN or any L2 extension | Stretches broadcast domains across the WAN; not asked for |
+| VXLAN or any L2 extension | Stretches broadcast domains across the WAN; not part of the SD-WAN. Asked for as a service of its own on 2026-12-28: [#746](https://github.com/andrediashexa/hexarouting/issues/746) |
 
 ### The IKE implementation: strongSwan, recommended from the table
 
