@@ -407,6 +407,22 @@ check like this to lie:
   the peer's configuration - which removes the check rather than the
   divergence.
 
+### FlowSpec in a pair
+
+The standby holds the same rules as the active, and nothing is copied between
+them ([#730](https://github.com/andrediashexa/hexarouting/issues/730)): each
+box has its own BGP session with whoever announces the rules, receives them
+itself and enforces them on its own interfaces, master or not. A takeover finds
+them already in the dataplane. The operator therefore MUST configure the
+FlowSpec session and the `flowspec` statements on both boxes; a rule announced
+to one only is enforced on one only.
+
+What has to agree is who the rules are taken from, whether they are validated
+and how many are enforced. `show cgnat ha` compares those against the peer's
+copy and names each difference. The interfaces are not compared by name, each
+box having its own, only that both have one. The counters are each box's own.
+Not measured: a takeover during an attack.
+
 ### `show cgnat ha` and not `show bpa ha`
 
 Every other `show cgnat` command is the dataplane's own, forwarded word for

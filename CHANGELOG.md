@@ -79,6 +79,39 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.162.12 - FlowSpec: a limit per peer, a record of what happened, and rules that come back after a restart
+
+### Added
+
+- **`show cgnat ha` compares the FlowSpec of the two boxes**
+  ([#730](https://github.com/andrediashexa/hexarouting/issues/730)): which peers
+  are accepted, whether they are validated, and the limits. Each box of a pair
+  receives and enforces the rules itself, so a difference is a takeover that
+  changes what is dropped. docs/ha.md says how the two work together.
+
+- **FlowSpec: the event record says what was enforced, refused and removed**
+  ([#730](https://github.com/andrediashexa/hexarouting/issues/730)). `show log
+  kind flowspec` has an event for each rule, with the peer, the rule and the
+  reason. More than 10 rules of a peer doing the same thing at once are one
+  event, so a session that flaps does not push everything else out.
+
+- **FlowSpec: a limit of rules for each peer** ([#730](https://github.com/andrediashexa/hexarouting/issues/730)).
+  `flowspec peer <address> maximum-rules <n>` caps how many rules of that peer
+  are enforced, inside the box's own `flowspec maximum-rules`. The rest are
+  refused by name in `show flowspec`.
+
+### Fixed
+
+- **FlowSpec: after some restarts of the dataplane the rates, the markings and
+  the drops by length, DSCP, fragment or range did not come back**
+  ([#751](https://github.com/andrediashexa/hexarouting/issues/751)). In the
+  seconds before VPP's socket answers, messages went by its fallback client,
+  which cannot carry these and raised an error half way. The policers just made
+  were then nobody's, and the box refused to touch them until the dataplane was
+  restarted again; `show flowspec` said `pending` and that. A pass now waits for
+  the socket, and what a pass cut short left behind is found and taken out by
+  the next one. Since 0.162.7.
+
 ## 0.162.11 - The customer check reads every tracked file, and a push is checked too
 
 ### Fixed

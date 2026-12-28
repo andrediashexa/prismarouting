@@ -498,6 +498,8 @@ if [ "$MODE" != off ]; then
   _n=0
   until vb show acl-plugin acl | grep -q prisma-flowspec && [ "$(vb show policer | grep -c '"fs')" -gt 0 ] || [ "$_n" -ge 40 ]; do sleep 2; _n=$((_n + 1)); done
   sleep 12
+  hx -c "show flowspec" 2>&1 | grep -A3 ' pending ' | head -8 | sed 's/^/  show: /'
+  sed 's/^/  watch: /' /tmp/watch-b.log | tail -20
   expect "every policer the screen counts on is there ($(vb show policer | grep -c '"fs') held)" test "$(vb show policer | grep -c '"fs')" -ge 6
   dropped "A: udp dport 5300 is dropped again" "$(udp_got 5300)"
   expect "the length rule drops 800 bytes again" test "$(udp_got 5301 10.10.0.2 0 800)" -eq 0
@@ -506,6 +508,57 @@ if [ "$MODE" != off ]; then
   passes "and a near miss passes" "$(udp_got 5301)"
   sleep 12
   expect "A's count went on from ${_was:-none}" test "$(matched "destination port = 5300")" -gt "${_was:-999999}"
+fi
+
+if [ "$MODE" != off ]; then
+  echo
+  echo "=========== the watcher is killed and its record lost ==========="
+  # What a pass cut short leaves: policers and chains in the dataplane that
+  # nobody recorded. Up to 0.162.11 that was for good ("restart the
+  # dataplane"), and it happened by itself in some restarts of VPP (#751).
+  kill -9 "$WATCH" 2>/dev/null; sleep 1
+  pkill -9 -f 'prismash.py --watch-event[s]' 2>/dev/null
+  _t0=$(tables); _p0=$(vb show policer | grep -c '"fs')
+  rm -f "$R/flowspec.json"
+  ip netns exec b env $BOXENV python3 /src/src/prismash/prismash.py --watch-events \
+    > /tmp/watch-b2.log 2>&1 &
+  WATCH=$!
+  _n=0
+  until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 12 ] || [ "$_n" -ge 60 ]; do sleep 2; _n=$((_n + 1)); done
+  hx -c "show flowspec" 2>&1 | grep -A3 ' pending ' | head -8 | sed 's/^/  show: /'
+  sed 's/^/  watch: /' /tmp/watch-b2.log | tail -5
+  expect "every rule is enforced again" test "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 12
+  expect "with no table or policer left over ($(tables) and $(vb show policer | grep -c '"fs'), $_t0 and $_p0 before)" \
+    test "$(tables)" -eq "$_t0" -a "$(vb show policer | grep -c '"fs')" -eq "$_p0"
+  expect "the length rule drops 800 bytes" test "$(udp_got 5301 10.10.0.2 0 800)" -eq 0
+  expect_in "the marking marks" "46" "$(udp_dscp 5900)"
+  expect "the redirect redirects ($(scrub_got 6200) of 5)" test "$(cat /tmp/scrub.out)" -eq 5
+  passes "and a near miss passes" "$(udp_got 5301)"
+
+  echo
+  echo "=========== a limit for this peer alone: two of its rules, the rest refused by name ==========="
+  enforced() { hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced '; }
+  _all=$(enforced)
+  OUT=$(typed "flowspec peer 10.0.0.2 maximum-rules 2")
+  expect_in "the box commits the limit" "commit complete" "$OUT"
+  _n=0
+  until [ "$(enforced)" -eq 2 ] || [ "$_n" -ge 30 ]; do sleep 2; _n=$((_n + 1)); done
+  expect "two are enforced ($(enforced), $_all before)" test "$(enforced)" -eq 2
+  expect_in "the rest are refused, with the peer named" "more than 2 rules from 10.0.0.2" "$(hx -c "show flowspec" 2>&1)"
+  hx -c "show flowspec" 2>&1 | grep '^10.* enforced ' -A1 | sed 's/^/  show: /'
+  vb show acl-plugin acl | sed 's/^/  vpp: /'; vb show policer | grep '"fs' | sed 's/^/  vpp: /'
+  # A rule for "port", either one, is two entries of the ACL, and policers come
+  # with one more, the unmetered: what is held against what two rules need.
+  _need=$(python3 -c "
+import json; d = json.load(open('$R/flowspec.json'))
+k = [x for x in d['keys'] if x]; p = d['police'].get('names') or []
+print(len(set(k)) + max(0, len(p) - 1) + len({x for x, v in d['verdicts'].items() if v == ['enforced', 'redirect']}), len(k) + len(p))")
+  _held=$(( $(vb show acl-plugin acl | grep -c ' deny ') + $(vb show policer | grep -c '"fs') ))
+  expect "and the dataplane holds what two rules need, no more (rules and entries $_need, held $_held)" test "$_need" = "2 $_held"
+  OUT=$(typed "no flowspec peer 10.0.0.2 maximum-rules")
+  _n=0
+  until [ "$(enforced)" -eq "$_all" ] || [ "$_n" -ge 30 ]; do sleep 2; _n=$((_n + 1)); done
+  expect "without the limit all $_all are enforced again" test "$(enforced)" -eq "$_all"
 fi
 
 echo
@@ -517,6 +570,15 @@ expect_not_in "the dataplane holds none of it" "prisma-flowspec" "$(vb show acl-
 passes "A: udp dport 5300 passes again" "$(udp_got 5300)"
 passes "B: tcp dport 8080 passes again" "$(tcp_got 8080)"
 expect "no classifier table and no policer is left behind" test "$(tables)" -eq 0 -a "$(vb show policer | grep -c '"fs')" -eq 0
+if [ "$MODE" != off ]; then
+  sleep 12
+  LOG=$(hx -c "show log last 200 kind flowspec" 2>&1)
+  printf '%s\n' "$LOG" | tail -12 | cut -c1-170 | sed 's/^/  log: /'
+  LOG=$(printf '%s\n' "$LOG" | tr -s ' \n' '  ')     # a sentence wraps at 79 columns
+  expect_in "the record says a rule was enforced" "enforced: ipv4" "$LOG"
+  expect_in "that one was refused, and why" "is this box's own address" "$LOG"
+  expect_in "and that they were removed, with the peer" "from 10.0.0.2 removed from the dataplane" "$LOG"
+fi
 dropped_gone=$(hx -c "show flowspec" 2>&1)
 expect_in "and says there is no rule" "no FlowSpec rule received" "$dropped_gone"
 kill "$WATCH" 2>/dev/null

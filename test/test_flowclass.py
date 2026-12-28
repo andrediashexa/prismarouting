@@ -82,9 +82,17 @@ class FakeApi:
     def dump(self, message, args):
         if message == "policer_dump":
             return Reply(fields={"rows": [{"name": n + "\x00\x00"}
-                                          for n in self.policers.values()]})
+                                          for n in self.policers.values()]}) \
+                if self.refuse != message else Reply(False, reason="refused")
+        if message == "policer_dump_v2":
+            n = self.policers.get(args["policer_index"])
+            return Reply(fields={"rows": [{"name": n}] if n else []})
+        if message == "sw_interface_dump":
+            return Reply(fields={"rows": [{"sw_if_index": i} for i in
+                                          (0, *self.ifaces.values())]})
         t = self.tables.get(args["table_id"])
-        return Reply(fields={"rows": [{"hit_next_index": 0}] * len(t["sessions"])}) \
+        return Reply(fields={"rows": [{"hit_next_index": h, "opaque_index": o}
+                                      for h, o in t["hits"]]}) \
             if t else Reply(False, reason="no table")
 
     def call(self, message, args):
@@ -93,7 +101,7 @@ class FakeApi:
         if message == "classify_add_del_table":
             if args["is_add"]:
                 self.next += 1
-                self.tables[self.next] = {"args": args, "sessions": []}
+                self.tables[self.next] = {"args": args, "sessions": [], "hits": []}
                 return Reply(fields={"new_table_index": self.next})
             # classify_api.c looks at the mask's length before is_add.
             if args["mask_len"] != args.get("match_n_vectors", 1) * 16:
@@ -111,7 +119,14 @@ class FakeApi:
             if args["match_len"] != need:
                 return Reply(False, reason="invalid value")
             t["sessions"].append(args["match"])
+            t["hits"].append((args["hit_next_index"], args["opaque_index"]))
             return Reply()
+        if message == "classify_table_ids":
+            return Reply(fields={"count": len(self.tables),
+                                 "ids": list(self.tables)})
+        if message == "classify_table_info":
+            return Reply(fields={"next_table_index": self.tables[
+                args["table_id"]]["args"]["next_table_index"]})
         if message == "classify_table_by_interface":
             return Reply(fields={"ip4_table_id":
                                  self.attached.get(args["sw_if_index"], c.NOT_SET)})
@@ -467,11 +482,51 @@ def main():
           and api.pattached == {1: d["head"]} and not api.dangling(), str(d))
     e = f.police_tick(api, [r2], conf, d)
     check("police_tick: and the next pass writes nothing", e["names"] == d["names"])
+    check("strays: ours that nobody listed",
+          f.strays(api, []) == sorted(d["names"]) and f.strays(api, d["names"]) == [])
+    # An input classifier on the same interface whose session says 1, a permit,
+    # which is also the index of a policer to take out.
+    head, _, _ = c.build(api, [c.item("ff" * 16 + "00" * 32, "11" * 16 + "00" * 32, 1)])
+    api.attached = {1: head}
+    check("leftovers: the policers' chain, not the input classifier's",
+          1 in api.policers and c.leftovers(api, list(api.policers), [0, 1])
+          == ([d["head"]], ""), str(c.leftovers(api, list(api.policers), [0, 1])))
     lost = f.police_tick(api, [r2], conf, {})
-    check("police_tick: a chain nobody recorded is said, not written over",
-          not lost["applied"] and "not recorded" in lost["error"]
-          and f.strays(api, []) == sorted(d["names"]) and f.strays(api, d["names"]) == [],
-          str(lost))
+    check("police_tick: a chain nobody recorded is taken out and built again",
+          lost["applied"] and api.pattached == {1: lost["head"]}
+          and not api.dangling() and api.attached == {1: head} and head in api.tables
+          and sorted(api.policers.values()) == sorted(lost["names"])
+          and len(api.tables) == len(lost["tables"]) + 1, str(lost))
+    api.refuse = "policer_dump"
+    mute = f.police_tick(api, [r2], conf, lost)
+    check("police_tick: policers that cannot be read are not taken as none",
+          not mute["applied"] and "could not be read" in mute["error"]
+          and mute["names"] == lost["names"])
+    api.refuse = "policer_del"
+    check("reclaim: one that stays is said", "was not deleted" in f.reclaim(api, lost["names"]))
+    api.refuse = "classify_table_ids"
+    check("reclaim: nothing is deleted when the tables cannot be read",
+          "could not be read" in f.reclaim(api, lost["names"])
+          and "not found" in f.reclaim(api, ["fs99-0"]))
+    api.refuse = None
+
+    def cut(*_a):
+        raise TypeError("x")
+    kept = f.guarded(cut, api, [], conf, dict(lost))
+    check("guarded: a half that raises keeps its record and says so",
+          kept["names"] == lost["names"] and not kept["applied"]
+          and "TypeError" in kept["error"])
+    api = FakeApi()
+    real = c.build
+    c.build = cut
+    try:
+        half = f.guarded(f.police_tick, api, [r2], conf, {})
+    finally:
+        c.build = real
+    after = f.police_tick(api, [r2], conf, half)
+    check("a pass cut after its policers were made is recovered from by the next",
+          not half["applied"] and after["applied"]
+          and sorted(api.policers.values()) == sorted(after["names"]), str(after))
     twin = dict(rule, key="k3", value=9)
     t = f.police_tick(FakeApi(), [rule, twin], conf, {})
     check("police_tick: two rules with one match settle, the first deciding",
@@ -481,6 +536,32 @@ def main():
           [x[2] for x in its] == [7, 5, 6], str(its))
     two = [(ex[0][0], ex[0][1])]
     three = [(ex[0][0], "00" * 48)]
+    api = FakeApi()
+    mark = [c.item(ex[0][0], ex[0][1], opaque=c.OURS, table=10)]
+    first = f.classify_tick(api, mark, conf, {})
+    lost = f.classify_tick(api, mark, conf, {})
+    check("classify_tick: a redirect nobody recorded is taken back and built again",
+          lost["applied"] and lost["head"] != first["head"]
+          and api.attached == {1: lost["head"]} and list(api.tables) == lost["tables"],
+          str((lost, api.attached)))
+    gone = f.classify_tick(api, [], conf, {})
+    check("classify_tick: or taken out when no rule redirects any more",
+          gone["applied"] and not api.attached and not api.tables)
+    f.police_tick(api, [r2], conf, {})
+    gone = f.police_tick(api, [], conf, {})
+    check("police_tick: and a policer chain nobody recorded, with no rule left",
+          gone["applied"] and not api.policers and not api.pattached and not api.tables)
+    theirs, _, _ = c.build(api, [c.item(ex[0][0], ex[0][1], table=10)])
+    api.attached = {1: theirs}
+    check("take_back: another feature's chain is left on its interface",
+          c.take_back(api) == "" and api.attached == {1: theirs}
+          and c.interfaces(api) == [0, 1])
+    f.classify_tick(api, mark, conf, {})
+    check("classify_tick: and it is not replaced", api.attached == {1: theirs})
+    api.attached = {}
+    f.classify_tick(api, mark, conf, {})
+    api.refuse = "input_acl_set_interface"
+    check("take_back: one that stays is said", "did not come off" in c.take_back(api))
     api = FakeApi()
     a = f.classify_tick(api, two, conf, {})
     b = f.classify_tick(api, three, conf, a)

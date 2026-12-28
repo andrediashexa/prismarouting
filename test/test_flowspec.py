@@ -271,7 +271,7 @@ def main():
           f.dataplane({"to": "10.0.0.0/8"}, []).startswith("unsupported"))
 
     print("the plan")
-    conf = {"interfaces": ["host-b-s"], "peers": ["10.0.0.2"], "novalidate": [], "maximum": 3}
+    conf = {"interfaces": ["host-b-s"], "peers": ["10.0.0.2"], "novalidate": [], "maximum": 3, "limits": {}}
     r1 = mkdrop(to="10.20.0.0/24", proto="= 17 ", dstp="= 53 ")
     r2 = mkdrop(to="10.20.0.0/24", proto="= 6 ", dstp="= 80 ")
     r3 = dict(mkdrop(to="10.0.0.1/32"), peer="10.0.0.2")
@@ -290,6 +290,19 @@ def main():
                        conf, [])
     check("beyond the maximum a rule is refused by name",
           ver[f.key_of(mkdrop(to="10.41.0.0/24"))] == ("refused", "more than 3 rules"))
+    two = dict(conf, peers=["10.0.0.2", "10.0.0.7"], maximum=10,
+               limits={"10.0.0.2": 1})
+    q = [r1, r2, dict(mkdrop(to="10.42.0.0/24"), peer="10.0.0.7"),
+         dict(mkdrop(to="10.43.0.0/24"), peer="10.0.0.7")]
+    ents, ver, _, _ = f.plan(q, two, [])
+    check("a peer beyond its own maximum is refused by name, the other is not",
+          [ver[f.key_of(x)][0] for x in q]
+          == ["enforced", "refused", "enforced", "enforced"]
+          and ver[f.key_of(r2)][1] == "more than 1 rules from 10.0.0.2"
+          and len(ents) == 3, str(ver))
+    check("a rule that was refused does not use up the peer's maximum",
+          f.plan([r3, r5, r1], two, ["10.0.0.1"])[1][f.key_of(r1)][0]
+          == "enforced")
     check("the same entry from two rules is held once",
           len(f.plan([r1, dict(r1, text="again")], conf, [])[0]) == 1)
     check("key_of names peer, family, match and action",
@@ -357,6 +370,44 @@ def main():
     check("signature: entries and interfaces", f.signature([1], ["b", "a"])
           == f.signature([1], ["a", "b"]))
 
+    print("the audit trail")
+    def held(verdicts, ok=True):
+        return {"applied": ok, "wanted": 1, "verdicts": verdicts,
+                "readback": {"entries": 1, "interfaces": [1]}}
+    ka, kb = f.key_of(r1), f.key_of(r2)
+    on = held({ka: ["enforced", "acl"], kb: ["refused", "no such"]})
+    check("confirmations and outcomes: enforced only when it was read back",
+          f.confirmations(on) == {"acl": True, "redirect": False, "police": False}
+          and f.outcomes(on) == {ka: ("enforced", ""), kb: ("refused", "no such")}
+          and f.outcomes(held({ka: ["enforced", "acl"]}, False)) == {}
+          and f.outcomes(held({ka: ["enforced", "police"]})) == {}
+          and f.outcomes(held({ka: ["ignored", "x"]})) == {})
+    got = f.changes({}, on)
+    check("a rule enforced and one refused are an event each, with the peer",
+          [(g[0], g[1], g[3]) for g in got]
+          == [("notice", "10.0.0.2", ""), ("warning", "10.0.0.2", "no such")]
+          and got[0][2].startswith("FlowSpec rule from 10.0.0.2 enforced: ipv4 ")
+          and got[0][2].endswith(", drop") and got[1][2].endswith(": no such"),
+          str(got))
+    check("nothing changed, nothing said", f.changes(on, on) == [])
+    got = f.changes(on, held({}))
+    check("a rule gone is said, a refused one that went is not",
+          len(got) == 1 and "removed from the dataplane" in got[0][2]
+          and got[0][0] == "notice", str(got))
+    got = f.changes(on, held({ka: ["enforced", "acl"]}, False))
+    check("a rule the dataplane stopped confirming is a warning, not a removal",
+          len(got) == 1 and got[0][0] == "warning"
+          and "not confirmed" in got[0][2], str(got))
+    many = [f.key_of(mkdrop(to=f"10.50.{i}.0/24")) for i in range(11)]
+    got = f.changes({}, held({k: ["enforced", "acl"] for k in many}))
+    check("a peer's many rules are one event",
+          [g[2] for g in got] == ["11 FlowSpec rules from 10.0.0.2 enforced"], str(got))
+    import events
+    check("and the record takes each of them", all(
+        events.event_error(events.make_event("routing", s, t, kind="flowspec",
+                                             subject=p, reason=y)) is None
+        for s, p, t, y in got + f.changes({}, on)))
+
     print("the state laid over the rules")
     rules5 = [dict(r1), dict(r5), dict(r4)]
     for r in rules5:
@@ -386,7 +437,7 @@ def main():
     check("a statement for each part", f.stage(held, ["flowspec", "interface", "vppwan0"]) is None
           and f.stage(held, ["flowspec", "peer", "10.0.0.2"]) is None
           and f.stage(held, ["flowspec", "maximum-rules", "50"]) is None
-          and held == {"interfaces": ["vppwan0"], "peers": ["10.0.0.2"], "novalidate": [], "maximum": 50}, str(held))
+          and held == {"interfaces": ["vppwan0"], "peers": ["10.0.0.2"], "novalidate": [], "maximum": 50, "limits": {}}, str(held))
     check("refusals say what they wanted",
           "peer <address>" in f.stage(held, ["flowspec", "peer", "x"])
           and "maximum-rules" in f.stage(held, ["flowspec", "maximum-rules", "0"])
@@ -413,6 +464,26 @@ def main():
           "validated already" in f._stage_validation(v, "10.0.0.9", [], True)
           and "address" in f._stage_validation(v, "x", ["off"], False)
           and "validation off" in f._stage_validation(v, "10.0.0.9", ["on"], False))
+    check("peer <a> maximum-rules <n> accepts the peer and says so",
+          f.stage(v, "flowspec peer 10.0.0.8 maximum-rules 20".split()) is None
+          and v["limits"] == {"10.0.0.8": 20} and "10.0.0.8" in v["peers"]
+          and f.lines(v) == ["flowspec peer 10.0.0.8", "flowspec peer 10.0.0.9",
+                             "flowspec peer 10.0.0.8 maximum-rules 20"], str(v))
+    again = f.empty_conf()
+    check("and what lines() writes is read back as the same model",
+          [f.stage(again, x.split()) for x in f.lines(v)] == [None] * 3
+          and again["limits"] == v["limits"] and set(again["peers"]) == set(v["peers"]))
+    check("its no takes the limit and keeps the peer",
+          f.stage(v, "no flowspec peer 10.0.0.8 maximum-rules".split()) is None
+          and v["limits"] == {} and "10.0.0.8" in v["peers"])
+    check("_stage_limit: refusals",
+          "no limit of its own" in f._stage_limit(v, "10.0.0.8", [], True)
+          and "address" in f._stage_limit(v, "x", ["5"], False)
+          and all("<1-10000>" in f._stage_limit(v, "10.0.0.8", a, False)
+                  for a in ([], ["0"], ["10001"], ["x"], ["5", "6"])))
+    f.stage(v, "flowspec peer 10.0.0.8 maximum-rules 20".split())
+    f.stage(v, "no flowspec peer 10.0.0.8".split())
+    check("no peer takes its limit with it", v["limits"] == {}, str(v))
     f.stage(v, "flowspec peer 10.0.0.9 validation off".split())
     f.stage(v, "no flowspec peer 10.0.0.9".split())
     check("no peer takes its validation with it", f.is_empty(v), str(v))
@@ -426,6 +497,20 @@ def main():
           == ["flowspec interface a", "flowspec interface b",
               "flowspec peer 10.0.0.3", "flowspec maximum-rules 7"]
           and f.lines(f.empty_conf()) == [])
+    x = dict(f.empty_conf(), interfaces=["a"], peers=["10.0.0.2"])
+    y = dict(x, interfaces=["b"])
+    check("pair_findings: two boxes alike but for the interface's name",
+          f.pair_findings(x, y) == [] == f.pair_findings(f.empty_conf(), f.empty_conf()))
+    got = f.pair_findings(x, f.empty_conf())
+    check("pair_findings: one that enforces and one that does not",
+          len(got) == 2 and "on none" in got[0]
+          and "10.0.0.2 is accepted on this box and not on the peer" in got[1], str(got))
+    got = f.pair_findings(x, dict(x, novalidate=["10.0.0.2"], maximum=5,
+                                  limits={"10.0.0.2": 9}))
+    check("pair_findings: validation, a peer's limit and the box's",
+          len(got) == 3 and "validated on one" in got[0]
+          and "any number of rules on this box and 9" in got[1]
+          and "1000 rules on this box and 5" in got[2], str(got))
     import tempfile
     d = tempfile.mkdtemp()
     path = os.path.join(d, "sub", "flowspec.json")
@@ -435,6 +520,9 @@ def main():
                novalidate=["10.0.0.9"])
     f.write_conf(off, path)
     check("validation off is in the file and read back", f.read_conf(path) == off)
+    lim = dict(off, limits={"10.0.0.9": 4})
+    f.write_conf(lim, path)
+    check("a peer's limit is in the file and read back", f.read_conf(path) == lim)
     check("an empty model removes the file", f.write_conf(f.empty_conf(), path) ==
           (True, "not configured") and not os.path.exists(path))
     check("a file that is not the shape is no configuration",
@@ -472,10 +560,22 @@ def main():
         ws = shell({})
         check("watch_flowspec: nothing configured and held is no work",
               ws.watch_flowspec({}) == {})
+        real = prismash.vppapi.client
+        import types
+        mute = types.SimpleNamespace(binary=lambda: "no socket", close=lambda: None)
+        prismash.vppapi.client = lambda: mute
+        was = {"wanted": 1, "applied": True, "police": {"names": ["fs1-0"], "applied": True}}
+        got = ws.watch_flowspec(was)
+        check("watch_flowspec: no socket, no pass, nothing called enforced (#751)",
+              not got["applied"] and "no socket" in got["error"]
+              and got["police"] == {"names": ["fs1-0"], "applied": False,
+                                    "error": got["error"]}
+              and "classify" not in got and f.unreached(got, got["error"]) == got
+              and was["applied"], str(got))
+        mute.binary = lambda: ""
         got = ws.watch_flowspec({"wanted": 1})
         check("watch_flowspec: bgpd silent keeps what is held and says why",
               got["wanted"] == 1 and got["error"] == "bgpd does not answer", str(got))
-        real = prismash.vppapi.client
         prismash.vppapi.client = lambda: 1 / 0
         try:
             said(lambda: ws.watch_flowspec({"wanted": 1}))

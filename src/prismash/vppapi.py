@@ -126,6 +126,17 @@ RETVAL_NAMES = {
 }
 
 
+def as_json(args, **kw):
+    """
+    `args` as the JSON vat2 reads, a byte array written the way it takes one,
+    "0x" and hex. The binary API takes the bytes themselves, so a caller that
+    was only ever run over it raised TypeError here instead: in the seconds
+    after VPP restarts, before its socket answers, which left the FlowSpec
+    pass half done and its policers unrecorded (0.162.7 to 0.162.11).
+    """
+    return json.dumps(args, default=lambda b: "0x" + bytes(b).hex(), **kw)
+
+
 def is_question(message):
     """
     Does `message` only ask? VPP's convention names the ones that answer
@@ -503,7 +514,7 @@ class Vat2:
         """
         if self._dumps is not None:
             if is_question(message):
-                key = ("call", message, json.dumps(args, sort_keys=True))
+                key = ("call", message, as_json(args, sort_keys=True))
                 if key not in self._dumps:
                     r = self._call(message, args, timeout)
                     if r.state != OK:
@@ -529,7 +540,7 @@ class Vat2:
             args = dict(args, audit_user=name, audit_uid=uid)
 
         rc, out, err = self._run(
-            [self.vat2, message, json.dumps(args)], timeout=timeout)
+            [self.vat2, message, as_json(args)], timeout=timeout)
 
         if rc == 127:
             return Reply(NO_CLIENT, reason=err.strip() or "vat2 not found")
@@ -584,7 +595,7 @@ class Vat2:
         An empty dump is a legitimate answer and comes back as an empty list,
         which is not the same as a failure and must not be reported as one.
         """
-        key = (message, json.dumps(args, sort_keys=True))
+        key = (message, as_json(args, sort_keys=True))
         if self._dumps is not None and key in self._dumps:
             return self._dumps[key]
         r = self._dump(message, args, timeout)
@@ -596,7 +607,7 @@ class Vat2:
     def _dump(self, message, args, timeout):
         """dump() without the cache: one vat2, its rows or why not."""
         rc, out, err = self._run(
-            [self.vat2, message, json.dumps(args)], timeout=timeout)
+            [self.vat2, message, as_json(args)], timeout=timeout)
 
         if rc == 127:
             return Reply(NO_CLIENT, reason=err.strip() or "vat2 not found")
@@ -947,6 +958,15 @@ class Papi(Vat2):
                         f"no reply from the dataplane: {str(e)[:100] or name}")), None
         return Reply(NOT_RUNNING, reason="no reply from the dataplane"), None
 
+    def binary(self):
+        """
+        "" while messages go over the binary API, or why they would go by
+        vat2 instead: for a caller that must not (flowspec: vat2 crashes on
+        acl_add_replace, measured, and half a pass is worse than none).
+        """
+        return "" if self._connect() is not None else \
+            (self.why_vat2 or "no connection")
+
     def _defined(self, message):
         """
         Is `message` in the API definitions this connection loaded? When it
@@ -1103,6 +1123,9 @@ VTY_MESSAGES = frozenset({
     # (name and config, answered with its index), read back and deleted, and the
     # policer classifier puts a table on an interface.
     "policer_add", "policer_del", "policer_dump",
+    # ...and what an interrupted pass left behind, found and taken out: a
+    # policer by its index, and the classifier's tables with their chains.
+    "policer_dump_v2", "classify_table_ids", "classify_table_info",
     "policer_classify_set_interface",
     "acl_stats_intf_counters_enable",
     # A WAN that dials by PPPoE (#643): the session's interface, the session
