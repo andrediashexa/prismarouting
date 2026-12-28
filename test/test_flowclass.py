@@ -221,8 +221,11 @@ def main():
     check("overlay: pending when it did not", out["state"] == "pending")
 
     print()
-    print("FAILED: " + ", ".join(FAILED) if FAILED else "all passed")
-    return 1 if FAILED else 0
+    if FAILED:
+        print(f"{len(FAILED)} FAILED")
+        return 1
+    print("ALL TESTS PASSED")
+    return 0
 
 
 if __name__ == "__main__":
