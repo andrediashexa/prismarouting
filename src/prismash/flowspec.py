@@ -43,6 +43,9 @@ DATAPLANE_SAYS = ("to", "from", "proto", "port", "dstp", "srcp", "type",
 #: the worker load (stage 4 measures the ceiling; until then it is a guess
 #: that is written as one).
 RULES_MAX = 10000
+#: The largest rate a rule may ask for, bytes per second: 100 Gbit/s. A policer's
+#: rate is a u32 of kbit/s, so anything above 4.29 Tbit/s would wrap.
+RATE_MAX = 12_500_000_000
 RULES_DEFAULT = 1000
 
 ACTIONS = ("drop", "rate", "mark", "redirect-vrf", "terminal", "sample")
@@ -238,22 +241,54 @@ def translate(comps, acts, family):
     return out, []
 
 
+def _police_action(acts):
+    """
+    (kind, value, why): the one rate or marking a rule asks for. A rule with
+    both, or with a redirect or a sample beside it, is not one policer and is
+    refused by name (kind None). `value` is bytes per second or a DSCP.
+    """
+    pol = [(n, v) for n, v in acts if n in ("rate", "mark")]
+    rest = [n for n, _ in actions_needed(acts) if n not in ("rate", "mark")]
+    if rest:
+        return None, None, rest[0]
+    if len(pol) != 1 or [a for a in acts if a[0] == "drop"]:
+        return None, None, "more than one of drop, rate and marking"
+    kind, val = pol[0]
+    if not val.isdecimal():
+        return None, None, f"{kind} {val}"
+    n = int(val)
+    if kind == "mark" and n > 63:
+        return None, None, f"marking {n}: a DSCP is 0 to 63"
+    if kind == "rate" and not 1 <= n <= RATE_MAX:
+        return None, None, f"rate {n} B/s: 1 to {RATE_MAX}"
+    return kind, n, ""
+
+
 def route(comps, acts, family):
     """
     (engine, payload, gaps): how a rule is enforced. `acl` with its entries
     when the ACL plugin can say it all; otherwise `classify` with its
     (mask, value) sessions when the input classifier can (packet length, DSCP,
-    fragment, any range) and the action is a drop; otherwise (None, None, the
-    reasons the ACL plugin gave).
+    fragment, any range) and the action is a drop; otherwise `police` with
+    {kind, value, sessions} when the action is one rate or one marking, said by
+    the policer classifier; otherwise (None,
+    None, the reasons the ACL plugin gave).
     """
     entries, gaps = translate(comps, acts, family)
     if not gaps:
         return "acl", entries, []
+    import flowclass
     if [a for a in acts if a[0] == "drop"] and not actions_needed(acts):
-        import flowclass
         sess, why = flowclass.sessions(comps, family)
         if not why:
             return "classify", sess, []
+        return None, None, gaps
+    kind, value, why = _police_action(acts)
+    if kind:
+        sess, swhy = flowclass.sessions(comps, family)
+        if not swhy:
+            return "police", {"kind": kind, "value": value, "sessions": sess}, []
+        return None, None, swhy
     return None, None, gaps
 
 
@@ -381,21 +416,42 @@ def key_of(rule):
            f"{action_text(rule['actions'])}"
 
 
+def _own_inside(comps, mine):
+    """
+    (exact, inside): of this box's IPv4 addresses, the one a rule's destination
+    IS (a /32 equal to it) or None, and the ones the destination prefix merely
+    CONTAINS. A rule with no destination contains every one.
+    """
+    dst = _prefix(comps["to"], False) if "to" in comps else "0.0.0.0/0"
+    if dst is None:
+        return None, []
+    net = ipaddress.ip_network(dst)
+    v4 = [a for a in mine if a.version == 4]
+    exact = next((a for a in v4 if net.prefixlen == 32
+                  and a == net.network_address), None)
+    return exact, [a for a in v4 if a in net]
+
+
 def plan(found, conf, local=()):
     """
-    (entries, verdicts, sessions): the ACL's deny entries and the classifier's
-    (mask, value) sessions of every rule that is enforced, and for each rule
-    key (key_of) a pair (verdict, why): `enforced` with its engine (`acl` or
-    `classify`), `refused` with the reason, or `ignored` for a peer the
-    operator did not accept.
+    (entries, verdicts, sessions, police): the ACL's deny entries; the input
+    classifier's sessions (an exempt session per address of this box inside an
+    attacked prefix first, then the drops); the policer rules; and for each rule
+    key (key_of) a pair (verdict, why): `enforced` with its engine (`acl`,
+    `classify` or `police`), `refused` with the reason, or `ignored` for a peer
+    the operator did not accept.
     `local` is the addresses of this box: a rule whose destination IS one is
-    refused (a drop of the box's own address cuts off the peer that sent it,
-    and the management with it), and a rule whose prefix merely CONTAINS one
-    is enforced with that address let through before any drop.
+    refused whichever engine would carry it (a drop or a rate limit of the box's
+    own address cuts off the peer that sent it, and the management with it), and
+    a rule whose prefix merely CONTAINS one is enforced with that address let
+    through, or left unmetered, before the rule.
+    A `police` item is {key, kind, value, sessions}.
     """
-    entries, verdicts, seen, sessions = [], {}, set(), []
+    import flowclass
+    entries, verdicts, seen, sessions, police = [], {}, set(), [], []
     mine = [ipaddress.ip_address(a) for a in local]
     taken = 0
+    drops, exempt_cls, exempt_pol = [], set(), set()
     for r in found:
         k = key_of(r)
         if r["peer"] not in conf["peers"]:
@@ -408,10 +464,21 @@ def plan(found, conf, local=()):
             verdicts[k] = ("refused", f"more than {conf['maximum']} rules")
             continue
         engine, got, _ = route(r["components"], r["actions"], r["family"])
-        if engine == "classify":
+        if engine in ("classify", "police"):
+            exact, inside = _own_inside(r["components"], mine)
+            if exact:
+                verdicts[k] = ("refused", f"its destination is this box's own "
+                               f"address {exact}")
+                continue
             taken += 1
-            verdicts[k] = ("enforced", "classify")
-            sessions += [x for x in got if x not in sessions]
+            verdicts[k] = ("enforced", engine)
+            if engine == "classify":
+                drops += [x for x in got if x not in drops]
+                exempt_cls.update(str(a) for a in inside)
+            else:
+                police.append({"key": k, "kind": got["kind"],
+                               "value": got["value"], "sessions": got["sessions"]})
+                exempt_pol.update(str(a) for a in inside)
             continue
         own = None
         for e in got:
@@ -446,7 +513,12 @@ def plan(found, conf, local=()):
                            "sport": (0, 65535), "dport": (0, 65535),
                            "tcp_flags": (0, 0)})
     entries = exempt + entries
-    return entries, verdicts, sessions
+    permits = [flowclass.item(m, v, flowclass.PERMIT)
+               for m, v in flowclass.exempt(sorted(exempt_cls))]
+    sessions = permits + drops
+    for pol in police:
+        pol["exempt"] = sorted(exempt_pol)
+    return entries, verdicts, sessions, police
 
 
 def _api_prefix(text):
@@ -742,7 +814,7 @@ def tick(api, found, conf, local, last):
         return dict(last, error=("bgpd does not answer" if found is None
                                  else "this box's addresses could not be read"),
                     unchanged=True)
-    entries, verdicts, sessions = plan(found, conf, local)
+    entries, verdicts, sessions, police = plan(found, conf, local)
     sig = signature(entries, conf["interfaces"])
     back = read_back(api)
     want = {api.interface_index(i) for i in conf["interfaces"]} - {None}
@@ -756,7 +828,8 @@ def tick(api, found, conf, local, last):
     return {"signature": sig, "applied": not err, "error": err,
             "verdicts": {k: list(v) for k, v in verdicts.items()},
             "readback": back, "wanted": len(entries),
-            "classify": classify_tick(api, sessions, conf, last.get("classify") or {})}
+            "classify": classify_tick(api, sessions, conf, last.get("classify") or {}),
+            "police": police_tick(api, police, conf, last.get("police") or {})}
 
 
 def classify_tick(api, sessions, conf, last):
@@ -797,6 +870,145 @@ def classify_tick(api, sessions, conf, last):
             "applied": not err, "error": err}
 
 
+def police_config(kind, value):
+    """
+    The policer a rate or a marking is, as the binary API's `policer_config`:
+    1R2C, rate in kbit/s. A `rate` (bytes per second) conforms to a transmit and
+    exceeds to a drop, with a burst of a tenth of a second at that rate and
+    never under 3000 bytes (two full frames; measured: a 1000-byte burst at
+    8 kbit/s passed 2 of 5 datagrams of 400 bytes). A `mark` (a DSCP) transmits
+    everything marked: the rate is set at 40 Gbit/s and the exceed action marks
+    too, so a rule never turns into a rate limit by accident. Any other kind is
+    the unmetered policer an own address of this box is sent to: it transmits
+    and marks nothing.
+    """
+    tx = {"type": "SSE2_QOS_ACTION_API_TRANSMIT", "dscp": 0}
+    drop = {"type": "SSE2_QOS_ACTION_API_DROP", "dscp": 0}
+    if kind == "rate":
+        cir = max(1, -(-int(value) * 8 // 1000))
+        cb, conform, exceed = max(3000, int(value) // 10), tx, drop
+    elif kind == "mark":
+        mark = {"type": "SSE2_QOS_ACTION_API_MARK_AND_TRANSMIT", "dscp": int(value)}
+        cir, cb, conform, exceed = 40_000_000, 1 << 20, mark, mark
+    else:
+        cir, cb, conform, exceed = 40_000_000, 1 << 20, tx, tx
+    return {"cir": cir, "eir": 0, "cb": cb, "eb": 0,
+            "rate_type": "SSE2_QOS_RATE_API_KBPS",
+            "round_type": "SSE2_QOS_ROUND_API_TO_CLOSEST",
+            "type": "SSE2_QOS_POLICER_TYPE_API_1R2C", "color_aware": False,
+            "conform_action": conform, "exceed_action": exceed,
+            "violate_action": drop}
+
+
+def _policers_del(api, indexes):
+    """Delete policers by index; the ones that would not go."""
+    return [i for i in indexes
+            if not api.call("policer_del", {"policer_index": i}).ok]
+
+
+def police_tick(api, police, conf, last):
+    """
+    The policer half of a tick: one policer per rate or marking rule, a
+    classifier chain whose sessions name them (the session's hit_next_index is
+    the policer's index), the chain on each listed interface through the policer
+    classifier, and an unmetered policer first for this box's own addresses
+    inside an attacked prefix. Built beside the old and swapped in; the old
+    chain and its policers go after. State, like the others: what was meant,
+    what the dataplane reads back, and why not:
+
+        {"signature", "head", "tables", "interfaces", "policers" [index],
+         "names" [name], "gen", "wanted" (sessions), "wanted_policers",
+         "readback", "readback_policers", "applied", "error"}
+
+    A policer is read back BY NAME: policer_details carries no index.
+    """
+    import flowclass
+    idx = sorted({api.interface_index(i) for i in conf["interfaces"]} - {None})
+    sig = signature([[p["key"], p["kind"], p["value"], p["sessions"], p["exempt"]]
+                     for p in police], conf["interfaces"])
+    head, tables = last.get("head"), last.get("tables") or []
+    held = last.get("policers") or []
+    held_names = last.get("names") or []
+    want = sum(len(p["sessions"]) for p in police) \
+        + (len(police[0]["exempt"]) if police else 0)
+    if not police and not tables and not held and not head:
+        # Nothing wanted and nothing held: no message at all, every tick.
+        return dict(last, signature=sig, head=None, tables=[], policers=[],
+                    names=[], interfaces=idx, wanted=0, wanted_policers=0,
+                    readback=0, readback_policers=0, applied=True, error="")
+    if sig == last.get("signature") and last.get("applied") and tables \
+            and flowclass.count(api, tables) == want \
+            and policers_held(api, held_names) == len(held_names) \
+            and idx == last.get("interfaces"):
+        return dict(last, readback=want, readback_policers=len(held_names))
+    gen = int(last.get("gen") or 0)
+    made, err = [], ""
+    new_head, new_tables = None, []
+    if police and idx:
+        gen += 1
+        names = []
+        for n, p in enumerate(police):
+            names.append((f"fs{gen}-{n}", police_config(p["kind"], p["value"]), p))
+        names.append((f"fs{gen}-x", police_config("unmetered", 0), None))
+        for name, cfg, _ in names:
+            r = api.call("policer_add", {"name": name, "infos": cfg})
+            if not r.ok:
+                err = f"a policer was refused: {r.reason}"
+                break
+            made.append(r.fields.get("policer_index"))
+        if not err:
+            unmetered = made[-1]
+            items = [flowclass.item(m, v, unmetered)
+                     for m, v in flowclass.exempt(police[0]["exempt"])]
+            for (name, cfg, p), pidx in zip(names, made):
+                if p is not None:
+                    items += [flowclass.item(m, v, pidx)
+                              for m, v in p["sessions"]]
+            new_head, new_tables, err = flowclass.build(api, items)
+        if not err:
+            ok, err = flowclass.attach(api, idx, new_head, head,
+                                       flowclass.POLICER)
+        if err:
+            flowclass.release(api, new_head)
+            _policers_del(api, made)
+            return {"signature": sig, "head": head, "tables": tables,
+                    "interfaces": last.get("interfaces") or [], "policers": held,
+                    "names": held_names, "gen": gen, "wanted": want,
+                    "wanted_policers": len(police) + 1, "readback": 0,
+                    "readback_policers": policers_held(api, held_names),
+                    "applied": False, "error": err}
+        for sw in set(last.get("interfaces") or []) - set(idx):
+            api.call(flowclass.POLICER, {
+                "sw_if_index": sw, "is_add": False,
+                "ip4_table_index": head if head is not None else flowclass.NOT_SET,
+                "ip6_table_index": flowclass.NOT_SET,
+                "l2_table_index": flowclass.NOT_SET})
+        _policers_del(api, held)
+        head, tables, held = new_head, new_tables, made
+        held_names = [n for n, _, _ in names]
+    else:
+        flowclass.detach(api, last.get("interfaces") or [], head, flowclass.POLICER)
+        _policers_del(api, held)
+        head, tables, held, held_names = None, [], [], []
+    return {"signature": sig, "head": head, "tables": tables, "interfaces": idx,
+            "policers": held, "names": held_names, "gen": gen,
+            "wanted": want if held else 0, "wanted_policers": len(held),
+            "readback": flowclass.count(api, tables) if tables else 0,
+            "readback_policers": policers_held(api, held_names),
+            "applied": True, "error": ""}
+
+
+def policers_held(api, names):
+    """How many of the policers called `names` the dataplane still holds, read back."""
+    if not names:
+        return 0
+    r = api.dump("policer_dump", {"match_name_valid": False, "match_name": ""})
+    if not r.ok:
+        return 0
+    have = {str(row.get("name", "")).rstrip("\x00") for row in (r.fields or {}).get("rows", [])}
+    return len([n for n in names if n in have])
+
+
 def overlay(found, state, conf):
     """
     `found` with the state the enforcer wrote laid over it: `enforced` only
@@ -809,12 +1021,17 @@ def overlay(found, state, conf):
     verdicts = state.get("verdicts") or {}
     back = state.get("readback") or {}
     cls = state.get("classify") or {}
+    pol = state.get("police") or {}
     confirmed = {
         "acl": bool(state.get("applied") and back.get("entries") == state.get("wanted")
                     and back.get("interfaces")),
         "classify": bool(cls.get("applied") and cls.get("readback") == cls.get("wanted")
-                         and cls.get("interfaces"))}
-    errors = {"acl": state.get("error"), "classify": cls.get("error")}
+                         and cls.get("interfaces")),
+        "police": bool(pol.get("applied") and pol.get("readback") == pol.get("wanted")
+                       and pol.get("readback_policers") == pol.get("wanted_policers")
+                       and pol.get("interfaces"))}
+    errors = {"acl": state.get("error"), "classify": cls.get("error"),
+              "police": pol.get("error")}
     for r in found:
         v = verdicts.get(key_of(r))
         if not v or conf_empty(conf):

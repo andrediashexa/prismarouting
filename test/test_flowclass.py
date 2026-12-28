@@ -15,6 +15,7 @@ mutation:
   * a rule too wide for SESSIONS_MAX is refused by name, not approximated;
   * a rule the ACL plugin can say stays on the ACL plugin.
 """
+import ipaddress
 import os
 import sys
 
@@ -45,11 +46,15 @@ class FakeApi:
     def __init__(self, refuse=None):
         self.tables, self.next, self.refuse = {}, 0, refuse
         self.attached, self.ifaces = {}, {"host-b-s": 1}
+        self.policers, self.pnext, self.pattached = {}, 0, {}
 
     def interface_index(self, name):
         return self.ifaces.get(name)
 
     def dump(self, message, args):
+        if message == "policer_dump":
+            return Reply(fields={"rows": [{"name": n + "\x00\x00"}
+                                          for n in self.policers.values()]})
         t = self.tables.get(args["table_id"])
         return Reply(fields={"rows": [{"hit_next_index": 0}] * len(t["sessions"])}) \
             if t else Reply(False, reason="no table")
@@ -73,6 +78,19 @@ class FakeApi:
             if args["match_len"] != need:
                 return Reply(False, reason="invalid value")
             t["sessions"].append(args["match"])
+            return Reply()
+        if message == "policer_add":
+            self.pnext += 1
+            self.policers[self.pnext] = args["name"]
+            return Reply(fields={"policer_index": self.pnext})
+        if message == "policer_del":
+            return Reply() if self.policers.pop(args["policer_index"], None) \
+                else Reply(False, reason="no policer")
+        if message == "policer_classify_set_interface":
+            if args["is_add"]:
+                self.pattached[args["sw_if_index"]] = args["ip4_table_index"]
+            else:
+                self.pattached.pop(args["sw_if_index"], None)
             return Reply()
         if message == "input_acl_set_interface":
             if args["is_add"]:
@@ -182,7 +200,7 @@ def main():
     check("what the ACL plugin says stays on it", eng == "acl")
     eng, pay, gaps = f.route({"to": "10.20.0.0/24", "dscp": "= 46 "},
                              [("rate", "9600")], "ipv4")
-    check("a rate is neither", eng is None and gaps)
+    check("a rate is the policer's, not the drop classifier's", eng == "police" and not gaps)
     eng, pay, gaps = f.route({"to": "10.20.0.0/24", "flwlbl": "= 1"}, drop, "ipv4")
     check("a field neither can say is refused with the reasons", eng is None and gaps)
     check("dataplane() says enforceable for a classifier rule",
@@ -219,6 +237,102 @@ def main():
     st["classify"] = dict(healed, readback=0)
     out = f.overlay([dict(rule)], st, conf)[0]
     check("overlay: pending when it did not", out["state"] == "pending")
+
+    print("the policer half")
+    check("offsets: every field sits at its base plus its place",
+          c.offsets(0)["dst"] == 16 and c.offsets(14)["dst"] == 30
+          and c.offsets(14)["tos"] == 15 and c.offsets(0)["l4"] == 20)
+    ex = c.exempt(["10.20.0.1"])
+    check("exempt: one session per address, the destination and nothing else",
+          len(ex) == 1 and at(ex[0][0], 30, 4) == 0xFFFFFFFF
+          and at(ex[0][1], 30, 4) == 0x0A140001
+          and not any(bytes.fromhex(ex[0][0])[:30]), str(ex))
+    check("exempt: a base moves the field",
+          at(c.exempt(["10.20.0.1"], 0)[0][0], 16, 4) == 0xFFFFFFFF)
+    check("item: a drop by default, the policer when given",
+          c.item("m", "v") == ("m", "v", c.DROP, c.NOT_SET)
+          and c.item("m", "v", 7)[2] == 7)
+    api = FakeApi()
+    head, tables, why = c.build(api, [c.item(ex[0][0], ex[0][1], c.PERMIT)])
+    ok, why = c.attach(api, [1], head, None, c.POLICER)
+    check("attach: the policer classifier carries it, the input ACL does not",
+          ok and api.pattached == {1: head} and api.attached == {}, why)
+
+    print("what a rate or a marking is")
+    k, v, why = f._police_action([("rate", "1000")])
+    check("_police_action: a rate", (k, v, why) == ("rate", 1000, ""), why)
+    check("_police_action: a marking",
+          f._police_action([("mark", "46")]) == ("mark", 46, ""))
+    check("_police_action: a DSCP over 63 is refused",
+          f._police_action([("mark", "64")])[0] is None)
+    check("_police_action: a rate of zero or past the maximum is refused",
+          f._police_action([("rate", "0")])[0] is None
+          and f._police_action([("rate", str(f.RATE_MAX + 1))])[0] is None)
+    check("_police_action: drop beside a rate is not one policer",
+          f._police_action([("drop", ""), ("rate", "10")])[0] is None)
+    check("_police_action: a redirect beside a rate is refused, with a reason",
+          f._police_action([("other", "FS:redirect IP 1"), ("rate", "10")])[::2]
+          == (None, "other"))
+    check("_police_action: nothing metered is refused",
+          f._police_action([("sample", "")])[0] is None)
+    cfg = f.police_config("rate", 1000)
+    check("police_config: 1000 B/s is 8 kbit/s, a burst of 3000 bytes, an exceed that drops",
+          cfg["cir"] == 8 and cfg["cb"] == 3000
+          and cfg["exceed_action"]["type"] == "SSE2_QOS_ACTION_API_DROP"
+          and cfg["conform_action"]["type"] == "SSE2_QOS_ACTION_API_TRANSMIT", str(cfg))
+    check("police_config: a big rate keeps a tenth of a second of burst",
+          f.police_config("rate", 12_500_000)["cb"] == 1_250_000)
+    cfg = f.police_config("mark", 46)
+    check("police_config: a marking never limits (both actions mark)",
+          cfg["conform_action"]["dscp"] == 46 and cfg["exceed_action"]["dscp"] == 46
+          and cfg["cir"] == 40_000_000, str(cfg))
+    cfg = f.police_config("unmetered", 0)
+    check("police_config: the unmetered one transmits and marks nothing",
+          cfg["conform_action"]["type"] == cfg["exceed_action"]["type"]
+          == "SSE2_QOS_ACTION_API_TRANSMIT")
+    mine = [ipaddress.ip_address(a) for a in ("10.20.0.1", "10.0.0.1", "fd00::1")]
+    check("_own_inside: a /32 that IS an address",
+          f._own_inside({"to": "10.20.0.1/32"}, mine) == (mine[0], [mine[0]]))
+    check("_own_inside: a prefix that contains one",
+          f._own_inside({"to": "10.20.0.0/24"}, mine) == (None, [mine[0]]))
+    check("_own_inside: no destination contains every IPv4 address",
+          f._own_inside({}, mine)[1] == mine[:2])
+    check("_own_inside: a destination that is not an address contains none",
+          f._own_inside({"to": "10.99.0.0/24"}, mine) == (None, []))
+
+    print("the policer tick")
+    conf = {"interfaces": ["host-b-s"]}
+    rule = {"key": "k", "kind": "rate", "value": 1000,
+            "sessions": [(ex[0][0], ex[0][1])], "exempt": ["10.20.0.1"]}
+    api = FakeApi()
+    st = f.police_tick(api, [rule], conf, {})
+    check("police_tick: policers and a chain made, attached, read back",
+          st["applied"] and st["readback_policers"] == st["wanted_policers"]
+          and len(api.policers) == 2 and api.pattached.get(1) == st["head"], str(st))
+    n = len(api.policers)
+    st2 = f.police_tick(api, [rule], conf, st)
+    check("police_tick: unchanged writes nothing", st2["applied"]
+          and len(api.policers) == n and st2["head"] == st["head"])
+    st3 = f.police_tick(api, [], conf, st2)
+    check("police_tick: the rule withdrawn detaches and deletes it all",
+          api.pattached == {} and api.policers == {} and api.tables == {}, str(st3))
+    api2 = FakeApi()
+    api2.sent = 0
+    st4 = f.police_tick(api2, [], conf, {})
+    check("police_tick: nothing wanted, nothing held, no message",
+          st4["applied"] and not api2.policers and not api2.pattached)
+    st5 = f.police_tick(FakeApi(refuse="policer_add"), [rule], conf, {})
+    check("police_tick: a refused policer is said and not applied",
+          not st5["applied"] and "policer was refused" in st5["error"], str(st5))
+    api3 = FakeApi()
+    check("policers_held: only the ones the dataplane holds, by name",
+          f.policers_held(api3, []) == 0 and f.policers_held(api3, ["fs1-0"]) == 0)
+    api3.call("policer_add", {"name": "fs1-0"})
+    check("policers_held: counts the name read back",
+          f.policers_held(api3, ["fs1-0", "fs1-1"]) == 1)
+    left = f._policers_del(api3, [1, 99])
+    check("_policers_del: the ones that would not go are returned",
+          left == [99] and api3.policers == {})
 
     print()
     if FAILED:

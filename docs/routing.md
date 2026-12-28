@@ -1232,8 +1232,8 @@ prefix; protocol; source, destination or either port; ICMP type and code (the
 ACL's port fields); one TCP flag bit. A component with more than one operand is
 refused by name because FRR prints the RFC's AND and OR bits the same way
 (`= 53 , = 80` is an OR, `>= 1024 , <= 2000` an AND) and the box does not
-guess. Flow label, rate, marking and redirect are refused by name until the
-policer (stage 3b). A rule is never widened or narrowed to fit. A rule bgpd
+guess. Flow label and redirect are refused by name; a rate and a marking are
+the policer's (stage 3b, below). A rule is never widened or narrowed to fit. A rule bgpd
 itself cannot parse (an `!=` operand on a port, measured) makes FRR 10.7.1
 reset the peer's session with an UPDATE error; that is bgpd's, and cannot be
 avoided here.
@@ -1260,6 +1260,35 @@ offered yet). `show flowspec` says `enforced` for these only when the sessions
 were read back (`classify_session_dump`) on every listed interface. The lab
 (`lab/flowspec.sh`) drops a 1200-byte datagram, DSCP 46 and a fragmented
 datagram and passes the near misses (800 bytes, DSCP 40 and 0, unfragmented).
+
+**Rate and marking, by a policer (stage 3b).** A rule whose only action is one
+`rate` or one `mark` becomes a VPP policer (`policer_add`, 1R2C, in kbit/s) and
+a classifier chain whose sessions name it, attached with
+`policer_classify_set_interface`: a rate conforms to a transmit and exceeds to
+a drop, with a burst of a tenth of a second and never under 3000 bytes (a
+1000-byte burst at 8 kbit/s passed 2 of 5 datagrams of 400 bytes); a marking
+transmits everything and marks it, at 40 Gbit/s so that it can never become a
+limit by accident. Measured: in a table of the policer classifier the
+session's `hit_next_index` IS the policer's index (an earlier spike used
+policer 0, where that and an opaque index of 0 look the same), and the table
+reads from the start of the FRAME exactly as the input ACL's does. The
+first reading, from a CLI spike, had it reading from the IP header; a table
+built that way through the API never hit, every packet being a miss
+(`policer_index -1` in the trace of `ip4-policer-classify`). The policers are
+named `fs<generation>-<n>` and read back BY NAME, because `policer_details`
+carries no index; the new chain and its policers are in place before the old
+ones are deleted. A rule with `drop` beside a rate, or with a redirect or a
+sample, is not one policer and is refused by name; a rate is 1 byte per second
+to 12.5 GB/s and a DSCP 0 to 63.
+
+**This box's own addresses.** Until 0.162.6 a classifier rule had no protection
+for the box's own addresses: a rule whose destination was one of them dropped
+the box's BGP and management traffic, and a prefix that merely contained the
+gateway dropped it too. A rule whose destination IS an address of the box is
+now refused by name; an address merely inside the attacked prefix is let
+through first, by a PERMIT session at the head of the classifier chain or by an
+unmetered policer at the head of the policer chain. `lab/flowspec.sh` answers a
+1400-byte ping to the box's own address in a prefix that a length rule drops.
 
 #### RSVP-TE (#739)
 

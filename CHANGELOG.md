@@ -21,7 +21,9 @@ to drift from.
 
 **Renaming `## Unreleased` to a version MUST leave an empty `## Unreleased`
 above it.** Without one, a branch cut before the rename has nowhere to put its
-entry: git no longer finds that heading, anchors on the `### Fixed` of the
+entry: git no longer finds that heading, anchors on the `- **FlowSpec limits the rate and marks the DSCP** ([#730](https://github.com/andrediashexa/hexarouting/issues/730), stage 3b). A rule whose action is one `rate` or one `mark` becomes a VPP policer, found by an input classifier chain, over the binary API and with no barrier: a rate transmits what conforms and drops the excess (a burst of a tenth of a second, never under 3000 bytes); a marking rewrites the DSCP and limits nothing. The policers are read back by name before `show flowspec` says `enforced`. Measured on VPP 26.06: the policer classifier takes the policer's index in the session's `hit_next_index` and reads from the start of the frame, like the input ACL (a first reading, from the CLI, said the IP header, and a table built so never hit). `lab/flowspec.sh` proves it with traffic: 3 of 5 datagrams through a 1000 B/s limit, all 5 arriving with DSCP 46, a length rule dropping a ping of 1400 bytes in any protocol, and the near misses untouched. Flow label and redirect are still refused by name.
+
+### Fixed` of the
 
 * **The RFC timeout floors are written down three times and nothing compared
   them.** The X-macro in `src/plugins/bpa/bpa_pool.h` is what the dataplane
@@ -80,6 +82,8 @@ version has a chance of seeing it.
 - **FlowSpec drops by packet length, DSCP, fragment and ranges** ([#730](https://github.com/andrediashexa/hexarouting/issues/730), stage 3a). What the ACL plugin cannot say, VPP's input classifier does: a drop rule with a packet length, a DSCP, a fragment kind or a range of ports, lengths, ICMP types or codes becomes a chain of classifier tables on the same interfaces, built over the binary API (no barrier) and swapped in before the old chain goes. A range is a cover of aligned mask/value sessions; a rule needing more than 64 is refused by name, never approximated. `show flowspec` says `enforced` only for sessions the dataplane read back. IPv4 without VLAN tag or options only. `lab/flowspec.sh` proves it with traffic: a 1200-byte datagram, DSCP 46 and a fragmented datagram dropped, the near misses passed. Rate, marking, redirect and flow label are still refused by name (the policer, stage 3b).
 
 ### Fixed
+
+- **A classifier rule no longer drops the box's own addresses** ([#730](https://github.com/andrediashexa/hexarouting/issues/730)). Until 0.162.6 a FlowSpec rule the input classifier enforced (length, DSCP, fragment, ranges) had none of the protection the ACL rules had: a destination equal to an address of the box was accepted and dropped the box's own BGP and management traffic, and a prefix that merely contained the gateway dropped it too. A rule whose destination IS an address of the box is now refused by name, and an address inside the attacked prefix is let through first, by a PERMIT session at the head of the chain. The lab answers a 1400-byte ping to the box's own address inside a prefix a length rule drops.
 
 ## 0.162.5 - BGP FlowSpec stage 2: the dataplane drops what accepted peers announce
 

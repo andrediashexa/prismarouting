@@ -22,10 +22,27 @@ A rule is a product: every alternative of every component, so a port that is
 A VLAN tag moves the IP header four bytes further and nothing here knows it:
 an interface with one is not classified (the caller refuses it).
 """
+import ipaddress
+
 from flowspec import span, term, _prefix
 
-OFFSET = {"tos": 15, "len": 16, "frag": 20, "proto": 23, "src": 26, "dst": 30,
-          "l4": 34, "tcpflags": 47}
+#: Where the bytes a classifier table matches on start: the Ethernet header,
+#: for the input ACL classifier AND for the policer classifier alike, so an IPv4
+#: field is 14 plus its place in the header. (A first reading, from a CLI spike,
+#: had the policer classifier reading from the IP header; a table built that way
+#: through the API never hit: every packet was a miss, and the packet trace of
+#: ip4-policer-classify showed policer_index -1.)
+FRAME = 14
+
+
+def offsets(base):
+    """The field offsets for a classifier that reads from `base`."""
+    return {"tos": base + 1, "len": base + 2, "frag": base + 6,
+            "proto": base + 9, "src": base + 12, "dst": base + 16,
+            "l4": base + 20, "tcpflags": base + 33}
+
+
+OFFSET = offsets(FRAME)
 VECTOR = 16
 FRAME_BYTES = 48          # three vectors, up to and including the TCP flags
 SESSIONS_MAX = 64
@@ -55,18 +72,18 @@ def _put(buf_m, buf_v, offset, nbytes, value, mask):
         buf_v[offset + i] |= (value & mask) >> shift & 0xFF
 
 
-def alternatives(key, text, v6=False):
+def alternatives(key, text, v6=False, base=FRAME):
     """
     ([[(offset, nbytes, value, mask), ...], ...], why): the OR of the AND-groups
     one component says, or ([], the reason the classifier cannot say it).
     """
     if v6:
         return [], "IPv6 through the classifier is not offered yet"
+    OFFSET = offsets(base)
     if key in ("to", "from"):
         p = _prefix(text, False)
         if p is None:
             return [], "prefix"
-        import ipaddress
         net = ipaddress.ip_network(p)
         mask = (0xFFFFFFFF << (32 - net.prefixlen)) & 0xFFFFFFFF
         return [[(OFFSET["dst" if key == "to" else "src"], 4,
@@ -124,14 +141,14 @@ def alternatives(key, text, v6=False):
     return [], f"{key} is not a classifier field"
 
 
-def sessions(comps, family):
+def sessions(comps, family, base=FRAME):
     """
     ([(mask hex, value hex)], gaps): every (mask, value) pair of the 48-byte
     window that says the rule, or the reasons it cannot be said.
     """
     gaps, groups = [], []
     for key, text in comps.items():
-        alts, why = alternatives(key, text, family == "ipv6")
+        alts, why = alternatives(key, text, family == "ipv6", base)
         if why:
             gaps.append(f"{key}: {why}")
         else:
@@ -153,6 +170,22 @@ def sessions(comps, family):
             _put(m, v, offset, nbytes, value, mask)
         out.append((bytes(m).hex(), bytes(v).hex()))
     return out, []
+
+
+def exempt(addresses, base=FRAME):
+    """
+    [(mask hex, value hex)]: one session per address, matching that destination
+    and nothing else. Put FIRST in a chain with a permit (or an unmetered
+    policer) as its action, so an address of this box inside an attacked prefix
+    is never dropped or metered by a rule written for the prefix.
+    """
+    out = []
+    at = offsets(base)["dst"]
+    for a in addresses:
+        m, v = bytearray(FRAME_BYTES), bytearray(FRAME_BYTES)
+        _put(m, v, at, 4, int(ipaddress.IPv4Address(a)), 0xFFFFFFFF)
+        out.append((bytes(m).hex(), bytes(v).hex()))
+    return out
 
 
 def window(mask_hex):
@@ -183,24 +216,42 @@ def key_for(value_hex, skip, match):
 
 # ------------------------------------------------------------- the dataplane
 NOT_SET = 0xFFFFFFFF
-#: ip4-inacl's next for a hit: 0 is the drop (measured with `hit-next drop`).
+#: ip4-inacl's next for a hit: 0 is the deny (measured with `hit-next drop`),
+#: 1 the permit (in_out_acl.h). In a policer table the session's hit_next_index
+#: IS the policer's index (the spike used policer 0, where that and an opaque
+#: index of 0 look the same).
 DROP = 0
+PERMIT = 1
+
+#: The two classifiers, by what attaches a table to an interface.
+INPUT_ACL = "input_acl_set_interface"
+POLICER = "policer_classify_set_interface"
+
+
+def item(mask, value, hit_next=DROP, opaque=NOT_SET):
+    """A session to build: its mask and value, what a hit does, and its opaque index."""
+    return (mask, value, hit_next, opaque)
 
 
 def build(api, found):
     """
-    The chain of tables that holds `found` ([(mask hex, value hex)]): one table
-    per distinct mask, each missing into the next. (head table index, [indexes],
-    "") or (None, [], why). Built from the last to the first so each table
-    knows the one it misses into.
+    The chain of tables that holds `found`: one table per distinct mask, in the
+    order the masks first appear (the first is the head, so an exempt session
+    listed first is looked up first), each missing into the next. `found` is a
+    list of (mask hex, value hex) for a drop or of item() tuples.
+    (head table index, [indexes], "") or (None, [], why). Built from the last to
+    the first so each table knows the one it misses into.
     """
-    order = []
-    for mask, value in found:
-        if mask not in [m for m, _ in order]:
-            order.append((mask, []))
-        dict(order)[mask].append(value)
+    order, want = [], {}
+    for it in found:
+        mask, value = it[0], it[1]
+        hit, opq = (it[2], it[3]) if len(it) > 2 else (DROP, NOT_SET)
+        if mask not in want:
+            want[mask] = []
+            order.append(mask)
+        want[mask].append((value, hit, opq))
     tables, nxt, why = [], NOT_SET, ""
-    for mask, values in reversed(order):
+    for mask in reversed(order):
         skip, match, raw = window(mask)
         r = api.call("classify_add_del_table", {
             "is_add": True, "del_chain": False, "table_index": NOT_SET,
@@ -213,11 +264,11 @@ def build(api, found):
             break
         nxt = r.fields.get("new_table_index")
         tables.append(nxt)
-        for value in values:
+        for value, hit, opq in want[mask]:
             key = key_for(value, skip, match)
             r = api.call("classify_add_del_session", {
-                "is_add": True, "table_index": nxt, "hit_next_index": DROP,
-                "opaque_index": NOT_SET, "advance": 0, "action": 0,
+                "is_add": True, "table_index": nxt, "hit_next_index": hit,
+                "opaque_index": opq, "advance": 0, "action": 0,
                 "metadata": 0, "match_len": len(key), "match": key})
             if not r.ok:
                 why = f"a classifier session was refused: {r.reason}"
@@ -239,15 +290,16 @@ def release(api, head):
         "mask_len": 0, "mask": b""}).ok
 
 
-def attach(api, indexes, head, old_head=None):
+def attach(api, indexes, head, old_head=None, message=INPUT_ACL):
     """
-    `head` as the input classifier of each interface (sw_if_index list), then
-    the previous chain deleted: the new chain is in place before the old one
-    goes, so a rule that did not change is never unenforced between the two.
+    `head` as the classifier of each interface (sw_if_index list), then the
+    previous chain deleted: the new chain is in place before the old one goes,
+    so a rule that did not change is never unenforced between the two.
+    `message` says which classifier: INPUT_ACL or POLICER.
     (True, "") or (False, why).
     """
     for sw in indexes:
-        r = api.call("input_acl_set_interface", {
+        r = api.call(message, {
             "sw_if_index": sw, "is_add": True, "ip4_table_index": head,
             "ip6_table_index": NOT_SET, "l2_table_index": NOT_SET})
         if not r.ok:
@@ -257,10 +309,10 @@ def attach(api, indexes, head, old_head=None):
     return True, ""
 
 
-def detach(api, indexes, head):
+def detach(api, indexes, head, message=INPUT_ACL):
     """Take `head` off each interface and delete the chain."""
     for sw in indexes:
-        api.call("input_acl_set_interface", {
+        api.call(message, {
             "sw_if_index": sw, "is_add": False, "ip4_table_index": head,
             "ip6_table_index": NOT_SET, "l2_table_index": NOT_SET})
     return release(api, head)
