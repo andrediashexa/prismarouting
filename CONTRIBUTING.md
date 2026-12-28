@@ -350,6 +350,27 @@ What is sent is the commit's own subject and never the diff. A commit message
 is written to be read; a diff in a chat channel is neither read nor safe to
 assume is public.
 
+### A customer's values are never published
+
+A name, an AS number or an address that identifies a customer **MUST NOT** be
+committed. The repository is public and `docs/` is copied into the medium.
+Write "the first production box", an AS number from RFC 5398 and addresses
+from RFC 5737 or RFC 2544.
+
+The values looked for are in `~/.prisma-private-values` (mode 600, one
+`kind<TAB>value` a line), never in the repository, not even hashed.
+`test/test_no_customer_values.py` reads every tracked file against them, and a
+hook refuses a push whose commits hold one, including a commit whose value a
+later one removed:
+
+```sh
+ln -sf ../../tools/git-hooks/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"
+```
+
+The history was rewritten on 2026-12-28 to take such values out. A branch cut
+before that date carries the old commits and **MUST** be rebased onto `master`
+before it is pushed.
+
 ## 5. Versioning and releases
 
 ### Before 1.0.0

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Refuses a push that would publish a value on the private list.
+#
+# The history was rewritten on 2026-12-28 to take a customer's values out, and
+# every branch cut before that still carries the old commits: pushing one would
+# publish them again. Shared by every worktree, installed once:
+#
+#   ln -sf ../../tools/git-hooks/pre-push .git/hooks/pre-push
+#
+# The script is found beside this file and not in the worktree being pushed:
+# the old branches are what this is for, and their trees do not have it.
+exec python3 "$(dirname "$(readlink -f "$0")")/../private_values.py" push
