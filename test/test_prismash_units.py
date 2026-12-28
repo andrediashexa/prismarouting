@@ -6583,10 +6583,10 @@ sh = shell(dp=Dp({"show interface": IFACES,
 with spoken() as o:
     sh.show_one_interface("pg0", {"pg0": {"state": "up", "mtu": "9000",
                                           "addresses": ["200.150.0.1/24"],
-                                          "host": "tap4096 vppwan0"}})
+                                          "host": "vppwan0"}})
 text = [r.strip() for r in rows_of(o.getvalue())]
 for want in ("state       up", "mtu         9000",
-             "addresses   200.150.0.1/24", "linux       tap4096 vppwan0",
+             "addresses   200.150.0.1/24", "linux       vppwan0",
              "vrf         10", "mac         02:fe:aa:bb:cc:dd",
              "description uplink", "urpf        strict", "cgnat       in2out",
              # The virtual router, which is the first thing that matters about

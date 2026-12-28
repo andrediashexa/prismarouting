@@ -78,7 +78,7 @@ Depois disso a sub-interface existe no dataplane, carrega a tag, e ganha o próp
 ```
 prisma> show interface
   Interface                  State  MTU    Address             Linux
-  enp3s0                     up     1500   192.0.2.198/24      tap4096 enp3s0
+  enp3s0                     up     1500   192.0.2.198/24      enp3s0
   enp3s0.100                 up     1500   100.64.0.1/22       tap4096.100 enp3s0.100
 ```
 
