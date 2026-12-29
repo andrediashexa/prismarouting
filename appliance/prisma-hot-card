@@ -71,8 +71,8 @@ say() { echo "prisma-hot-card: $*"; }
 # dark (#591), and nothing on the box recorded it. Best effort, as every
 # event: never a reason for the restart to stop.
 EVENTS_PY=${PRISMA_EVENTS_PY:-$ROOT/usr/lib/prisma-routing/events.py}
-record_event() { # <severity> <text>
-  python3 "$EVENTS_PY" record host=gave-up "$1" "$2" >/dev/null 2>&1 || true
+record_event() { # <severity> <text> [<kind>]
+  python3 "$EVENTS_PY" record "host=${3:-gave-up}" "$1" "$2" >/dev/null 2>&1 || true
 }
 
 # The kernel's name for a card the dataplane has taken: short enough for the
@@ -172,7 +172,7 @@ add() {  # <netdev>
     return 0
   fi
   pci=$(pci_of "$n")
-  if [ -n "$pci" ] && grep -q "dev $pci" "$STARTUP" 2>/dev/null; then
+  if [ -n "$pci" ] && grep -qE "^[[:space:]]*dev $pci" "$STARTUP" 2>/dev/null; then
     say "$n: startup.conf already names $pci; the boot's claim, left to it"
     return 0
   fi
@@ -236,6 +236,7 @@ add() {  # <netdev>
     [ "$kind" = kernel ] && release_packet "$k"
     say "$n: the dataplane refused it, so it stays with Linux:"
     say "    $out"
+    record_event error "$n: NOT IN THE DATAPLANE: it was refused and stays with Linux, so it switches nothing ($(echo "$out" | tail -1 | cut -c1-120))" link
     return 1
   fi
   [ "$kind" != kernel ] && [ -n "$mac" ] && $VPPCTL set interface mac address "$n" "$mac" >/dev/null 2>&1
@@ -248,6 +249,7 @@ add() {  # <netdev>
     say "$n: on the dataplane through the kernel's driver (kernel name $k)."
     echo "$n ${pci:--} $k kernel" >> "$STATE"
     say "    DPDK has no driver for this card, so it stays on the kernel's."
+    record_event warning "$n: NOT LOADED BY DPDK, which has no driver for it: it forwards through Linux's driver, without DPDK's switching capacity" link
   else
     say "$n: on the dataplane through AF_XDP (kernel name $k), forwarding now."
     echo "$n ${pci:--} $k" >> "$STATE"

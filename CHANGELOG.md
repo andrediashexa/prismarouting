@@ -81,10 +81,16 @@ version has a chance of seeing it.
   ([#754](https://github.com/andrediashexa/hexarouting/issues/754)), through
   the driver Linux has for it. The onboard ports of a DL360 Gen9 (Broadcom
   BCM5719) are such cards: the box took them from Linux, bound them to a driver
-  that could not use them, and they worked nowhere. `show hardware`, `show
-  interface` and the self-test name these cards. It is slower than a card on
-  DPDK, and how much was not measured. The card this box is reached on stays
-  with Linux.
+  that could not use them, and they worked nowhere. It is slower than
+  a card on DPDK, and how much was not measured. The card this box is reached
+  on stays with Linux.
+
+- **A warning when a card is not on DPDK, or not on the dataplane at all**
+  ([#754](https://github.com/andrediashexa/hexarouting/issues/754)): at login,
+  in `show interface` and `show hardware`, on the console at boot and in `show
+  log`. `NOT LOADED BY DPDK` is a card that forwards through Linux's driver,
+  without DPDK's switching capacity; `NOT IN THE DATAPLANE (VPP)` is one that
+  switches nothing.
 
 ### Fixed
 

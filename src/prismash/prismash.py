@@ -1900,20 +1900,49 @@ def hot_card_notes(names, path=None):
     through the kernel's driver, and on a one-queue virtio card the kernel
     itself warned of "a slower locked tx mode" (measured, #453).
     """
-    kernel = sorted(n for n in kernel_cards(path).values() if n in names)
-    out = []
-    if kernel:
-        # #754: how such a card is on every start. A restart does not move it.
-        out = ["  " + ", ".join(kernel) + ": DPDK has no driver for it, so it "
-               "forwards through",
-               "    the kernel's driver, slower than a card on DPDK"]
+    # A card there because DPDK has no driver for it is card_warnings()'s.
+    kernel = kernel_cards(path).values()
     hot = sorted(n for n in hot_cards(path) if n in names and n not in kernel)
     if not hot:
-        return out
-    return out + ["  " + ", ".join(hot) + ": added to the running box, forwarding "
+        return []
+    return ["  " + ", ".join(hot) + ": added to the running box, forwarding "
             "through AF_XDP",
             "    until the dataplane restarts; 'system dataplane restart' "
             "moves it to DPDK"]
+
+
+def card_warnings(cards, held, kernel, left=()):
+    """
+    What an operator has to know about the cards that are not switching at
+    the speed this product is bought for (#754), as paragraphs, or [].
+
+    TWO WARNINGS, because they are two boxes. A card DPDK did not load is on
+    the dataplane all the same, through the kernel's driver, and switches at
+    what a processor can copy. A card the dataplane does not hold at all
+    switches nothing. Said as one, either the first reads as dead or the
+    second as merely slow.
+
+    `cards` are the box's cards by name, `held` the dataplane's interfaces or
+    None when it could not be asked, `kernel` the names on the kernel's
+    driver, and `left` the cards that are Linux's on purpose: the management
+    network, and every other card when one was named.
+    """
+    if held is None:
+        return []
+    out = []
+    slow = sorted(n for n in cards if n in kernel and n in held)
+    if slow:
+        out.append("WARNING: " + ", ".join(slow) + ": NOT LOADED BY DPDK, "
+                   "which has no driver for it. It has no DPDK switching "
+                   "capacity: the dataplane reads it through Linux's driver "
+                   "and the processor copies every packet. Carry subscribers "
+                   "on a card DPDK drives.")
+    dead = sorted(n for n in cards if n not in held and n not in left)
+    if dead:
+        out.append("WARNING: " + ", ".join(dead) + ": NOT IN THE DATAPLANE "
+                   "(VPP). It switches and routes nothing: only Linux has "
+                   "it. 'show hardware' says why.")
+    return out
 
 
 def crypto_engines(text):
@@ -26792,6 +26821,7 @@ class Shell:
             print(line)
         for line in hot_card_notes(ifaces):
             print(line)
+        self.say_card_warnings(set(ifaces) if total is None else set(total))
         if mismatched:
             # The one conclusion this view exists to make reachable without
             # being read for.
@@ -27364,6 +27394,9 @@ class Shell:
         print(f"    addresses   {', '.join(e['addresses']) or '-'}")
         if e["host"]:
             print(f"    linux       {e['host']}")
+        if name in kernel_cards().values():
+            print("    driver      Linux's, NOT DPDK: the processor copies "
+                  "every packet")
         vrf = self.device_vrfs().get(name)
         print(f"    vrf         {vrf if vrf else '0 (default)'}")
         mac = self.device_macs().get(name)
@@ -27638,6 +27671,24 @@ class Shell:
         except (OSError, UnicodeDecodeError):
             pass
         return ""
+
+    def say_card_warnings(self, held=None):
+        """
+        card_warnings() for this box, printed: on the login banner, under
+        `show interface` and in `show hardware`. `held` is the dataplane's
+        interfaces when the caller has just read them.
+        """
+        if held is None:
+            held = self.dataplane_names() or None
+        cards = [n["name"] for n in self.host_nics()]
+        named = self.read_dataplane_if()
+        left = ({n for n in cards if n != named} if named
+                else {self.reserved_for_linux()})
+        said = card_warnings(cards, held, set(kernel_cards().values()), left)
+        for text in said:
+            print()
+            print_prose(text, indent="  ")
+        return bool(said)
 
     def claimed_at_boot(self):
         """
@@ -28089,9 +28140,13 @@ class Shell:
                 # sentence. It is a seam, so on a box under test it would
                 # print a directory that exists nowhere, and an operator
                 # reading a transcript cannot tell which is which.
+                # A card read through the kernel's driver is on both sides,
+                # and stays in the list below (#754).
+                gone = set(held) - set(kernel_cards().values())
                 print_prose("the dataplane holds " + ", ".join(sorted(held))
-                            + ". A NIC VPP owns is no longer listed by "
-                            "Linux, so it is not in the list below.",
+                            + (". A NIC VPP owns is no longer listed by "
+                               "Linux, so it is not in the list below."
+                               if gone else "."),
                             indent="  ")
             else:
                 # The same words as `show interface` and the boot self-test,
@@ -28202,8 +28257,9 @@ class Shell:
                 # saying it would is how a DL360's onboard ports came to be
                 # promised to vfio-pci and work nowhere (#754).
                 print_prose("DPDK has no driver for this card, so it stays on "
-                            "this one and the dataplane forwards through it, "
-                            "slower than a card on DPDK",
+                            "this one" + (" and the dataplane forwards "
+                            "through it, slower than a card on DPDK"
+                            if held and n["name"] in held else ""),
                             indent="      ")
             elif not n["dpdk"]:
                 # ASKED, NOT RE-DERIVED. appliance/bind-dataplane-nic decides
@@ -28240,6 +28296,7 @@ class Shell:
         # the rule above cannot say (#405).
         for line in self.waiting_note(nics, held, claimed):
             print_prose(line, indent="  ")
+        self.say_card_warnings(None if held is None else set(held))
         if not mgmt:
             print_prose("no interface carries a default route on this box, "
                         "so none of them is the management path by that "
@@ -28939,6 +28996,7 @@ class Shell:
             print(line)
         for line in hot_card_notes(ifaces):
             print(line)
+        self.say_card_warnings(set(everything))
         # #626: each tunnel's kind, NOT ENCRYPTED where it is not, on the
         # screen read most often. Asked of the dataplane only when a tunnel
         # is on it, so a box with none pays no dump for this.
@@ -33802,6 +33860,9 @@ class Shell:
             # attached to that console, so until this line the operator being
             # impersonated had no way to find out.
             self.say_handed_ssh_host_keys()
+            # Every login, because the port somebody is about to configure for
+            # subscribers may be one that cannot carry them (#754).
+            self.say_card_warnings()
             print()
         while True:
             try:

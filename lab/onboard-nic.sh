@@ -101,7 +101,7 @@ on 'systemctl reboot' 2>/dev/null; sleep 25
 until_on 400 'systemctl is-active prisma-routing.service'; sleep 8
 P3=$(answers); V3=$(answers 198.51.100.5); echo "  answered: ${P3:-0} of 5, and ${V3:-0} of 5 on VLAN 7"
 NOTE=$(on "prismash -c 'show interface'" 2>&1); echo "$NOTE" | sed 's/^/  /'
-SELF=$(on 'journalctl -b --no-pager -o cat -u prisma-routing-selftest.service' 2>&1); echo "$SELF" | grep -iE "kernel's driver|dataplane interface|FAIL" | sed 's/^/  | /'
+SELF=$(tr -d '\r' < "$T/console.log" | tail -150); echo "$SELF" | grep -E -A3 "NOT LOADED" | sed 's/^/  | /'
 SPEED=$(on 'command -v iperf3 >/dev/null && echo yes || echo no')
 echo "  iperf3 on the box: $SPEED (the speed is not measured here)"
 
@@ -115,7 +115,7 @@ expect "and on a VLAN, whose tag this card takes off in hardware" test "${V1:-0}
 expect_in "and the dataplane counted the packets" "rx packets" "$CNT"
 expect "again after 'system dataplane restart'" test "${P2:-0}" -ge 4
 expect "again after a reboot, from the saved configuration" test "${P3:-0}" -ge 4 -a "${V3:-0}" -ge 4
-expect_in "'show interface' says how it forwards" "DPDK has no driver for it" "$NOTE"
+expect_in "'show interface' says how it forwards" "ens16: NOT LOADED BY DPDK" "$NOTE"
 expect_in "'show hardware' does not promise it to DPDK" "DPDK has no driver for this card" "$HW"
-expect_in "and the self-test says so on the console" "forwarding through the kernel's driver" "$SELF"
+expect_in "and the self-test says so on the console" "NOT LOADED BY DPDK" "$SELF"
 verdict

@@ -127,10 +127,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check(prismash.kernel_cards(rec + "x") == {}, "and no record is no card")
     notes = prismash.hot_card_notes(["eno2", "ens20"], rec)
     joined = " ".join(notes)
-    check("eno2: DPDK has no driver for it" in joined
-          and "ens20: added to the running box" in joined
-          and "eno2, ens20" not in joined,
-          f"`show interface` says each for what it is: {notes}")
+    check("ens20: added to the running box" in joined
+          and "eno2" not in joined,
+          f"a restart is offered to the card it would move, only: {notes}")
     check(all(len(l) <= 79 for l in notes), "inside a 79-column console")
     check(prismash.hot_card_notes(["ens3"], rec) == [],
           "and nothing about a card on DPDK")
@@ -143,6 +142,65 @@ with tempfile.TemporaryDirectory() as tmp:
     check(prismash.dpdk_has_driver(tmp, tmp + "/none") is None
           and prismash.dpdk_has_driver(tmp + "/none", LIST) is None,
           "and a list or a card that cannot be read is not a no")
+
+print("=== the warning ===")
+cards = ["eno1", "eno2", "eno3", "ens2f0"]
+said = prismash.card_warnings(cards, {"eno2", "ens2f0", "local0"}, {"eno2"},
+                              {"eno1"})
+check(len(said) == 2, f"two boxes in one, two warnings: {said}")
+check(said[0].startswith("WARNING: eno2: NOT LOADED BY DPDK")
+      and "no DPDK switching capacity" in said[0],
+      "a card on the kernel's driver has no DPDK switching capacity")
+check(said[1].startswith("WARNING: eno3: NOT IN THE DATAPLANE (VPP)")
+      and "switches and routes nothing" in said[1],
+      "a card the dataplane does not hold switches nothing")
+check("eno1" not in " ".join(said) and "ens2f0" not in " ".join(said),
+      "the management card and a card on DPDK are not warned about")
+check(prismash.card_warnings(cards, None, {"eno2"}) == [],
+      "a dataplane that could not be asked is not a card left out")
+check(prismash.card_warnings(["ens2f0"], {"ens2f0"}, set()) == [],
+      "and a box with nothing to say says nothing")
+
+
+class Box:
+    """The four readings say_card_warnings() makes."""
+
+    def __init__(self, named=""):
+        self.named = named
+
+    def host_nics(self):
+        """The cards Linux lists."""
+        return [{"name": "eno1"}, {"name": "eno2"}]
+
+    def dataplane_names(self):
+        """What the dataplane holds."""
+        return {"local0"}
+
+    def read_dataplane_if(self):
+        """The override."""
+        return self.named
+
+    def reserved_for_linux(self):
+        """The management card."""
+        return "eno1"
+
+
+def warned(box, *args):
+    """What it prints."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        prismash.Shell.say_card_warnings(box, *args)
+    return out.getvalue()
+
+
+text = warned(Box())
+check("eno2: NOT IN THE DATAPLANE" in text and "eno1" not in text,
+      f"asked of the box, the reserved card left out: {text!r}")
+check(all(len(l) <= 79 for l in text.splitlines()), "inside 79 columns")
+check(warned(Box("eno1")).count("NOT IN") == 1
+      and "eno1: NOT IN" in warned(Box("eno1")),
+      "with a card named, that one is the only one expected")
+check(warned(Box(), {"eno2"}) == "", "and the caller's reading is used")
 
 print()
 print("ALL TESTS PASSED" if not FAILURES else f"{FAILURES} FAILURES")

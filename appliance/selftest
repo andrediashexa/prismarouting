@@ -1201,6 +1201,18 @@ fi
 #
 # The reason this is said out loud at all did not change: a box that forwards
 # nothing looks like a box that is working.
+#
+# THE CARDS DPDK DID NOT LOAD, WHATEVER ELSE THE BOX HAS (#754). On the console
+# as a warning and not a note: the box forwards on them, and not at the speed
+# anybody bought it for. The record is the attach's own.
+_xdp=$(awk '$4 == "kernel" {printf "%s%s", (n++ ? " " : ""), $1}' \
+         "$ROOT/run/prisma-routing/hot-cards" 2>/dev/null)
+if [ -n "$_xdp" ]; then
+  warn "NOT LOADED BY DPDK, which has no driver for it: $_xdp"
+  say "         No DPDK switching capacity: the dataplane reads it through"
+  say "         Linux's driver and the processor copies every packet. Carry"
+  say "         subscribers on a card DPDK drives."
+fi
 if grep -q "plugin dpdk_plugin.so { disable }" "$STARTUP" 2>/dev/null
 then
   # No DPDK at all, so no device can be claimed by anything. This is the
@@ -1212,14 +1224,9 @@ then
   say "  [info] DPDK is off until hugepages exist; no NIC can be claimed yet"
 elif grep -q "no card on this box has a DPDK driver" "$STARTUP" 2>/dev/null; then
   # NOT A BOX THAT CLAIMED NOTHING (#754): its cards are on the dataplane
-  # through the kernel's driver, attached after it started. Asked of the
-  # record the attach writes, so a card that would not go is not called there.
-  _xdp=$(awk '$4 == "kernel" {printf "%s%s", (n++ ? " " : ""), $1}' \
-           "$ROOT/run/prisma-routing/hot-cards" 2>/dev/null)
-  if [ -n "$_xdp" ]; then
-    say "  [info] forwarding through the kernel's driver, slower than DPDK,"
-    say "         which has none for these cards: $_xdp"
-  else
+  # through the kernel's driver, said above. Asked of the record the attach
+  # writes, so a card that would not go is not called there.
+  if [ -z "$_xdp" ]; then
     noforward="no interface to forward on"
     warn "no dataplane interface: DPDK has no driver for this box's network"
     say "         card(s), and none was attached through the kernel's driver."
