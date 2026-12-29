@@ -186,6 +186,7 @@ reference/prismash-vty-user-guide/interface-configuration/index.md 20b1bea6-67df
 reference/prismash-vty-user-guide/interface-configuration/interface-ipv6-box-pair-ospf-and-is-is.md ef0a0fcb-02e5-4bfd-bce6-72f717ac574f
 reference/prismash-vty-user-guide/interface-configuration/interface-sub-interfaces-vrf-tunnels-bundles-and-loopbacks.md ac9f3df4-1f11-46cd-9c2d-92aecea45bee
 reference/prismash-vty-user-guide/ipsec-tunnels.md f68c22ea-1aa1-4f69-838e-d30debae23bd
+reference/prismash-vty-user-guide/mpls-ldp-labeled-bgp-l3vpn-and-rsvp-te.md 4cdeeb23-7542-4a41-9ec6-b913fdcffa58
 reference/prismash-vty-user-guide/pool-configuration/index.md fd760cf0-0110-4357-8be6-9f260699143d
 reference/prismash-vty-user-guide/pool-configuration/pool-prefix-list-port-range-and-reserve.md 3138e35b-ff70-42bd-bdf3-fb7d02006bd2
 reference/prismash-vty-user-guide/pool-configuration/pool-removing-a-setting-and-the-complete-example.md 2c6d0896-46ac-4756-a5a6-40885c13ab25
@@ -244,6 +245,7 @@ referencia-2/vty-prismash-guia-de-uso/enrutamiento-ssh-usuarios-y-snmp/listas-de
 referencia-2/vty-prismash-guia-de-uso/enrutamiento-ssh-usuarios-y-snmp/sistema-ssh-hostname-dns-y-cuentas-de-usuario.md 015534e0-d442-41dc-b6fd-d63affc5b2a8
 referencia-2/vty-prismash-guia-de-uso/enrutamiento-ssh-usuarios-y-snmp/snmp-y-api-de-gestion-en-prismash.md a1c056fc-b294-4472-90d4-17ddaf0caa22
 referencia-2/vty-prismash-guia-de-uso/index.md c841489f-199f-4251-901b-acdaad10267d
+referencia-2/vty-prismash-guia-de-uso/mpls-ldp-bgp-con-etiqueta-l3vpn-y-rsvp-te.md 82f61530-343f-4f1f-8994-96fe6c43ce3f
 referencia-2/vty-prismash-guia-de-uso/politica-de-enrutamiento-policy-options/index.md f876eb15-1b05-475d-8ba0-d848ac26d1fc
 referencia-2/vty-prismash-guia-de-uso/politica-de-enrutamiento-policy-options/policy-options-donde-se-aplica-una-politica-y-como-comprobarla.md 82e08725-fe81-408b-8e24-ffa4db636913
 referencia-2/vty-prismash-guia-de-uso/politica-de-enrutamiento-policy-options/policy-options-que-se-rechaza.md fb56ec7c-d163-4930-b034-36d7e974d0a3
@@ -282,6 +284,7 @@ referencia/vty-prismash-guia-de-uso/configuracao-de-pppoe/pppoe-limite-de-banda-
 referencia/vty-prismash-guia-de-uso/configuracao-de-pppoe/pppoe-sessoes-historico-e-registro.md 60abd6cf-5675-467f-a34d-331b636522d0
 referencia/vty-prismash-guia-de-uso/descobrir-comandos-no-vty-o-as-abreviacoes-e-as-recusas.md 0229380e-1a15-498e-b624-33c13d497f0b
 referencia/vty-prismash-guia-de-uso/index.md 76bf5603-f7ce-417c-84fa-afb2fb9fac3b
+referencia/vty-prismash-guia-de-uso/mpls-ldp-bgp-com-rotulo-l3vpn-e-rsvp-te.md 1f70f584-d102-4c0d-b4b5-00fcec80d312
 referencia/vty-prismash-guia-de-uso/politica-de-roteamento-policy-options/index.md 1c72d22f-ce14-4ad8-8c65-7f57a72744b1
 referencia/vty-prismash-guia-de-uso/politica-de-roteamento-policy-options/policy-options-o-que-e-recusado.md 4a99ffcf-c86a-420b-b5a7-248f85c30a57
 referencia/vty-prismash-guia-de-uso/politica-de-roteamento-policy-options/policy-options-onde-a-politica-e-aplicada-e-como-conferir.md 8a58f659-b7e4-4bb9-8559-904f9bcd0bc2

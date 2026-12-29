@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+- **The wiki has a page for MPLS** ([#731](https://github.com/andrediashexa/hexarouting/issues/731)),
+  in Portuguese, English and Spanish: LDP, labeled BGP, L3VPN and RSVP-TE, what
+  happens when a neighbour goes away, and what does not exist yet. The labs now
+  kill the neighbour without a word and check that its label leaves the
+  dataplane and comes back.
+
 ### Fixed
 
 ## 0.163.2 - FlowSpec for IPv6 matches length, DSCP, flow label and fragments, and limits and marks
