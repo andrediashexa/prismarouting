@@ -53,7 +53,7 @@ echo "vppctl \$*" >> "$S/calls"
 [ "\$(cat "$S/vppstate")" = up ] || exit 1
 case "\$*" in
   "show version") echo "vpp v26.06" ;;
-  "show hardware "*) grep -q "^\$3\$" "$S/vpp" && echo "\$3   2   up   \$3" ;;
+  "show hardware "*|"show hardware-interfaces "*) grep -q "^\$3\$" "$S/vpp" && echo "\$3   2   up   \$3" ;;
   "create interface af_xdp "*) [ -s "$S/refuse" ] && { cat "$S/refuse"; exit 1; }
                                echo "\$7" >> "$S/vpp"; echo "\$7" ;;
   "create host-interface v2 name "*) [ -s "$S/refuse" ] && { cat "$S/refuse"; exit 1; }
@@ -129,7 +129,7 @@ chmod +x "$T/ip" "$T/vppctl" "$T/tune" "$T/systemctl" "$T/udevadm" "$T/giveback"
 HC() {
   PRISMA_SLEEP=: PRISMA_LOAD_WAIT=30 PRISMA_LOAD_RETRY=10 \
   PRISMA_ROOT=$R PRISMA_IP=$T/ip PRISMA_VPPCTL=$T/vppctl PRISMA_TUNE=$T/tune \
-  PRISMA_TC=$T/tc PRISMA_SYSCTL=$T/sysctl \
+  PRISMA_TC=$T/tc PRISMA_SYSCTL=$T/sysctl PRISMA_SYSTEMD_RUN=$T/sdrun \
   PRISMA_SYSTEMCTL=$T/systemctl PRISMA_UDEVADM=$T/udevadm PRISMA_GIVE_BACK=$T/giveback \
   PRISMA_EVENTS_PY=$REPO/src/prismash/events.py PRISMA_EVENTS=$S/events.log \
   PRISMA_DOORS=$S/no-doors.sock \
@@ -207,7 +207,7 @@ exec "$T/ip" "\$@"
 EOF
 chmod +x "$T/ip2"
 OUT=$(PRISMA_ROOT=$R PRISMA_IP=$T/ip2 PRISMA_VPPCTL=$T/vppctl PRISMA_TUNE=$T/tune \
-  PRISMA_TC=$T/tc PRISMA_SYSCTL=$T/sysctl \
+  PRISMA_TC=$T/tc PRISMA_SYSCTL=$T/sysctl PRISMA_SYSTEMD_RUN=$T/sdrun \
       PRISMA_SYSTEMCTL=$T/systemctl PRISMA_UDEVADM=$T/udevadm \
       sh "$REPO/appliance/prisma-hot-card" add eth9); RC=$?
 [ $RC = 1 ] && said "still held" && ! called "af_xdp" \
@@ -447,6 +447,48 @@ grep -q '^ExecStartPre=-/usr/lib/prisma-routing/prisma-hot-card attach-kernel$' 
     "$REPO/appliance/systemd/prisma-routing.service" \
   && ok "and the configuration's unit runs it before it loads the file" \
   || bad "prisma-routing.service does not attach the cards before the load"
+
+echo "=== a card DPDK was given and did not start (#757) ==="
+# As a DL360 Gen9 did it, its BCM5719 put in the list by hand: DPDK is handed
+# the card, prints "Unsupported PCI device" and has no interface for it.
+given() {  # startup.conf names ens2f0, and the release has its build beside it
+  fresh; mkdir -p "$R/usr/share/prisma-routing"
+  echo "0.163.1 (abc1234)" > "$R/usr/share/prisma-routing/VERSION"
+  printf 'dpdk {\n  dev 0000:04:00.0 {\n    name ens2f0\n  }\n}\n' > "$R/etc/vpp/startup.conf"
+  printf '#!/bin/sh\necho "systemd-run $*" >> "%s"\n' "$S/calls" > "$T/sdrun"; chmod +x "$T/sdrun"
+}
+REF=$R/var/lib/prisma-routing/dpdk-refused
+given; echo ens2f0 > "$S/vpp"; OUT=$(HC check-dpdk); RC=$?
+[ $RC = 0 ] && [ ! -e "$REF" ] && ! called systemd-run \
+  && ok "a card DPDK started: nothing is recorded, nothing restarted" \
+  || bad "a working card was taken for a failed one (rc=$RC): $OUT"
+given; OUT=$(HC check-dpdk); RC=$?
+[ $RC = 0 ] && grep -qx "0000:04:00.0 0.163.1" "$REF" \
+  && called "systemd-run .*prisma-hot-card restart-dataplane keep-refused" \
+  && ok "one it did not: recorded for this release, and the dataplane started again" \
+  || bad "a card DPDK did not start (rc=$RC): $OUT; $(cat "$REF" 2>&1); $(cat "$S/calls")"
+: > "$S/calls"; OUT=$(HC check-dpdk)
+! called systemd-run && [ "$(wc -l < "$REF")" = 1 ] \
+  && ok "given again and failed again: no second restart, never a loop" \
+  || bad "the box would restart its dataplane for ever: $OUT"
+echo "0.164.0 (def5678)" > "$R/usr/share/prisma-routing/VERSION"; : > "$S/calls"
+OUT=$(HC check-dpdk)
+called systemd-run && grep -qx "0000:04:00.0 0.164.0" "$REF" \
+  && ok "a new release is a new try" || bad "an upgrade kept the old answer: $(cat "$REF")"
+OUT=$(HC restart-dataplane keep-refused); [ -e "$REF" ] \
+  && ok "the restart it asks for keeps the record" || bad "the record went with its own restart"
+OUT=$(HC restart-dataplane); [ ! -e "$REF" ] \
+  && ok "and an operator's restart tries DPDK again" || bad "an operator's restart did not"
+given; mkdir -p "$(dirname "$REF")"; echo "0000:00:14.0 0.163.1" > "$REF"
+echo kernel > "$S/verdict"; echo eth9 > "$S/kernel"; OUT=$(HC attach-kernel)
+grep -q "^eth9 0000:00:14.0 xdp-eth9 kernel refused$" "$R/run/prisma-routing/hot-cards" \
+  && said "which could not start it" \
+  && ok "its row and its words say it could not be started" \
+  || bad "the reason is not on the record: $OUT"
+_a=$(grep -n "prisma-hot-card check-dpdk" "$REPO/appliance/systemd/prisma-routing.service" | cut -d: -f1)
+_b=$(grep -n "prisma-hot-card attach-kernel" "$REPO/appliance/systemd/prisma-routing.service" | cut -d: -f1)
+[ "${_a:-9}" -lt "${_b:-0}" ] && ok "and the unit asks before it attaches" \
+  || bad "check-dpdk does not run before attach-kernel"
 
 echo "=== the paths it runs are the paths install.sh writes ==="
 # Measured on a KVM guest: the default pointed at /usr/lib/prisma-routing/

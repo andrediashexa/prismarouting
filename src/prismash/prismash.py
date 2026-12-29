@@ -1866,6 +1866,55 @@ def kernel_cards(path=None):
     return out
 
 
+def refused_cards(path=None):
+    """
+    The names of the cards DPDK has a driver for and could not start (#757):
+    `refused` after `kernel` on their row of the record.
+    """
+    out = set()
+    try:
+        with open(path or HOT_CARDS) as f:
+            for line in f:
+                w = line.split()
+                if w[3:5] == ["kernel", "refused"]:
+                    out.add(w[0])
+    except OSError:
+        pass
+    return out
+
+
+def driverless_cards(root):
+    """
+    The Ethernet cards of this box nothing drives (#757), as `address
+    (vendor:device)`: neither Linux nor DPDK is on them, so they have no
+    interface and are on no other screen. `root` is sysfs's list of PCI
+    devices. A card on vfio-pci or uio has a driver, and is DPDK's.
+    """
+    out = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return out
+    for name in names:
+        at = os.path.join(root, name)
+        try:
+            with open(os.path.join(at, "class")) as f:
+                if not f.read().startswith("0x0200"):
+                    continue
+            # A virtual function waits for whoever it is given to.
+            if os.path.lexists(os.path.join(at, "driver")) \
+                    or os.path.lexists(os.path.join(at, "physfn")):
+                continue
+            ids = []
+            for what in ("vendor", "device"):
+                with open(os.path.join(at, what)) as f:
+                    ids.append(f.read().strip()[2:])
+        except OSError:
+            continue
+        out.append(f"{name} ({':'.join(ids)})")
+    return out
+
+
 #: The cards the shipped dataplane has a DPDK driver for (#754), the list the
 #: tuner decides on. In /usr/share/prisma-routing because the management
 #: container has that directory and not /usr/lib/prisma-routing: read there,
@@ -1928,7 +1977,7 @@ def pair_order(names):
     return sorted(names, key=lambda n: (n.count("."), n))
 
 
-def card_warnings(cards, held, kernel, left=()):
+def card_warnings(cards, held, kernel, left=(), refused=(), driverless=()):
     """
     What an operator has to know about the cards that are not switching at
     the speed this product is bought for (#754), as paragraphs, or [].
@@ -1942,23 +1991,36 @@ def card_warnings(cards, held, kernel, left=()):
     `cards` are the box's cards by name, `held` the dataplane's interfaces or
     None when it could not be asked, `kernel` the names on the kernel's
     driver, and `left` the cards that are Linux's on purpose: the management
-    network, and every other card when one was named.
+    network, and every other card when one was named. `refused` are the ones
+    of `kernel` DPDK has a driver for and could not start (#757), and
+    `driverless` driverless_cards()' answer, which needs no dataplane.
     """
-    if held is None:
-        return []
     out = []
-    slow = sorted(n for n in cards if n in kernel and n in held)
-    if slow:
-        out.append("WARNING: " + ", ".join(slow) + ": NOT LOADED BY DPDK, "
-                   "which has no driver for it. It has no DPDK switching "
-                   "capacity: the dataplane reads it through Linux's driver "
-                   "and the processor copies every packet. Carry subscribers "
-                   "on a card DPDK drives.")
-    dead = sorted(n for n in cards if n not in held and n not in left)
-    if dead:
-        out.append("WARNING: " + ", ".join(dead) + ": NOT IN THE DATAPLANE "
-                   "(VPP). It switches and routes nothing: only Linux has "
-                   "it. 'show hardware' says why.")
+    if held is not None:
+        slow = sorted(n for n in cards if n in kernel and n in held)
+        for names, why in (([n for n in slow if n not in refused],
+                            "which has no driver for"),
+                           ([n for n in slow if n in refused],
+                            "which could not start")):
+            if names:
+                it, has, reads = (("them", "They have", "them")
+                                  if len(names) > 1 else ("it", "It has", "it"))
+                out.append(f"WARNING: {', '.join(names)}: NOT LOADED BY DPDK, "
+                           f"{why} {it}. {has} no DPDK switching capacity: "
+                           f"the dataplane reads {reads} through Linux's "
+                           "driver and the processor copies every packet. "
+                           "Carry subscribers on a card DPDK drives.")
+        dead = sorted(n for n in cards if n not in held and n not in left)
+        if dead:
+            it, does = (("them", "They switch and route")
+                        if len(dead) > 1 else ("it", "It switches and routes"))
+            out.append(f"WARNING: {', '.join(dead)}: NOT IN THE DATAPLANE "
+                       f"(VPP). {does} nothing: only Linux has {it}. "
+                       "'show hardware' says why.")
+    if driverless:
+        out.append("WARNING: network card at " + ", ".join(driverless)
+                   + ": NOT IN THE DATAPLANE (VPP), and not in Linux: "
+                   "neither has a driver for it, so it has no interface.")
     return out
 
 
@@ -11705,6 +11767,30 @@ class Shell:
         return {n for names in routes.lcp_pairs(out).values()
                 for n in names if _is_lcp_tap(n)}
 
+    def quiet_taps(self):
+        """
+        The pairs' TAPs read when something is in them, on a box with no card
+        on DPDK (#757). VPP reads a TAP by polling it, from every worker, and a
+        worker that polls anything never sleeps. Beside a card on DPDK that is
+        what it does anyway; with none, it is the only thing it does. Measured
+        on a DL360 Gen9 with four onboard ports and no traffic: 19 workers at
+        100%, 240 W and the processor at 64 C, 6 under its limit; with the TAPs
+        on interrupt, 147 W and 44 C, and a ping from Linux in 0.025 ms.
+
+        After every apply, because a commit makes pairs. A TAP that would not
+        change mode is only warmer, so nothing here fails a commit.
+        """
+        if not kernel_cards() or self.claimed_at_boot():
+            return []
+        done = []
+        for tap in sorted(self.device_lcp_taps()):
+            if "." in tap:              # a VLAN's end has no queue of its own
+                continue
+            rc, _ = self.dp.run(f"set interface rx-mode {tap} interrupt")
+            if rc == 0:
+                done.append(tap)
+        return done
+
     def device_pppoe_taps(self) -> set:
         """
         The prisma-bng container's control-plane TAP (#597), by the name its
@@ -17597,6 +17683,8 @@ class Shell:
                 continue
             if not self.set_lcp_pair(ifname, host, True):
                 return False
+
+        self.quiet_taps()
 
         # MANAGEMENT IN A VRF OF ITS OWN (#580), BEFORE any interface moves
         # between tables: the rules and the sysctls are what keep the session
@@ -27702,7 +27790,9 @@ class Shell:
         named = self.read_dataplane_if()
         left = ({n for n in cards if n != named} if named
                 else {self.reserved_for_linux()})
-        said = card_warnings(cards, held, set(kernel_cards().values()), left)
+        said = card_warnings(cards, held, set(kernel_cards().values()), left,
+                             refused_cards(),
+                             driverless_cards(self.PCI_DEVICES))
         for text in said:
             print()
             print_prose(text, indent="  ")
@@ -28273,11 +28363,16 @@ class Shell:
             else:
                 said = "no driver is bound to it at all"
             print(f"    {n['mac']}  {said}")
-            if not n["dpdk"] and n.get("dpdk_driver") is False:
+            if not n["dpdk"] and (n.get("dpdk_driver") is False
+                                  or n["name"] in refused_cards()):
                 # Not the sentence below: the box does not move this card, and
                 # saying it would is how a DL360's onboard ports came to be
                 # promised to vfio-pci and work nowhere (#754).
-                print_prose("DPDK has no driver for this card, so it stays on "
+                print_prose("DPDK "
+                            + ("could not start this card"
+                               if n["name"] in refused_cards() else
+                               "has no driver for this card")
+                            + ", so it stays on "
                             "this one" + (" and the dataplane forwards "
                             "through it, slower than a card on DPDK"
                             if held and n["name"] in held else ""),

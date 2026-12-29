@@ -19,65 +19,36 @@ issue above seventeen entries. A list that every branch touches is a list that
 every merge can lose. Written once, from the entries below it, it has nothing
 to drift from.
 
-**Renaming `## Unreleased` to a version MUST leave an empty `## Unreleased`
-above it.** Without one, a branch cut before the rename has nowhere to put its
-entry: git no longer finds that heading, anchors on the `### Fixed` of the
-
-* **The RFC timeout floors are written down three times and nothing compared
-  them.** The X-macro in `src/plugins/bpa/bpa_pool.h` is what the dataplane
-  enforces; `docs/architecture.md` and the wiki page an operator reads carry
-  the same four numbers. They agree today. An operator who shortens a timeout
-  because a pool is filling reads the page, not the header, and a page carrying
-  last year's floor would tell them a value is safe when the box will mark it.
-
-  `test/test_doc_copies.py` compares them by name, seconds and RFC reference,
-  and not by the prose after them: the three copies say what goes wrong in
-  three different sentences, two of them in Portuguese, and demanding one
-  wording would be demanding a translation nobody wants.
-
-  The roadmap said "the three timeout floors" where there are four, which is
-  the same drift one step further out, and is corrected.
-section now at the top, and files the entry inside a release that has already
-shipped - cleanly, with no conflict, and with nothing wrong in the branch. It
-happened to five branches in one day after 0.68.0 was cut, one of them landing
-in a section from February. `tools/release-gate.sh` caught every one, but it
-catches them at the tag, which is where a release stops rather than where it is
-cheap to fix. `test/test_changelog_landing.py` checks the heading is there.
-
-A section that has already been tagged **MUST NOT** be edited at all: it
-describes a medium somebody is running, and `tools/release-gate.sh` refuses a
-release whose earlier sections are not what their tags shipped. A correction
-goes in the CURRENT section, saying what it corrects, where a reader of the old
-version has a chance of seeing it.
-
-> The entries for **0.61.0, 0.61.1 and 0.61.2 were written after the fact**,
-> reconstructed from the commits, because all three were tagged, built and
-> installed with no entry here at all — leaving work an operator's box was
-> already running described under *Unreleased*. That breaks this file's own
-> rule ("at merge time, never afterwards from memory") and saying so is part of
-> the repair: a reconstruction that hides being one is a second, quieter
-> defect. `tools/release-gate.sh` now refuses a release whose version has no
-> heading here, so the rule is enforced by the only thing in this project that
-> has ever caught a release mistake rather than by whoever is doing the merge
-> remembering it ([#195](https://github.com/andrediashexa/hexarouting/issues/195)).
-
-## 5W2H
-
-| | |
-|---|---|
-| **What** | The record of what changed in each released version of HexaRouting. |
-| **Why** | An operator reporting a fault can say which version they run; without this file that number means nothing to anyone. |
-| **Who** | Written by whoever prepares the merge, read by whoever runs the box. |
-| **Where** | This file, alongside the annotated tag carrying the same note. |
-| **When** | At merge time, never afterwards from memory. |
-| **How** | One section per version: behaviour changes first, then fixes, then internal work, each naming the issues it closes. |
-| **How much** | A few lines per release. An entry that needs a page is a merge that should have been two. |
-
-## Unreleased
+**Renaming `## Unreleased
 
 ### Added
 
+- **A warning for a network card nothing drives**
+  ([#757](https://github.com/andrediashexa/hexarouting/issues/757)): one that
+  neither Linux nor DPDK has a driver for has no interface and was on no
+  screen. It is named by its PCI address at login, in `show interface` and
+  `show hardware`, and on the console at boot.
+
 ### Fixed
+
+- **A card DPDK is given and cannot start goes back to Linux's driver**
+  ([#757](https://github.com/andrediashexa/hexarouting/issues/757)). It was on
+  neither side, and nothing said so. The dataplane is started once more without
+  it, the card forwards through Linux's driver, and the warning says DPDK could
+  not start it. It is tried again on a new release and by `system dataplane
+  restart`. A boot that meets this takes about a minute more, once.
+
+- **A box with no card on DPDK kept every worker at 100% with no traffic**
+  ([#757](https://github.com/andrediashexa/hexarouting/issues/757)), since
+  0.163.0. On a DL360 Gen9 that was 240 W and a processor at 64 C, against 143 W
+  and 41 C now.
+
+- **FlowSpec: two kinds of rule matched more than was asked**
+  ([#730](https://github.com/andrediashexa/hexarouting/issues/730)).
+  `is-fragment` also matched the first fragment. A rule on ports, TCP flags or
+  an ICMP field with no protocol, when it also had a length, DSCP or fragment, a
+  rate or a marking, did not check the protocol: it could drop ESP, GRE or the
+  later fragments of anything.
 
 ## 0.163.0 - A server's onboard ports forward without a DPDK driver, and the box says so
 

@@ -5,6 +5,9 @@
 #                                      prisma-routing-hot-card@.service
 #   prisma-hot-card attach-kernel      every card DPDK has no driver for (#754),
 #                                      attached before the configuration loads
+#   prisma-hot-card check-dpdk         a card DPDK was given and did not start is
+#                                      recorded, and the dataplane started once
+#                                      more without it (#757)
 #   prisma-hot-card list               the cards attached this way, one a line
 #   prisma-hot-card restart-dataplane  hand them back and restart the dataplane,
 #                                      so the next start claims them through
@@ -57,6 +60,12 @@ STATE=${PRISMA_HOT_CARDS:-$ROOT/run/prisma-routing/hot-cards}
 SYSTEMCTL=${PRISMA_SYSTEMCTL:-systemctl}
 UDEVADM=${PRISMA_UDEVADM:-udevadm}
 TC=${PRISMA_TC:-tc}
+SYSTEMD_RUN=${PRISMA_SYSTEMD_RUN:-systemd-run}
+# The cards DPDK was given and could not start (#757), as "pci release", read
+# by the tuner too. On disk and not in /run: a boot would otherwise try, fail
+# and start the dataplane twice, every time. A row speaks for its release only.
+REFUSED=${PRISMA_DPDK_REFUSED:-$ROOT/var/lib/prisma-routing/dpdk-refused}
+VERSION_FILE=${PRISMA_VERSION_FILE:-$ROOT/usr/share/prisma-routing/VERSION}
 SYSCTL=${PRISMA_SYSCTL:-sysctl}
 GIVE_BACK=${PRISMA_GIVE_BACK:-/usr/lib/prisma-routing/give-the-card-back}
 # The cards the dataplane held when a restart began, for the tuner to claim
@@ -247,9 +256,11 @@ add() {  # <netdev>
   fi
   if [ "$kind" = kernel ]; then
     say "$n: on the dataplane through the kernel's driver (kernel name $k)."
-    echo "$n ${pci:--} $k kernel" >> "$STATE"
-    say "    DPDK has no driver for this card, so it stays on the kernel's."
-    record_event warning "$n: NOT LOADED BY DPDK, which has no driver for it: it forwards through Linux's driver, without DPDK's switching capacity" link
+    why="which has no driver for it"; mark=""
+    refused "$pci" && { why="which could not start it"; mark=" refused"; }
+    echo "$n ${pci:--} $k kernel$mark" >> "$STATE"
+    say "    NOT LOADED BY DPDK, $why, so it stays on the kernel's driver."
+    record_event warning "$n: NOT LOADED BY DPDK, $why: it forwards through Linux's driver, without DPDK's switching capacity" link
   else
     say "$n: on the dataplane through AF_XDP (kernel name $k), forwarding now."
     echo "$n ${pci:--} $k" >> "$STATE"
@@ -289,6 +300,60 @@ attach_kernel() {
     add "$c" || rc=1
   done
   return $rc
+}
+
+# The release, without the build beside it: VERSION reads "0.163.0 (c206f639)".
+release() { awk 'NR == 1 {print $1}' "$VERSION_FILE" 2>/dev/null; }
+
+# Whether DPDK already failed to start this card on this release (#757).
+refused() {  # <pci>
+  [ -n "$1" ] && [ -f "$REFUSED" ] \
+    && awk -v p="$1" -v v="$(release)" \
+         '$1 == p && $2 == v {f=1} END {exit !f}' "$REFUSED"
+}
+
+# A CARD DPDK WAS GIVEN AND DID NOT START (#757). Its id is in the list, Linux
+# gave it up, and the dataplane has no interface for it, or has one in error:
+# a ProLiant whose firmware keeps memory for the card, a firmware the driver
+# refuses. It was on neither side, and nothing said so.
+#
+# ASKED ONCE THE DATAPLANE ANSWERS AND BEFORE THE CONFIGURATION: by then DPDK
+# has probed what it was given, and no subscriber's traffic is there to lose.
+# The answer is the dataplane started again without the card, because VPP may
+# still hold its VFIO group, and a card taken from under it hangs the box
+# (#564). That start is a unit of its own: it stops the one this runs in.
+#
+# NEVER A LOOP. A card is recorded before the restart, the tuner leaves it out
+# of the next startup.conf, and a card that is not there is not asked about.
+check_dpdk() {
+  $VPPCTL show version >/dev/null 2>&1 || return 0
+  bad=""
+  for row in $(startup_names | tr ' ' ','); do
+    pci=${row%%,*}; n=${row#*,}
+    out=$($VPPCTL show hardware-interfaces "$n" 2>/dev/null < /dev/null | tr -d '\r')
+    if printf '%s\n' "$out" | grep -q "^$n " \
+       && ! printf '%s\n' "$out" | grep -q "pmd-init-fail"; then
+      continue
+    fi
+    refused "$pci" && { say "$n: DPDK did not start it, and it was given it again"; continue; }
+    mkdir -p "$(dirname "$REFUSED")"
+    { [ -f "$REFUSED" ] && awk -v p="$pci" '$1 != p' "$REFUSED"
+      echo "$pci $(release)"; } > "$REFUSED.new" \
+      && mv "$REFUSED.new" "$REFUSED"
+    refused "$pci" || { say "$n: DPDK did not start it, and that could not be recorded"; continue; }
+    say "$n ($pci): DPDK was given this card and did not start it."
+    bad="$bad $n"
+  done
+  [ -n "$bad" ] || return 0
+  say "starting the dataplane again without:$bad"
+  record_event warning "DPDK could not start$bad: the dataplane starts again without, and the card forwards through Linux's driver" link
+  $SYSTEMD_RUN --quiet --collect --unit=prisma-routing-dpdk-refused \
+    "$0" restart-dataplane keep-refused || {
+      say "    that start could not be asked for; a reboot does the same"
+      return 0; }
+  # The configuration waits here for the stop that is coming, rather than load
+  # onto a dataplane about to go.
+  $SLEEP "${PRISMA_REFUSED_WAIT:-90}"
 }
 
 # One at a time: udev's unit and the configuration's own start both attach.
@@ -396,6 +461,9 @@ names_back() {
 }
 
 restart_dataplane() {
+  # An operator's restart tries DPDK again with every card (#757); the one
+  # check_dpdk asks for does not, being about the card it just recorded.
+  [ "${1:-}" = keep-refused ] || rm -f "$REFUSED"
   # What the cards were called, before anything changes (#564).
   names=$(mktemp)
   startup_names > "$names"
@@ -569,6 +637,7 @@ case "${1:-}" in
        locked add "$2" ;;
   attach-kernel) locked attach_kernel ;;
   list) list ;;
-  restart-dataplane) restart_dataplane ;;
-  *) echo "usage: prisma-hot-card add <netdev> | attach-kernel | list | restart-dataplane" >&2; exit 2 ;;
+  check-dpdk) check_dpdk ;;
+  restart-dataplane) restart_dataplane "${2:-}" ;;
+  *) echo "usage: prisma-hot-card add <netdev> | attach-kernel | check-dpdk | list | restart-dataplane" >&2; exit 2 ;;
 esac

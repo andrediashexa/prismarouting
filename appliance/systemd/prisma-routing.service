@@ -55,6 +55,9 @@ ExecStartPre=/usr/lib/prisma-routing/wait-for-vpp 60
 # The cards DPDK has no driver for (#754), on the dataplane before the file that
 # names them. `-`: a card that would not attach must not cost the box the rest
 # of its configuration.
+# First, a card DPDK was given and did not start (#757): the dataplane is started
+# again without it, and this unit with it.
+ExecStartPre=-/usr/lib/prisma-routing/prisma-hot-card check-dpdk
 ExecStartPre=-/usr/lib/prisma-routing/prisma-hot-card attach-kernel
 ExecStart=/usr/bin/prismash --load /etc/prisma-routing/prisma-routing.conf
 # Which dataplane and routing containers the configuration is now on, so
