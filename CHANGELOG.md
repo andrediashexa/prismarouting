@@ -79,6 +79,37 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.163.1 - A card DPDK cannot start goes back to Linux, an idle box runs cool, and FlowSpec matches only what was asked
+
+### Added
+
+- **A warning for a network card nothing drives**
+  ([#757](https://github.com/andrediashexa/hexarouting/issues/757)): one that
+  neither Linux nor DPDK has a driver for has no interface and was on no
+  screen. It is named by its PCI address at login, in `show interface` and
+  `show hardware`, and on the console at boot.
+
+### Fixed
+
+- **A card DPDK is given and cannot start goes back to Linux's driver**
+  ([#757](https://github.com/andrediashexa/hexarouting/issues/757)). It was on
+  neither side, and nothing said so. The dataplane is started once more without
+  it, the card forwards through Linux's driver, and the warning says DPDK could
+  not start it. It is tried again on a new release and by `system dataplane
+  restart`. A boot that meets this takes about a minute more, once.
+
+- **A box with no card on DPDK kept every worker at 100% with no traffic**
+  ([#757](https://github.com/andrediashexa/hexarouting/issues/757)), since
+  0.163.0. On a DL360 Gen9 that was 240 W and a processor at 64 C, against 143 W
+  and 41 C now.
+
+- **FlowSpec: two kinds of rule matched more than was asked**
+  ([#730](https://github.com/andrediashexa/hexarouting/issues/730)).
+  `is-fragment` also matched the first fragment. A rule on ports, TCP flags or
+  an ICMP field with no protocol, when it also had a length, DSCP or fragment, a
+  rate or a marking, did not check the protocol: it could drop ESP, GRE or the
+  later fragments of anything.
+
 ## 0.163.0 - A server's onboard ports forward without a DPDK driver, and the box says so
 
 ### Added

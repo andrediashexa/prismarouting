@@ -167,3 +167,8 @@ Una placa así **funciona igual**, por el driver de Linux, y Prisma avisa en el 
 * `NOT IN THE DATAPLANE (VPP)`: el puerto no conmuta ni enruta nada. Solo Linux lo tiene.
 
 La placa por la que se accede al equipo sigue en Linux.
+
+Hay otros dos casos:
+
+* **DPDK tiene driver, pero no logra iniciar la placa.** El aviso dice `which could not start it`. El equipo devuelve la placa al driver de Linux y sigue funcionando. Puede ser el firmware de la placa o, en servidores HP ProLiant, una reserva de memoria del propio servidor. `system dataplane restart` lo intenta de nuevo por DPDK.
+* **Linux tampoco tiene driver.** La placa no se convierte en interfaz, y el aviso la muestra por su dirección PCI.

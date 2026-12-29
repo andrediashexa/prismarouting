@@ -167,3 +167,8 @@ Uma placa assim **funciona mesmo assim**, pelo driver do Linux, e o Prisma avisa
 * `NOT IN THE DATAPLANE (VPP)`: a porta não comuta nem roteia nada. Só o Linux a tem.
 
 A placa por onde a caixa é acessada continua no Linux.
+
+Há dois outros casos:
+
+* **O DPDK tem driver, mas não consegue iniciar a placa.** O aviso diz `which could not start it`. A caixa devolve a placa ao driver do Linux e segue funcionando. Pode ser o firmware da placa ou, em servidores HP ProLiant, uma reserva de memória do próprio servidor. `system dataplane restart` tenta de novo pelo DPDK.
+* **Nem o Linux tem driver.** A placa não vira interface, e o aviso a mostra pelo endereço PCI.

@@ -143,6 +143,61 @@ with tempfile.TemporaryDirectory() as tmp:
           and prismash.dpdk_has_driver(tmp + "/none", LIST) is None,
           "and a list or a card that cannot be read is not a no")
 
+print("=== a card DPDK could not start, and one nothing drives (#757) ===")
+with tempfile.TemporaryDirectory() as tmp:
+    rec = os.path.join(tmp, "hot-cards")
+    with open(rec, "w") as f:
+        f.write("eno1 0000:02:00.0 xdp-eno1 kernel refused\n"
+                "eno2 0000:02:00.1 xdp-eno2 kernel\nens20 0 xdp-ens20\n")
+    check(prismash.refused_cards(rec) == {"eno1"}
+          and set(prismash.kernel_cards(rec).values()) == {"eno1", "eno2"}
+          and prismash.refused_cards(rec + "x") == set(),
+          "the record says which one DPDK could not start")
+    pci = os.path.join(tmp, "pci")
+
+    def dev(name, cls, driver=None, link="driver"):
+        """A PCI device in a stand-in sysfs."""
+        at = os.path.join(pci, name)
+        os.makedirs(at)
+        for n, t in (("class", cls), ("vendor", "0x1234"), ("device", "0x5678")):
+            with open(os.path.join(at, n), "w") as f:
+                f.write(t + "\n")
+        if driver:
+            os.symlink("/x/" + driver, os.path.join(at, link))
+    dev("0000:01:00.0", "0x020000", "tg3")
+    dev("0000:01:00.1", "0x020000", "vfio-pci")
+    dev("0000:01:00.2", "0x020000")
+    dev("0000:01:00.3", "0x030000")
+    dev("0000:01:00.4", "0x020000", "../0000:01:00.0", "physfn")
+    check(prismash.driverless_cards(pci) == ["0000:01:00.2 (1234:5678)"]
+          and prismash.driverless_cards(pci + "x") == [],
+          f"only the card nothing drives: {prismash.driverless_cards(pci)}")
+    root = os.path.join(tmp, "root")
+    for path, text in (("usr/share/prisma-routing/VERSION", "0.163.1 (abc1234)\n"),
+                       ("var/lib/prisma-routing/dpdk-refused",
+                        "0000:02:00.0 0.163.1\n0000:02:00.1 0.163.0\nx 0.163.1\n")):
+        os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        with open(os.path.join(root, path), "w") as f:
+            f.write(text)
+    # VERSION has the build after the release, which the DL360 showed.
+    check(tune.dpdk_refused(root) == {"0000:02:00.0"},
+          f"a refusal is good for its release only: {tune.dpdk_refused(root)}")
+    check(tune.dpdk_refused(root + "x") == set(), "and no record is none")
+x520 = Topo({"0000:04:00.0": (0x8086, 0x10fb)})
+check(tune.without_dpdk(x520, ["0000:04:00.0"], ids, {"0000:04:00.0"})
+      == ["0000:04:00.0"] and not tune.without_dpdk(x520, ["0000:04:00.0"], ids),
+      "a card in the list that DPDK could not start is Linux's too")
+said = prismash.card_warnings(["eno1", "eno2", "eno3"], {"eno1", "eno2", "eno3"},
+                              {"eno1", "eno2", "eno3"}, (), {"eno1"},
+                              ["0000:01:00.2 (1234:5678)"])
+check(len(said) == 3 and "eno2, eno3: NOT LOADED BY DPDK, which has no driver "
+      "for them. They have" in said[0]
+      and "eno1: NOT LOADED BY DPDK, which could not start it. It has" in said[1]
+      and "0000:01:00.2 (1234:5678): NOT IN THE DATAPLANE" in said[2],
+      f"each reason on its own, and in the right number: {said}")
+check(len(prismash.card_warnings([], None, set(), (), (), ["a"])) == 1,
+      "a card nothing drives is said with the dataplane down too")
+
 _yaml = open(os.path.join(REPO, "appliance", "compose.yaml")).read()
 _inst = open(os.path.join(REPO, "appliance", "install.sh")).read()
 check("- /usr/share/prisma-routing:/usr/share/prisma-routing:ro" in _yaml
@@ -209,6 +264,8 @@ class Box:
         """The management card."""
         return "eno1"
 
+    PCI_DEVICES = "/nonexistent"
+
 
 def warned(box, *args):
     """What it prints."""
@@ -226,6 +283,52 @@ check(warned(Box("eno1")).count("NOT IN") == 1
       and "eno1: NOT IN" in warned(Box("eno1")),
       "with a card named, that one is the only one expected")
 check(warned(Box(), {"eno2"}) == "", "and the caller's reading is used")
+
+print("=== the pairs' TAPs do not keep the workers awake (#757) ===")
+
+
+class Cli:
+    """A dataplane that records what it is told."""
+
+    def __init__(self):
+        self.said = []
+
+    def run(self, cmd):
+        """Every command is accepted."""
+        self.said.append(cmd)
+        return 0, ""
+
+
+class Quiet:
+    """What quiet_taps() reads of a box."""
+
+    def __init__(self, dpdk=()):
+        self.dp, self.dpdk = Cli(), list(dpdk)
+
+    def claimed_at_boot(self):
+        """The cards on DPDK."""
+        return self.dpdk
+
+    def device_lcp_taps(self):
+        """The pairs' TAPs."""
+        return {"tap4097", "tap4096", "tap4096.100"}
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    was, prismash.HOT_CARDS = prismash.HOT_CARDS, os.path.join(tmp, "h")
+    q = Quiet()
+    check(prismash.Shell.quiet_taps(q) == [] and not q.dp.said,
+          "a box with no card on the kernel's driver is left as it is")
+    with open(prismash.HOT_CARDS, "w") as f:
+        f.write("eno1 0000:02:00.0 xdp-eno1 kernel\n")
+    check(prismash.Shell.quiet_taps(q) == ["tap4096", "tap4097"]
+          and q.dp.said == ["set interface rx-mode tap4096 interrupt",
+                            "set interface rx-mode tap4097 interrupt"],
+          f"with no card on DPDK the TAPs wait for traffic: {q.dp.said}")
+    q = Quiet(["ens2f0"])
+    check(prismash.Shell.quiet_taps(q) == [] and not q.dp.said,
+          "beside a card on DPDK, which polls anyway, nothing changes")
+    prismash.HOT_CARDS = was
 
 print()
 print("ALL TESTS PASSED" if not FAILURES else f"{FAILURES} FAILURES")

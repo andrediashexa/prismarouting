@@ -1591,6 +1591,19 @@ such a card from Linux and bind it to `vfio-pci`, where it worked for nobody
   GRO is off. Both are undone when the card goes back to Linux.
 - **The card the box is reached on stays with Linux.**
 
+- **A card in the list that DPDK cannot start is treated the same**
+  ([#757](https://github.com/andrediashexa/hexarouting/issues/757)).
+  `prisma-hot-card check-dpdk` runs once the dataplane answers and before the
+  configuration loads. A card that `startup.conf` names and the dataplane has no
+  interface for, or has as `pmd-init-fail`, is written to
+  `/var/lib/prisma-routing/dpdk-refused` with the release, and the dataplane is
+  started once more without it: VPP may still hold the card's VFIO group, and a
+  card taken from under it hangs the box. `system dataplane restart` empties
+  that file. A dataplane that does not start at all is not this case.
+- **The pairs' TAPs are read on interrupt when no card is on DPDK.** VPP polls
+  them from every worker, which kept 19 of them at 100% on that DL360: 240 W and
+  64 C with no traffic, 143 W and 41 C with interrupts.
+
 Two warnings say it, at login, in `show interface` and `show hardware`, on the
 console at boot and in `show log`: `NOT LOADED BY DPDK` forwards without DPDK's
 capacity, and `NOT IN THE DATAPLANE (VPP)` switches nothing. How much such a

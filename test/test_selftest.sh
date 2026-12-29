@@ -2776,6 +2776,20 @@ if said '\[warn\] NOT LOADED BY DPDK, which has no driver for it: eno1' \
 else
   bad "a card DPDK has no driver for: $(printf '%s\n' "$OUTPUT" | grep -i -A3 'DPDK\|no dataplane' || echo '<nothing>')"
 fi
+# One DPDK could not start, and a card nothing drives (#757).
+echo "eno1 0000:02:00.0 xdp-eno1 kernel refused" > "$FAKE/root/run/prisma-routing/hot-cards"
+mkdir -p "$FAKE/root/sys/bus/pci/devices/0000:05:00.0"
+echo 0x020000 > "$FAKE/root/sys/bus/pci/devices/0000:05:00.0/class"
+echo 0x1234 > "$FAKE/root/sys/bus/pci/devices/0000:05:00.0/vendor"
+echo 0x5678 > "$FAKE/root/sys/bus/pci/devices/0000:05:00.0/device"
+run
+if said '\[warn\] NOT LOADED BY DPDK, which could not start it: eno1' \
+   && said 'no driver takes, in Linux or in DPDK: 0000:05:00.0' && said '1234:5678'; then
+  ok "a card DPDK could not start, and one nothing drives, each by name"
+else
+  bad "#757: $(printf '%s\n' "$OUTPUT" | grep -i -A2 'DPDK' || echo '<nothing>')"
+fi
+rm -rf "$FAKE/root/sys/bus/pci/devices/0000:05:00.0"
 # None attached: the box forwards nothing, and that is the other sentence.
 rm -f "$FAKE/root/run/prisma-routing/hot-cards"
 run

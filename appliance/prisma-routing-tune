@@ -1041,7 +1041,26 @@ def dpdk_ids(path=None):
     return out or None
 
 
-def without_dpdk(topo, names, ids):
+#: The cards DPDK was given and could not start, "pci release" a line (#757):
+#: written by prisma-hot-card, and good for the release it names only.
+DPDK_REFUSED_FILE = os.environ.get("PRISMA_DPDK_REFUSED",
+                                   "var/lib/prisma-routing/dpdk-refused")
+VERSION_PATH = "usr/share/prisma-routing/VERSION"
+
+
+def dpdk_refused(root="/"):
+    """The PCI addresses DPDK could not start on this release, a set."""
+    # "0.163.0 (c206f639)" on a box: the release is the first word.
+    release = (read(os.path.join(root, VERSION_PATH), "").split() or [""])[0]
+    out = set()
+    for line in read(os.path.join(root, DPDK_REFUSED_FILE), "").splitlines():
+        w = line.split()
+        if len(w) == 2 and is_pci_addr(w[0]) and w[1] == release:
+            out.add(w[0])
+    return out
+
+
+def without_dpdk(topo, names, ids, refused=()):
     """
     Of the netdevs `names`, the ones DPDK has no driver for (#754).
 
@@ -1049,13 +1068,14 @@ def without_dpdk(topo, names, ids):
     onboard ports are a BCM5719, tg3 drives them in Linux, DPDK has nothing
     for them, and the box took them from tg3 and bound them to vfio-pci all
     the same - a card neither side could use. A card whose ids cannot be read
-    is not said to be one of them.
+    is not said to be one of them. `refused` are the addresses of the ones it
+    has a driver for and could not start (#757), which are the same to a box.
     """
     out = []
     for n in names:
         pci = topo.nic_pci(n)
         card = topo.pci_ids(pci) if pci else (None, None)
-        if ids and None not in card and card not in ids:
+        if pci in refused or (ids and None not in card and card not in ids):
             out.append(n)
     return out
 
@@ -1187,7 +1207,8 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
     # answers. The one this box is reached on is not attached:
     # its address is Linux's, and the way back below is worked out for a card
     # DPDK takes.
-    kernel_cards = without_dpdk(topo, claimed, dpdk_ids(dpdk_ids_path))
+    kernel_cards = without_dpdk(topo, claimed, dpdk_ids(dpdk_ids_path),
+                                dpdk_refused(topo.root))
     if kernel_cards:
         claimed = [c for c in claimed if c not in kernel_cards]
         kept = [c for c in kept if c not in kernel_cards]

@@ -1205,14 +1205,28 @@ fi
 # THE CARDS DPDK DID NOT LOAD, WHATEVER ELSE THE BOX HAS (#754). On the console
 # as a warning and not a note: the box forwards on them, and not at the speed
 # anybody bought it for. The record is the attach's own.
-_xdp=$(awk '$4 == "kernel" {printf "%s%s", (n++ ? " " : ""), $1}' \
+# Two reasons, on two rows (#757): DPDK has no driver for the card, or has one
+# and could not start it, and only the second is worth a firmware update.
+_none=$(awk '$4 == "kernel" && $5 != "refused" {printf "%s%s", (n++ ? " " : ""), $1}' \
+          "$ROOT/run/prisma-routing/hot-cards" 2>/dev/null)
+_ref=$(awk '$4 == "kernel" && $5 == "refused" {printf "%s%s", (n++ ? " " : ""), $1}' \
          "$ROOT/run/prisma-routing/hot-cards" 2>/dev/null)
+_xdp=$_none$_ref
+[ -n "$_none" ] && warn "NOT LOADED BY DPDK, which has no driver for it: $_none"
+[ -n "$_ref" ] && warn "NOT LOADED BY DPDK, which could not start it: $_ref"
 if [ -n "$_xdp" ]; then
-  warn "NOT LOADED BY DPDK, which has no driver for it: $_xdp"
   say "         No DPDK switching capacity: the dataplane reads it through"
   say "         Linux's driver and the processor copies every packet. Carry"
   say "         subscribers on a card DPDK drives."
 fi
+# A CARD NOTHING DRIVES (#757): no interface in Linux, none in the dataplane, and
+# until this no line anywhere. Class 0x0200 is an Ethernet controller.
+for _d in "$ROOT"/sys/bus/pci/devices/*; do
+  case "$(cat "$_d/class" 2>/dev/null)" in 0x0200*) ;; *) continue ;; esac
+  if [ -L "$_d/driver" ] || [ -L "$_d/physfn" ]; then continue; fi
+  warn "a network card no driver takes, in Linux or in DPDK: ${_d##*/}"
+  say "         ($(sed 's/^0x//' "$_d/vendor" 2>/dev/null):$(sed 's/^0x//' "$_d/device" 2>/dev/null)) It has no interface and forwards nothing."
+done
 if grep -q "plugin dpdk_plugin.so { disable }" "$STARTUP" 2>/dev/null
 then
   # No DPDK at all, so no device can be claimed by anything. This is the

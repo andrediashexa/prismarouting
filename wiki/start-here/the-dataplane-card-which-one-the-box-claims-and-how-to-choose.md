@@ -167,3 +167,8 @@ Such a card **works all the same**, through Linux's driver, and Prisma warns at 
 * `NOT IN THE DATAPLANE (VPP)`: the port switches and routes nothing. Only Linux has it.
 
 The card the box is reached on stays with Linux.
+
+There are two other cases:
+
+* **DPDK has a driver but cannot start the card.** The warning says `which could not start it`. The box gives the card back to Linux's driver and goes on working. It may be the card's firmware or, on HP ProLiant servers, memory the server itself reserves. `system dataplane restart` tries DPDK again.
+* **Linux has no driver either.** The card becomes no interface, and the warning shows it by its PCI address.

@@ -148,7 +148,74 @@ def at(h, offset, n):
     return int.from_bytes(bytes.fromhex(h)[offset:offset + n], "big")
 
 
+def packet(proto=17, l4=b"", offset=0, more=False, size=None, tos=0,
+           src="10.10.0.2", dst="10.20.0.2"):
+    """An Ethernet frame with an IPv4 header, as many bytes as a classifier reads."""
+    head = bytes([0x45, tos]) + (size or 20 + len(l4)).to_bytes(2, "big") \
+        + b"\0\1" + ((0x2000 if more else 0) | offset).to_bytes(2, "big") \
+        + bytes([64, proto]) + b"\0\0" \
+        + ipaddress.ip_address(src).packed + ipaddress.ip_address(dst).packed
+    return (b"\2" * 12 + b"\x08\0" + head + l4).ljust(80, b"\0")
+
+
+def ports(src, dst, flags=0):
+    """The first bytes of a TCP or UDP header."""
+    return src.to_bytes(2, "big") + dst.to_bytes(2, "big") + bytes(9) \
+        + bytes([flags])
+
+
+def hits(comps, frame, family="ipv4"):
+    """Whether the sessions of a rule match a frame, as the dataplane compares."""
+    found, gaps = c.sessions(comps, family)
+    assert not gaps, gaps
+    return any(all(f & mk == v for f, mk, v in
+                   zip(frame, bytes.fromhex(m), bytes.fromhex(val)))
+               for m, val in found)
+
+
 def main():
+    print("a rule matches what it says and nothing more (#730)")
+    # Each shown red on 0.163.0: the first fragment was one of is-fragment's,
+    # and a port was a port in any protocol and in any fragment.
+    for text, want in (("∋ 2", (False, False, True, True)),
+                       ("∋ 4", (False, True, False, False)),
+                       ("∋ 8", (False, False, False, True))):
+        got = tuple(hits({"pktfrag": text}, packet(offset=o, more=mf))
+                    for o, mf in ((0, False), (0, True), (185, True), (370, False)))
+        check(f"fragment {text}: whole, first, middle, last = {want}", got == want,
+              str(got))
+    p53 = {"dstp": "= 53 ", "pktlen": "<= 1500 "}
+    for name, frame, want in (
+            ("UDP to port 53", packet(17, ports(9, 53)), True),
+            ("TCP to port 53", packet(6, ports(9, 53)), True),
+            ("ESP with 53 in that place", packet(50, ports(9, 53)), False),
+            ("GRE with 53 in that place", packet(47, ports(9, 53)), False),
+            ("the first fragment, which has the port",
+             packet(17, ports(9, 53), more=True), True),
+            ("a later fragment with 53 in its payload",
+             packet(17, ports(9, 53), offset=185), False),
+            ("UDP to port 54", packet(17, ports(9, 54)), False)):
+        check(f"port 53 and no protocol: {name}", hits(p53, frame) == want)
+    ping = {"type": "= 8 ", "pktlen": "<= 1500 "}
+    check("ICMP type 8 and no protocol: a ping, and not TCP from port 2048",
+          hits(ping, packet(1, b"\x08\0")) and not hits(ping, packet(6, b"\x08\0")))
+    syn = {"tcp": "∋ 2", "pktlen": "<= 1500 "}
+    check("TCP flag SYN and no protocol: TCP, and not UDP with that byte",
+          hits(syn, packet(6, ports(9, 80, 2))) and not hits(syn, packet(17, ports(9, 80, 2))))
+    check("a protocol given is still the only one",
+          not hits(dict(p53, proto="= 17 "), packet(6, ports(9, 53))))
+    check("transport: nothing asked, nothing added",
+          c.transport({"to": "10.0.0.0/8", "proto": "= 17 "}) == ([], ""))
+    for name, comps in (("a port of ICMP", dict(p53, proto="= 1 ")),
+                        ("a port and an ICMP type", dict(p53, type="= 8 ")),
+                        ("a port in a later fragment", dict(p53, pktfrag="∋ 2"))):
+        s, g = c.sessions(comps, "ipv4")
+        check(f"{name}: refused by name, no packet can match it",
+              not s and g and g[0].startswith("no packet can match"), str(g))
+    check("joined: two fields that disagree on a bit are no packet",
+          c.joined([(20, 1, 1, 1), (20, 1, 0, 1)]) is None
+          and c.joined([(20, 1, 1, 1), (20, 1, 2, 2)])[1][20] == 3)
+
     print("the cover")
     got = c.cover(200, 1500, 16)
     ok = True
