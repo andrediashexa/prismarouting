@@ -47,6 +47,7 @@ OFFSET = offsets(FRAME)
 VECTOR = 16
 FRAME_BYTES = 48          # three vectors, up to and including the TCP flags
 SESSIONS_MAX = 64
+PRODUCTS_MAX = 4096
 
 
 def cover(lo, hi, bits):
@@ -137,9 +138,65 @@ def alternatives(key, text, v6=False, base=FRAME):
             return [[(at, 2, mf, mf | off)]], ""
         if f == 8:                     # last: offset not 0, no more fragments
             return [[(at, 2, 1 << i, mf | (1 << i))] for i in range(13)], ""
-        return [[(at, 2, mf, mf)]] + [[(at, 2, 1 << i, 1 << i)]
-                                      for i in range(13)], ""
+        # is-fragment is "other than the first" (RFC 8955, 4.2.2.12: the
+        # offset is not 0). More-fragments alone was one of these and is the
+        # first fragment, the one with the ports: it was matched too, until
+        # 0.163.0, and dropped with the rest.
+        return [[(at, 2, 1 << i, 1 << i)] for i in range(13)], ""
     return [], f"{key} is not a classifier field"
+
+
+#: The transport a component is about (RFC 8955, 4.2.2.4 to 4.2.2.9): it is
+#: false for a packet of any other, whatever bytes stand in its place.
+NEEDS = {"port": (6, 17), "dstp": (6, 17), "srcp": (6, 17), "tcp": (6,),
+         "type": (1,), "code": (1,)}
+
+
+def transport(comps, base=FRAME):
+    """
+    ([AND-groups], why): what a rule on ports, TCP flags or an ICMP field asks
+    for besides, or ([], "") for a rule on none.
+
+    A classifier compares bytes and knows no protocol. A rule for port 53 with
+    no protocol matched any packet with 53 at that place, an ESP or a GRE one
+    included, and the payload of a later fragment, which has no ports at all
+    (#730). So the protocol is pinned to the ones that have the field, and the
+    fragment offset to 0.
+    """
+    protos = None
+    for key in comps:
+        if key in NEEDS:
+            protos = [p for p in NEEDS[key] if protos is None or p in protos]
+    if protos is None:
+        return [], ""
+    if "proto" in comps:
+        r = span(comps["proto"], 255)
+        # A list or a range is the protocol component's own refusal.
+        protos = [p for p in protos if r is None or r[0] <= p <= r[1]]
+    if not protos:
+        return [], ("no packet can match it: a port is TCP's or UDP's, a flag "
+                    "TCP's, an ICMP field ICMP's")
+    at = offsets(base)
+    return [[(at["proto"], 1, p, 0xFF), (at["frag"], 2, 0, 0x1FFF)]
+            for p in protos], ""
+
+
+def joined(fields):
+    """
+    (mask, value) of the window for one AND of fields, or None when two of
+    them ask different values of one bit: that alternative is no packet, and
+    ORed together it would be a different one.
+    """
+    m, v = bytearray(FRAME_BYTES), bytearray(FRAME_BYTES)
+    for offset, nbytes, value, mask in fields:
+        fm, fv = bytearray(FRAME_BYTES), bytearray(FRAME_BYTES)
+        _put(fm, fv, offset, nbytes, value, mask)
+        for i in range(FRAME_BYTES):
+            if (v[i] ^ fv[i]) & m[i] & fm[i]:
+                return None
+            m[i] |= fm[i]
+            v[i] |= fv[i]
+    return bytes(m), bytes(v)
 
 
 def sessions(comps, family, base=FRAME):
@@ -154,22 +211,34 @@ def sessions(comps, family, base=FRAME):
             gaps.append(f"{key}: {why}")
         else:
             groups.append(alts)
+    if not gaps:
+        also, why = transport(comps, base)
+        if why:
+            gaps.append(why)
+        elif also:
+            groups.append(also)
     if gaps:
         return [], gaps
     n = 1
     for g in groups:
         n *= len(g)
-    if n > SESSIONS_MAX:
+    # A ceiling on the work first: some of the products are no packet at all
+    # and are dropped below, so the count that is refused is the one after.
+    if n > PRODUCTS_MAX:
         return [], [f"would take {n} sessions, {SESSIONS_MAX} at most"]
     products = [[]]
     for g in groups:
         products = [p + alt for p in products for alt in g]
     out = []
     for fields in products:
-        m, v = bytearray(FRAME_BYTES), bytearray(FRAME_BYTES)
-        for offset, nbytes, value, mask in fields:
-            _put(m, v, offset, nbytes, value, mask)
-        out.append((bytes(m).hex(), bytes(v).hex()))
+        got = joined(fields)
+        if got:
+            out.append((got[0].hex(), got[1].hex()))
+    if not out:
+        return [], ["no packet can match it: a later fragment carries no "
+                    "ports, flags or ICMP fields"]
+    if len(out) > SESSIONS_MAX:
+        return [], [f"would take {len(out)} sessions, {SESSIONS_MAX} at most"]
     return out, []
 
 
