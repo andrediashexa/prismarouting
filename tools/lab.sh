@@ -93,6 +93,7 @@ case "$LAB" in
   boot-iso|install-iso) LAB_MEM=${LAB_MEM:-10g} ;;
   # Three guests: the box at 6 GB, the subscribers and the internet at 1 GB.
   bench3vm) LAB_MEM=${LAB_MEM:-10g} ;;
+  onboard-nic) LAB_MEM=${LAB_MEM:-10g} ;;
 esac
 
 # THE BENCH'S CACHE, OUTSIDE THE TREE (#475). lab/bench3vm.sh keeps the ISO,
