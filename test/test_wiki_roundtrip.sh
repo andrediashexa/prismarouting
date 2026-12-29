@@ -578,6 +578,23 @@ else
       sed 's/^/    /' "$WORK/dirty.log"; }
 fi
 
+# The same page once it was created and its id pulled, wiki/.pulled not moved
+# (#758): it is on the wiki, and only an edit after that is waiting.
+IDREPO="$WORK/idrepo"; cp -r "$GITREPO" "$IDREPO"
+printf 'outra-pagina.md 11111111-2222-3333-4444-555555555555\n' >> "$IDREPO/wiki/.ids"
+gitid() { git -C "$IDREPO" -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@"; }
+gitid commit -q -a -m "the page's id"
+sh "$IDREPO/tools/wiki-status.sh" > "$WORK/id.log" 2>&1
+grep -q "outra-pagina.md" "$WORK/id.log" \
+  && bad "a page with a document id was reported as not on the wiki" \
+  || ok "a page created and given its id is not waiting"
+printf '\nmais uma linha\n' >> "$IDREPO/wiki/outra-pagina.md"
+gitid commit -q -a -m "edited after"
+sh "$IDREPO/tools/wiki-status.sh" --updatable > "$WORK/id.log" 2>&1
+grep -q "^wiki/outra-pagina.md$" "$WORK/id.log" \
+  && ok "and edited after that, it is one to push" \
+  || bad "an edit after the page's id was not reported: $(cat "$WORK/id.log")"
+
 before=$(cat "$GITREPO/wiki/primeiros-passos.md")
 if sh "$GITREPO/tools/wiki-pull.sh" > "$WORK/refused.log" 2>&1; then
   bad "wiki-pull.sh wiped the mirror with unpublished corrections in it"

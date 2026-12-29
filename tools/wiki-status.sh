@@ -47,6 +47,23 @@ PULL=$(git log -1 --format=%H -- wiki/.pulled)
 CHANGED=$(git diff --name-status "$PULL" HEAD -- wiki/ |
           grep -v -E '	wiki/(README\.md|\.pulled|\.ids)$' || true)
 
+# A PAGE WITH A DOCUMENT ID IS ON THE WIKI (#758). tools/wiki-create.sh makes
+# it, and only a pull writes its line in wiki/.ids; a pull committed for those
+# pages alone - because somebody else was half way through reorganising the rest
+# - does not move wiki/.pulled, and they read as pages the wiki did not have. So
+# an added page is compared against the commit that gave it its id: the same
+# since, it is published; edited since, it is one to push.
+CHANGED=$(printf '%s\n' "$CHANGED" | while IFS='	' read -r st page; do
+  [ -n "$st" ] || continue
+  if [ "$st" = A ] && git show HEAD:wiki/.ids 2>/dev/null |
+      grep -q "^${page#wiki/} "; then
+    at=$(git log -1 --format=%H -S"${page#wiki/} " -- wiki/.ids)
+    git diff --quiet "$at" HEAD -- "$page" && continue
+    st=M
+  fi
+  printf '%s\t%s\n' "$st" "$page"
+done)
+
 # THE SAME ANSWER, FOR A PROGRAM. tools/wiki-publish.sh needs the list of
 # pages that can be updated, and the only other way to get it would be to
 # parse the prose below or to re-derive it - a second computation of one truth,

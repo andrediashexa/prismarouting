@@ -98,6 +98,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- `tools/wiki-status.sh` said a page just created on the wiki did not exist
+  there, until a pull of the whole wiki was committed (#758). It reads the
+  page's document id now.
+
 ## 0.163.2 - FlowSpec for IPv6 matches length, DSCP, flow label and fragments, and limits and marks
 
 ### Added
