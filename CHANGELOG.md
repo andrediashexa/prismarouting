@@ -77,7 +77,21 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A network card DPDK has no driver for forwards all the same**
+  ([#754](https://github.com/andrediashexa/hexarouting/issues/754)), through
+  the driver Linux has for it. The onboard ports of a DL360 Gen9 (Broadcom
+  BCM5719) are such cards: the box took them from Linux, bound them to a driver
+  that could not use them, and they worked nowhere. `show hardware`, `show
+  interface` and the self-test name these cards. It is slower than a card on
+  DPDK, and how much was not measured. The card this box is reached on stays
+  with Linux.
+
 ### Fixed
+
+- **A card of several ports could keep every container from starting**
+  ([#755](https://github.com/andrediashexa/hexarouting/issues/755)). Ports that
+  share an IOMMU group had the group's device named once each, and the whole
+  stack was refused: no dataplane and no routing.
 
 - **`show interface` names the Linux interface only, without the internal TAP**
   ([#753](https://github.com/andrediashexa/hexarouting/issues/753)): the
