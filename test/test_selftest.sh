@@ -2761,6 +2761,30 @@ if said '\[FAIL\] the dataplane may claim any NIC'; then
 else
   ok "and it is not the dangerous case either"
 fi
+# THE CARDS DPDK HAS NO DRIVER FOR (#754), a DL360 Gen9's onboard ports: on
+# the dataplane through Linux's driver, and warned about on the console.
+nicconf 'dpdk {
+  # no card on this box has a DPDK driver. The dataplane starts
+  no-pci
+}'
+mkdir -p "$FAKE/root/run/prisma-routing"
+echo "eno1 0000:02:00.0 xdp-eno1 kernel" > "$FAKE/root/run/prisma-routing/hot-cards"
+run
+if said '\[warn\] NOT LOADED BY DPDK, which has no driver for it: eno1' \
+   && ! said 'no dataplane interface'; then
+  ok "a card on Linux's driver is a warning, by name, and not a dead box"
+else
+  bad "a card DPDK has no driver for: $(printf '%s\n' "$OUTPUT" | grep -i -A3 'DPDK\|no dataplane' || echo '<nothing>')"
+fi
+# None attached: the box forwards nothing, and that is the other sentence.
+rm -f "$FAKE/root/run/prisma-routing/hot-cards"
+run
+if said "no dataplane interface: DPDK has no driver for this box's network" \
+   && ! said 'NOT LOADED BY DPDK'; then
+  ok "and with none attached the box says it has no dataplane interface"
+else
+  bad "none attached: $(printf '%s\n' "$OUTPUT" | grep -i -A3 'DPDK\|no dataplane' || echo '<nothing>')"
+fi
 # DPDK on, nothing named, no no-pci. This is the one that takes the management
 # interface on the next boot.
 nicconf 'dpdk {

@@ -1,5 +1,4 @@
 #!/bin/sh
-# OFF-RED-AT-LEAST: 4
 # A box whose cards DPDK has no driver for, installed from the medium (#754).
 #
 #   sh tools/lab.sh onboard-nic        the box as it ships
