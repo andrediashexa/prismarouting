@@ -71,7 +71,7 @@ timeout 1000 python3 /src/lab/bench3vm_console.py "$T/box.sock" "$T/drive.log" "
 until_on 300 true || { echo "no ssh"; exit 1; }
 if [ "$MODE" = off ]; then
   echo "  MODE=off: the list is taken away, and the box started again without it"
-  on 'rm -f /usr/lib/prisma-routing/dpdk-pci-ids; systemctl reboot' 2>/dev/null
+  on 'rm -f /usr/share/prisma-routing/dpdk-pci-ids; systemctl reboot' 2>/dev/null
   sleep 25; until_on 400 true
 fi
 until_on 400 'systemctl is-active prisma-routing.service'

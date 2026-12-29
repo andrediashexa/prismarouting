@@ -143,6 +143,15 @@ with tempfile.TemporaryDirectory() as tmp:
           and prismash.dpdk_has_driver(tmp + "/none", LIST) is None,
           "and a list or a card that cannot be read is not a no")
 
+_yaml = open(os.path.join(REPO, "appliance", "compose.yaml")).read()
+_inst = open(os.path.join(REPO, "appliance", "install.sh")).read()
+check("- /usr/share/prisma-routing:/usr/share/prisma-routing:ro" in _yaml
+      and tune.DPDK_IDS_FILE == prismash.DPDK_IDS
+      == "/usr/share/prisma-routing/dpdk-pci-ids"
+      and '"$DESTDIR/usr/share/prisma-routing/dpdk-pci-ids"' in _inst,
+      "the list is where install.sh puts it and the management container "
+      "can read it")
+
 print("=== the warning ===")
 cards = ["eno1", "eno2", "eno3", "ens2f0"]
 said = prismash.card_warnings(cards, {"eno2", "ens2f0", "local0"}, {"eno2"},

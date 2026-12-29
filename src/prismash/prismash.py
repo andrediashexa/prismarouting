@@ -1867,9 +1867,11 @@ def kernel_cards(path=None):
 
 
 #: The cards the shipped dataplane has a DPDK driver for (#754), the list the
-#: tuner decides on.
+#: tuner decides on. In /usr/share/prisma-routing because the management
+#: container has that directory and not /usr/lib/prisma-routing: read there,
+#: the login VTY on a DL360 promised its ports to vfio-pci.
 DPDK_IDS = os.environ.get("PRISMA_DPDK_IDS",
-                          "/usr/lib/prisma-routing/dpdk-pci-ids")
+                          "/usr/share/prisma-routing/dpdk-pci-ids")
 
 
 def dpdk_has_driver(card, path=None):
@@ -28095,8 +28097,11 @@ class Shell:
         rc, out = self.dp.run("show interface")
         held = None
         if rc == 0 and out.strip():
-            held = sorted(n for n in routes.parse_interfaces(out)
-                          if n != "local0")
+            # The interfaces somebody has, as `show interface` lists them:
+            # this one still named every pair's TAP (#753), ten names on a
+            # DL360 with four ports and a VLAN.
+            held = sorted(routes.operator_interfaces(
+                routes.parse_interfaces(out)))
         return {"held": held, "nics": self.host_nics(),
                 "mgmt": self.default_route_nic(),
                 "claimed": self.claimed_at_boot()}

@@ -375,7 +375,7 @@ fi
 install -D -m 0755 "$REPO/appliance/prisma-hot-card" "$DESTDIR/usr/lib/prisma-routing/prisma-hot-card"
 # The cards the shipped dataplane has a DPDK driver for (#754), read by the
 # tuner and by `show hardware`.
-install -D -m 0644 "$REPO/appliance/dpdk-pci-ids" "$DESTDIR/usr/lib/prisma-routing/dpdk-pci-ids"
+install -D -m 0644 "$REPO/appliance/dpdk-pci-ids" "$DESTDIR/usr/share/prisma-routing/dpdk-pci-ids"
 install -D -m 0644 "$REPO/appliance/udev/90-prisma-hot-card.rules" \
   "$DESTDIR/lib/udev/rules.d/90-prisma-hot-card.rules"
 install -D -m 0755 "$REPO/appliance/selftest"         "$DESTDIR/usr/lib/prisma-routing/selftest"
