@@ -209,6 +209,7 @@ reference/prismash-vty-user-guide/show-commands/show-interface-the-dataplane-s-i
 reference/prismash-vty-user-guide/show-commands/show-log-what-happened-on-the-box.md 04a3c644-b75b-4909-b571-18cb760e2bd4
 reference/prismash-vty-user-guide/show-commands/the-other-show-commands.md 052bab0e-4c6d-4b4c-aa18-d0a0b0d215f6
 reference/prismash-vty-user-guide/vty-commands-operational-configuration-and-bulk-changes.md 114b911c-d3db-4d0f-85ee-6303cfceba87
+reference/prismash-vty-user-guide/vxlan-one-local-network-across-different-places.md 1407af54-de85-440a-b997-4c356eeca9a2
 reference/prismash-vty-user-guide/wireguard-tunnels.md 97250da8-f88e-41c5-b220-df64742bf3a3
 reference/timeouts-and-the-rfc-floors.md 52ec307f-bbb8-4ef1-ba85-83e7a1f70574
 reference/what-runs-on-the-box.md 7549c9da-aff7-4bc4-a644-0dee7561b0dc
@@ -255,6 +256,7 @@ referencia-2/vty-prismash-guia-de-uso/sd-wan-seleccion-de-camino-por-calidad-del
 referencia-2/vty-prismash-guia-de-uso/tuneles-gre-e-ipip.md dd7cc1d6-d7e0-4c55-93b2-941ccc4838a9
 referencia-2/vty-prismash-guia-de-uso/tuneles-ipsec.md 01f29f7b-ede8-483b-95ad-4fa716241da8
 referencia-2/vty-prismash-guia-de-uso/tuneles-wireguard.md 5dd9f1ef-e2f7-4379-89d5-783ddd9050be
+referencia-2/vty-prismash-guia-de-uso/vxlan-una-red-local-entre-lugares-distintos.md 004c658c-5d2c-4355-bc2e-7f5ec5a9d99d
 referencia/api-de-gerencia-grpc-para-quem-integra.md c53e3173-9ea8-47d6-97b1-74e7923ab686
 referencia/index.md 4e3d993b-52ab-453b-ad0a-ca3c23c53120
 referencia/multi-tenant-com-vrf.md 6e32b6c8-1bf2-445b-b200-63c4a8b2e87a
@@ -298,6 +300,7 @@ referencia/vty-prismash-guia-de-uso/sd-wan-hub-e-filiais-com-bgp.md f27c5350-fdc
 referencia/vty-prismash-guia-de-uso/tuneis-gre-e-ipip.md 072d4b45-257d-468c-b7f0-05079ec1610d
 referencia/vty-prismash-guia-de-uso/tuneis-ipsec.md 2634ed07-aa4b-437c-a61c-c59ec5302ae8
 referencia/vty-prismash-guia-de-uso/tuneis-wireguard.md 67d02713-2df0-4b91-836b-6338e06c1545
+referencia/vty-prismash-guia-de-uso/vxlan-uma-rede-local-entre-lugares-diferentes.md f0f4de1f-ca96-4cf9-ad6a-88b649ebdebd
 start-here/access-login-and-roles.md c9cda7dc-ee21-49ae-80af-7f8381399922
 start-here/appliance-installation/index.md 49d67a01-f95d-4a51-a416-e02b14d031b5
 start-here/appliance-installation/installation-records-two-disk-mirror-and-unattended-install.md 0380aa14-a68e-4762-adca-ec005380b587
