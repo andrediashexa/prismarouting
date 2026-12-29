@@ -77,6 +77,19 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Layer-2 segments over VXLAN, with the far ends typed by hand**
+  ([#758](https://github.com/andrediashexa/hexarouting/issues/758), stage 1 of
+  [#746](https://github.com/andrediashexa/hexarouting/issues/746)): `segment
+  <name>` with `vni`, `source`, `remote`, `interface` and `mac-limit`. A port is
+  a card or a VLAN; the network underneath is IPv4 or IPv6. A commit refuses by
+  name what cannot be bridged, and warns when a full frame does not fit
+  underneath. `show segment` says what the dataplane holds of each and counts
+  each far end; `show segment <name> mac` lists the MAC addresses heard. In the
+  API: `ListSegments` and `ListSegmentMacs`. VXLAN does not encrypt, and bridged
+  traffic is not translated by the CGNAT.
+- **Reading a segment's MAC addresses stops no worker** (#758). VPP held all of
+  them for its own dump, 4.6 ms with an empty table and 25 ms with 16384
+  addresses.
 - **The wiki has a page for MPLS** ([#731](https://github.com/andrediashexa/hexarouting/issues/731)),
   in Portuguese, English and Spanish: LDP, labeled BGP, L3VPN and RSVP-TE, what
   happens when a neighbour goes away, and what does not exist yet. The labs now

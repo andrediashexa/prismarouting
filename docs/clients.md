@@ -27,6 +27,11 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## Next release - Layer-2 segments over VXLAN
+
+* **Contract:** additive (`prisma.proto` sha256 `37c21b9c07c22e1775bac7377da06d717129f4ee74c25da36030cb2d82f84b44`). New: `OperationalService.ListSegments` and `ListSegmentMacs` (#758), with `Segment`, `SegmentPort`, `SegmentRemote` and `SegmentMac`. `in_dataplane` is read from the dataplane and never assumed; `unreadable` means it did not answer; the packet counters start when the tunnel is made. The `segment` statements are written as lines through `Edit`.
+* **Releases 0.158.4 to 0.163.2 have no entry here.** What they changed for a client is in `CHANGELOG.md` and in the contract's own comments.
+
 ## 0.158.3 - The IOS-XE interop rows are measured
 
 * **Contract:** unchanged (`prisma.proto` sha256 `dfc628c47b307b1972c5a2142599a9cf83dd192deaec2b2a14608723570fb5b1`, the same as 0.158.2).

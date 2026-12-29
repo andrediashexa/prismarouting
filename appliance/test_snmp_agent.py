@@ -1283,6 +1283,10 @@ _tc = agent.vpp_cards({3: "tun3", 6: "tun4096"}, {},
                       {"tun3": {"admin": "up", "mtu": 1400, "idx": 3}}, {}, {})
 check([r["name"] for r in _tc] == ["tun3"],
       f"the tunnel is a row and its pair's TUN end is not: {_tc}")
+_tc = agent.vpp_cards({3: "ens19", 6: "vxlan_tunnel0"}, {},
+                      {"ens19": {"admin": "up", "mtu": 1500, "idx": 3}}, {}, {})
+check([r["name"] for r in _tc] == ["ens19"],
+      f"a segment's VXLAN tunnel is not a row (#758): {_tc}")
 check(agent.if_type("tun3") == 131 and agent.if_type("tun4096") == 6,
       "a tunnel is ifType tunnel(131); the TUN end of a pair is not one")
 # The dataplane's own `sw_interface_dump` (#728), as vpp_papi names the flags:

@@ -704,7 +704,7 @@ FORCE_VAT2 = os.environ.get("PRISMA_API", "") == "vat2"
 # gre and mss_clamp for the tunnels (#626), wireguard for its mode (#627);
 # ipip is VPP's core, already read.
 API_PLUGINS = ("acl", "bpa", "dhcp", "gre", "lcp", "mss_clamp", "policer",
-               "policer_types", "urpf", "vrrp", "wireguard")
+               "policer_types", "urpf", "vrrp", "vxlan", "wireguard")
 
 
 class _PapiTeardown(logging.Filter):
@@ -1112,6 +1112,12 @@ VTY_MESSAGES = frozenset({
     "classify_add_del_table", "classify_add_del_session",
     "classify_table_by_interface", "input_acl_set_interface",
     "ip_route_dump",
+    # A layer-2 segment (#758): its bridge domain, its VXLAN tunnels, its
+    # ports and their VLAN tags, and the MAC addresses heard.
+    "bridge_domain_add_del_v2", "bridge_domain_dump",
+    "bridge_domain_set_learn_limit", "sw_interface_set_l2_bridge",
+    "l2_interface_vlan_tag_rewrite", "l2_fib_table_dump",
+    "vxlan_add_del_tunnel_v3", "vxlan_tunnel_v2_dump",
     # FlowSpec (#730): the ACL plugin's list of drop rules, and where it is
     # applied, and the dumps that read both back.
     "acl_add_replace", "acl_del", "acl_dump", "acl_interface_set_acl_list",
