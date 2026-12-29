@@ -217,4 +217,5 @@ t = gen["Labels"](dict(table, Extra="x"))
 gen["dashboard"](t, "", {})
 check(t.unused() == ["Extra"], "and so is a translation of nothing")
 
+print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
