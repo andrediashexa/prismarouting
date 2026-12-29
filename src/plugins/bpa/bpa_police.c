@@ -265,19 +265,26 @@ VLIB_REGISTER_NODE (bpa_ip6_police_node) = {
   .next_nodes = { [BPA_POLICE_NEXT_DROP] = "ip6-drop" },
 };
 
-/* Where VPP's node is: what comes before and after it does not change. */
+/* Where VPP's node was: after the reassembly and the drops, and before the
+ * CGNAT writes an address the tables do not look for. */
 VNET_FEATURE_INIT (bpa_ip4_police, static) = {
   .arc_name = "ip4-unicast",
   .node_name = "bpa-ip4-police",
-  .runs_after = VNET_FEATURES ("ip4-policer-classify"),
-  .runs_before = VNET_FEATURES ("ipsec4-input-feature"),
+  .runs_after = VNET_FEATURES ("ip4-sv-reassembly-feature",
+			       "ip4-policer-classify"),
+  .runs_before = VNET_FEATURES ("ipsec4-input-feature", "bpa-out2in",
+				"bpa-out2in-handoff", "bpa-in2out-handoff",
+				"bpa-in2out"),
 };
 
 VNET_FEATURE_INIT (bpa_ip6_police, static) = {
   .arc_name = "ip6-unicast",
   .node_name = "bpa-ip6-police",
-  .runs_after = VNET_FEATURES ("ip6-policer-classify"),
-  .runs_before = VNET_FEATURES ("ipsec6-input-feature"),
+  .runs_after = VNET_FEATURES ("ip6-sv-reassembly-feature",
+			       "ip6-policer-classify"),
+  .runs_before = VNET_FEATURES ("ipsec6-input-feature",
+				"bpa-nat64-in2out-handoff",
+				"bpa-nat64-in2out"),
 };
 
 /*

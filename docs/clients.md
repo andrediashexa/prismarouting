@@ -29,7 +29,7 @@ generated from the VTY's grammar.
 
 ## 0.163.4 - A FlowSpec rate limit holds with any number of workers
 
-* **Contract:** unchanged (the same `prisma.proto` as 0.163.3). A rate that `ListFlowspecRules` says is enforced is now held with more than one worker (#759).
+* **Contract:** unchanged (`prisma.proto` sha256 `37c21b9c07c22e1775bac7377da06d717129f4ee74c25da36030cb2d82f84b44`, the same as 0.163.3). A rate that `ListFlowspecRules` says is enforced is now held with more than one worker (#759).
 
 ## 0.163.3 - Layer-2 segments over VXLAN
 

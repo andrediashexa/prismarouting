@@ -49,6 +49,8 @@ start_vpp() {  # <box>
   _n=0
   until vppctl -s "/run/vpp/$1/cli.sock" show version >/dev/null 2>&1 || [ "$_n" -ge 60 ]; do
     sleep 0.5; _n=$((_n + 1)); done
+  vppctl -s "/run/vpp/$1/cli.sock" show version >/dev/null 2>&1 || {
+    echo "VPP did not start"; tail -20 "/tmp/vpp-$1.log"; exit 1; }
   for _i in lan up; do
     vb "$1" create host-interface v2 name "$1-$_i" >/dev/null; vb "$1" set interface state "host-$1-$_i" up
   done
