@@ -136,6 +136,40 @@ if [ "$MODE" = on ]; then
   sleep 12
   expect_in "after four refreshes the tunnel is still up" ":ingress:up:" "$(state_of /tmp/h-state.json)"
   expect_in "and M still holds it" ":transit:up:" "$(state_of /tmp/m-state.json)"
+  # A LABEL IS WITHDRAWN BY SILENCE TOO. Everything below is a neighbour that
+  # says nothing: no PathTear, no ResvTear. RFC 2205 3.7 gives the head
+  # (3 + 0.5) * 1.5 * refresh to notice, 15.75 s at the 3 s set here, and a head
+  # that goes on pushing the label sends the traffic to nobody.
+  labels_of() { ip netns exec "$1" ip -f mpls route show 2>/dev/null | grep -c "via inet"; }
+  echo "=== M's daemon dies without a word ==="
+  _t0=$(date +%s); kill -9 "$(ps -eo pid,args | awk '/python3 .*prisma-routing-rsvp/ {print $1}' | while read -r p; do
+    grep -qz 'PRISMA_RSVP_STATE=/tmp/m-state.json' "/proc/$p/environ" 2>/dev/null && echo "$p"; done | head -1)"
+  wait_for 40 sh -c '! ip route show 10.8.8.8/32 | grep -q encap'
+  _t=$(($(date +%s) - _t0)); echo "    the head let go after $_t s"
+  expect_not_in "the head takes its route back by itself" "encap" "$(ip route show 10.8.8.8/32 2>&1)"
+  expect "within the lifetime of the state, 16 s, and a refresh ($_t s)" test "$_t" -le 20
+  sleep 2
+  expect_not_in "and VPP lost the label" "mpls-label" "$(vppctl show ip fib 10.8.8.8/32 2>&1)"
+  expect_not_in "the VTY does not say the tunnel is up" " up " "$(PRISMA_RSVP_STATE=/tmp/h-state.json $HX -c "show mpls traffic-eng tunnel" 2>&1)"
+  echo "=== M's daemon starts again ==="
+  ip netns exec M env PRISMA_RSVP_CONFIG=/tmp/m.json PRISMA_RSVP_STATE=/tmp/m-state.json python3 $RSVP >> /tmp/m.log 2>&1 &
+  wait_for 40 sh -c 'ip route show 10.8.8.8/32 | grep -q encap'
+  sleep 2; ip netns exec host ping -c 4 -W 2 -i 0.4 10.8.8.8 > /tmp/ping3.txt 2>&1
+  echo "    head: $(state_of /tmp/h-state.json); M's labels: $(ip netns exec M ip -f mpls route show | tr '\n' ';')"
+  expect_in "the tunnel comes back by itself" ":ingress:up:" "$(state_of /tmp/h-state.json)"
+  expect_in "with traffic" " 0% packet loss" "$(cat /tmp/ping3.txt)"
+  expect "and M holds one label for it, not the dead daemon's too ($(labels_of M))" test "$(labels_of M)" = 1
+  echo "=== the link to M goes down, and comes back ==="
+  ip netns exec M ip link set veth-m0 down
+  wait_for 40 sh -c '! ip route show 10.8.8.8/32 | grep -q encap'
+  expect_not_in "the head's route goes" "encap" "$(ip route show 10.8.8.8/32 2>&1)"
+  sleep 2; expect_not_in "and VPP's label" "mpls-label" "$(vppctl show ip fib 10.8.8.8/32 2>&1)"
+  ip netns exec M ip link set veth-m0 up; sleep 1
+  ip netns exec M ip route replace 10.7.7.0/24 via 10.0.0.1
+  wait_for 60 sh -c 'ip route show 10.8.8.8/32 | grep -q encap'
+  sleep 2; ip netns exec host ping -c 2 -W 1 10.8.8.8 >/dev/null 2>&1; ip netns exec host ping -c 4 -W 2 -i 0.4 10.8.8.8 > /tmp/ping4.txt 2>&1
+  echo "    head: $(state_of /tmp/h-state.json)"
+  expect_in "and the tunnel carries traffic again" " 0% packet loss" "$(cat /tmp/ping4.txt)"
   echo "=== the tunnel removed, in the VTY ==="
   PRISMA_RSVP_CONFIG=/tmp/h.json $HX -c configure \
     -c "no mpls traffic-eng tunnel to-tail" -c commit 2>&1 | tail -3 | sed 's/^/  vty: /'
