@@ -2,6 +2,12 @@
 
 Lo que una máquina virtual necesita para que el equipo reenvíe tráfico, y lo que cambia en ella respecto a un servidor físico. Para quien va a evaluar el producto en un hipervisor, o ponerlo en producción en uno.
 
+
+:::info
+**¿Quiere el paso a paso?** La guía [Instalar en una VM de Proxmox](/s/wiki-es/doc/instalar-en-una-vm-de-proxmox-p29wAdK4Os) va de la creación de la VM al rendimiento máximo, en ocho pasos cortos. Esta página explica lo que el equipo ajusta solo en una VM.
+
+:::
+
 # Memoria y procesador
 
 | Recurso | Qué solicitar | Qué pasa si falta |

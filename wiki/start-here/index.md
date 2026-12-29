@@ -5,7 +5,7 @@ From zero to a CGNAT translating traffic, in three steps. If this is your first 
 | Step | Page | Answers |
 |------|------|---------|
 | 1\. Size | [How much machine and how many IPs do I need](/s/wiki/doc/how-much-machine-and-how-many-ips-do-i-need-mrhkywJ3gv) | The minimum machine, how many public addresses and how much log, on one screen |
-| 2\. Install | [Appliance installation](/s/wiki/doc/appliance-installation-gliHrNahhB) | How the ISO installs, what it asks and how to automate it |
+| 2\. Install | [Appliance installation](/s/wiki/doc/appliance-installation-gliHrNahhB) · guides for a [physical server](/s/wiki-en/doc/installing-on-a-physical-server-UbNQDIex5u) and a [Proxmox VM](/s/wiki-en/doc/installing-in-a-proxmox-vm-4eY32LD4YN) | How the ISO installs, what it asks and how to automate it |
 | 3\. Configure | [Getting started](/s/wiki/doc/getting-started-WksYlCtcGd), then [Configure the CGNAT step by step](/s/wiki/doc/configure-cgnat-step-by-step-jU9hEJYMch) | From the ISO to the prompt, and from the prompt to the first translated subscriber, with the screen the box shows at each step |
 
 Prefer to start from a ready-made configuration? The [Configuration examples](/s/wiki/doc/configuration-examples-K187YQC88i) bring each scenario complete, to copy and adjust.
