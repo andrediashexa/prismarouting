@@ -56,6 +56,8 @@ STARTUP=${PRISMA_VPP_STARTUP:-$ROOT/etc/vpp/startup.conf}
 STATE=${PRISMA_HOT_CARDS:-$ROOT/run/prisma-routing/hot-cards}
 SYSTEMCTL=${PRISMA_SYSTEMCTL:-systemctl}
 UDEVADM=${PRISMA_UDEVADM:-udevadm}
+TC=${PRISMA_TC:-tc}
+SYSCTL=${PRISMA_SYSCTL:-sysctl}
 GIVE_BACK=${PRISMA_GIVE_BACK:-/usr/lib/prisma-routing/give-the-card-back}
 # The cards the dataplane held when a restart began, for the tuner to claim
 # again (#576). prisma-routing-tune reads the same path.
@@ -92,6 +94,63 @@ linux_uses() {  # <netdev>
   [ -n "$($IP -4 -o addr show dev "$1" 2>/dev/null)" ] && return 0
   $IP route show default 2>/dev/null | grep -q " dev $1\( \|$\)" && return 0
   return 1
+}
+
+# THE KERNEL HANDS OVER WHAT ARRIVED, as it arrived (#754). GRO joins a
+# connection's packets into one of up to 64 KB, which is over any MTU the
+# dataplane forwards at. ioctl and not ethtool(8): the medium has none.
+gro_off() {  # <kernel name>
+  python3 - "$1" 2>/dev/null <<'PY'
+import array, fcntl, socket, struct, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def ask(cmd, value):
+    b = array.array("B", struct.pack("II", cmd, value))
+    fcntl.ioctl(s, 0x8946, struct.pack("16sP8x", sys.argv[1].encode(),
+                                       b.buffer_info()[0]))
+    return struct.unpack("II", b.tobytes())[1]
+ask(0x2c, 0)                                     # ETHTOOL_SGRO
+try:
+    flags = ask(0x25, 0)                         # ETHTOOL_GFLAGS
+    ask(0x26, flags & ~(1 << 15))                # ETHTOOL_SFLAGS, LRO off
+except OSError:
+    pass
+PY
+}
+
+# A CARD DPDK HAS NO DRIVER FOR, ON THE DATAPLANE THROUGH A PACKET SOCKET
+# (#754). Not AF_XDP, which is what a hot card gets: these cards have no
+# native XDP either, and measured on 8139cp in a KVM guest VPP asks for native
+# and is refused, "xsk_socket__create() failed: Operation not supported". With
+# a program of its own it attaches in the kernel's generic mode, and there a
+# VLAN tag the card took off in hardware is lost: XDP cannot see it. The
+# packet socket reports the tag and VPP puts it back.
+#
+# `v2`: VPP's default, TPACKET_V3, hands packets over a block at a time and
+# waits for the block to fill or time out. Measured over a veth, a ping took
+# 4.9 ms on average with it and 0.2 ms with v2.
+#
+# THE KERNEL IS KEPT FROM ANSWERING TOO. The card keeps its MAC and the
+# dataplane has the same one, so every packet is also the kernel's, and it
+# would route it a second time. A packet socket is given its copy before the
+# ingress hook runs, so a drop there takes the kernel's copy and not ours.
+#
+# UNDONE WHEREVER THE CARD GOES BACK: left on a card Linux is using again, the
+# drop is a card that receives nothing and shows no error.
+release_packet() {  # <kernel name>
+  $TC qdisc del dev "$1" clsact 2>/dev/null
+  $IP link set dev "$1" promisc off 2>/dev/null
+}
+
+attach_packet() {  # <name> <kernel name> <mac>
+  $SYSCTL -qw "net.ipv6.conf.$2.disable_ipv6=1" >/dev/null 2>&1
+  gro_off "$2" || echo "GRO could not be turned off on $2"
+  $IP link set dev "$2" promisc on
+  $TC qdisc del dev "$2" clsact 2>/dev/null
+  $TC qdisc add dev "$2" clsact 2>&1 \
+    && $TC filter add dev "$2" ingress matchall action drop 2>&1 \
+    || { echo "the kernel would answer beside the dataplane"; return 1; }
+  $VPPCTL create host-interface v2 name "$2" ${3:+hw-addr "$3"} 2>&1 | grep -v "^host-$2"
+  $VPPCTL set interface name "host-$2" "$1" 2>&1
 }
 
 add() {  # <netdev>
@@ -163,27 +222,34 @@ add() {  # <netdev>
     return 1
   fi
   $IP link set dev "$k" up
-  if ! out=$($VPPCTL create interface af_xdp host-if "$k" name "$n" num-rx-queues all 2>&1) \
+  if [ "$kind" = kernel ]; then
+    out=$(attach_packet "$n" "$k" "$mac")
+  else
+    out=$($VPPCTL create interface af_xdp host-if "$k" name "$n" num-rx-queues all 2>&1)
+  fi
+  if [ $? != 0 ] \
        || ! $VPPCTL show hardware "$n" 2>/dev/null | grep -q "^$n "; then
     # Put the card back exactly as it came: a card half-taken is one neither
     # Linux nor the dataplane can use.
     $IP link set dev "$k" down
     $IP link set dev "$k" name "$n"
-    say "$n: the dataplane refused it through AF_XDP, so it stays with Linux:"
+    [ "$kind" = kernel ] && release_packet "$k"
+    say "$n: the dataplane refused it, so it stays with Linux:"
     say "    $out"
     return 1
   fi
-  [ -n "$mac" ] && $VPPCTL set interface mac address "$n" "$mac" >/dev/null 2>&1
+  [ "$kind" != kernel ] && [ -n "$mac" ] && $VPPCTL set interface mac address "$n" "$mac" >/dev/null 2>&1
   mkdir -p "$(dirname "$STATE")"
   # One row a card: a dataplane Docker started again is given its cards again.
   if [ -f "$STATE" ]; then
     awk -v n="$n" '$1 != n' "$STATE" > "$STATE.new" && mv "$STATE.new" "$STATE"
   fi
-  say "$n: on the dataplane through AF_XDP (kernel name $k), forwarding now."
   if [ "$kind" = kernel ]; then
+    say "$n: on the dataplane through the kernel's driver (kernel name $k)."
     echo "$n ${pci:--} $k kernel" >> "$STATE"
     say "    DPDK has no driver for this card, so it stays on the kernel's."
   else
+    say "$n: on the dataplane through AF_XDP (kernel name $k), forwarding now."
     echo "$n ${pci:--} $k" >> "$STATE"
     say "    'system dataplane restart' moves it to DPDK when you choose."
   fi
@@ -208,6 +274,7 @@ attach_kernel() {
     while read -r n _pci k _kind; do
       [ -n "$k" ] && [ -e "$SYSNET/$k/device" ] || continue
       $VPPCTL show hardware "$n" 2>/dev/null < /dev/null | grep -q "^$n " && continue
+      release_packet "$k"
       $IP link set dev "$k" down 2>/dev/null
       $IP link set dev "$k" name "$n" 2>/dev/null \
         && say "$n: the dataplane that held it is gone; attaching it again"
@@ -400,8 +467,9 @@ restart_dataplane() {
   rm -f "$names"
   # The dataplane that knew those interfaces is gone from here on.
   if [ -f "$STATE" ]; then
-    while read -r n _pci k; do
+    while read -r n _pci k kind; do
       [ -n "$k" ] || continue
+      [ "$kind" = kernel ] && release_packet "$k"
       $IP link set dev "$k" down 2>/dev/null
       if $IP link set dev "$k" name "$n" 2>/dev/null; then
         say "$n: handed back to the kernel under its own name"
@@ -419,6 +487,7 @@ restart_dataplane() {
     [ -e "$d/device" ] || continue
     k=${d##*/}; n=${k#xdp-}
     [ -e "$SYSNET/$n" ] && { say "$n: taken, so $k keeps its name"; continue; }
+    release_packet "$k"
     $IP link set dev "$k" down 2>/dev/null
     if $IP link set dev "$k" name "$n" 2>/dev/null; then
       say "$n: handed back to the kernel under its own name (no record)"

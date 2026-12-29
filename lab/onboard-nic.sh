@@ -41,7 +41,7 @@ until_on() {  # <seconds> <command>
   return 1
 }
 # not a unit: does the box answer through its dataplane port
-answers() { ping -c 5 -i 0.3 -W 1 198.51.100.1 2>/dev/null | grep -oE '[0-9]+ received' | cut -d' ' -f1; }
+answers() { ping -c 5 -i 0.3 -W 1 "${1:-198.51.100.1}" 2>/dev/null | grep -oE '[0-9]+ received' | cut -d' ' -f1; }
 
 echo "=========== installed from $(basename "$ISO") ==========="
 mount -o loop,ro "$ISO" /mnt/iso && cp /mnt/iso/live/vmlinuz /mnt/iso/live/initrd "$T/bf/"; umount /mnt/iso
@@ -59,6 +59,7 @@ grep -aq "Prisma Routing installed to /dev/vda" "$T/install.log" \
 echo "  installed"
 
 ip tuntap add dev tdp mode tap && ip addr add 198.51.100.2/30 dev tdp && ip link set tdp up
+ip link add link tdp name tdp.7 type vlan id 7 && ip addr add 198.51.100.6/30 dev tdp.7 && ip link set tdp.7 up
 qemu-system-x86_64 -enable-kvm -cpu host -m 6144 -smp 4 -display none \
   -drive file="$T/box.qcow2",format=qcow2,if=virtio \
   -chardev socket,id=s0,path=$T/box.sock,server=on,wait=off,logfile=$T/console.log -serial chardev:s0 \
@@ -84,8 +85,8 @@ on 'cat /run/prisma-routing/hot-cards; journalctl -b --no-pager -u prisma-routin
 
 echo
 echo "=========== an address, committed and saved ==========="
-on "prismash -c configure -c 'interface ens16' -c 'ip address 198.51.100.1/30' -c 'no shutdown' -c exit -c commit -c exit -c save" 2>&1 | sed 's/^/  /'
-sleep 5; P1=$(answers); echo "  answered: ${P1:-0} of 5"
+on "prismash -c configure -c 'interface ens16' -c 'ipv4 address 198.51.100.1/30' -c 'no shutdown' -c exit -c 'interface ens16.7' -c 'vlan 7' -c 'ipv4 address 198.51.100.5/30' -c 'no shutdown' -c exit -c commit -c exit -c save" 2>&1 | sed 's/^/  /'
+sleep 5; P1=$(answers); V1=$(answers 198.51.100.5); echo "  answered: ${P1:-0} of 5, and ${V1:-0} of 5 on VLAN 7"
 CNT=$(on "vppctl show interface ens16" 2>&1); echo "$CNT" | sed 's/^/  /' | head -8
 
 echo
@@ -98,7 +99,7 @@ echo
 echo "=========== a reboot ==========="
 on 'systemctl reboot' 2>/dev/null; sleep 25
 until_on 400 'systemctl is-active prisma-routing.service'; sleep 8
-P3=$(answers); echo "  answered: ${P3:-0} of 5"
+P3=$(answers); V3=$(answers 198.51.100.5); echo "  answered: ${P3:-0} of 5, and ${V3:-0} of 5 on VLAN 7"
 NOTE=$(on "prismash -c 'show interface'" 2>&1); echo "$NOTE" | sed 's/^/  /'
 SELF=$(on 'journalctl -b --no-pager -o cat -u prisma-routing-selftest.service' 2>&1); echo "$SELF" | grep -iE "kernel's driver|dataplane interface|FAIL" | sed 's/^/  | /'
 SPEED=$(on 'command -v iperf3 >/dev/null && echo yes || echo no')
@@ -110,9 +111,10 @@ expect_in "the card DPDK cannot drive is on the dataplane under its own name" "e
 expect_in "and is still on its kernel driver" "0000:00:10.0 8139cp" "$DRV"
 expect_in "the management card is Linux's, as installed" "0000:00:09.0 8139cp" "$DRV"
 expect "the box answers through the dataplane" test "${P1:-0}" -ge 4
+expect "and on a VLAN, whose tag this card takes off in hardware" test "${V1:-0}" -ge 4
 expect_in "and the dataplane counted the packets" "rx packets" "$CNT"
 expect "again after 'system dataplane restart'" test "${P2:-0}" -ge 4
-expect "again after a reboot, from the saved configuration" test "${P3:-0}" -ge 4
+expect "again after a reboot, from the saved configuration" test "${P3:-0}" -ge 4 -a "${V3:-0}" -ge 4
 expect_in "'show interface' says how it forwards" "DPDK has no driver for it" "$NOTE"
 expect_in "'show hardware' does not promise it to DPDK" "DPDK has no driver for this card" "$HW"
 expect_in "and the self-test says so on the console" "forwarding through the kernel's driver" "$SELF"

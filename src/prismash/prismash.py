@@ -1850,7 +1850,7 @@ def hot_cards(path=None):
 
 def kernel_cards(path=None):
     """
-    {netdev: name} of the cards on AF_XDP because DPDK has no driver for them
+    {netdev: name} of the cards on the kernel's driver because DPDK has none
     (#754): what the kernel calls each now, and the name the operator knows.
     The last word of a row of the record says which kind it is.
     """
@@ -1906,7 +1906,7 @@ def hot_card_notes(names, path=None):
         # #754: how such a card is on every start. A restart does not move it.
         out = ["  " + ", ".join(kernel) + ": DPDK has no driver for it, so it "
                "forwards through",
-               "    the kernel's driver (AF_XDP), slower than a card on DPDK"]
+               "    the kernel's driver, slower than a card on DPDK"]
     hot = sorted(n for n in hot_cards(path) if n in names and n not in kernel)
     if not hot:
         return out
@@ -28202,8 +28202,8 @@ class Shell:
                 # saying it would is how a DL360's onboard ports came to be
                 # promised to vfio-pci and work nowhere (#754).
                 print_prose("DPDK has no driver for this card, so it stays on "
-                            "this one and the dataplane forwards through it "
-                            "(AF_XDP), slower than a card on DPDK",
+                            "this one and the dataplane forwards through it, "
+                            "slower than a card on DPDK",
                             indent="      ")
             elif not n["dpdk"]:
                 # ASKED, NOT RE-DERIVED. appliance/bind-dataplane-nic decides

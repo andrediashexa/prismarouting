@@ -1361,9 +1361,9 @@ with tempfile.TemporaryDirectory() as root:
     check("no-pci" in out and "dev 0000:02:00" not in out
           and "no card on this box has a DPDK driver" in out,
           "no onboard port is given to DPDK, and the dataplane still starts")
-    check("(AF_XDP)" in out and "eno2 eth0" in out,
+    check("through the kernel's driver" in out and "eno2 eth0" in out,
           f"and both are named as the kernel's: "
-          f"{[l for l in out.splitlines() if 'AF_XDP' in l]}")
+          f"{[l for l in out.splitlines() if 'kernel' in l]}")
     out = run(root, "--dpdk-ids", _IDS, "--kernel-cards")
     check(out.split() == ["eno2", "eth0"], f"--kernel-cards lists them: {out!r}")
     out = run(root, "--dpdk-ids", _IDS, "--would-claim", "eno2")

@@ -1183,8 +1183,8 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
     # --------------------- THE CARDS DPDK HAS NO DRIVER FOR (#754).
     #
     # Taken out of the claim before anything is bound: they stay on their
-    # kernel driver and prisma-hot-card attaches them to the dataplane through
-    # AF_XDP once it answers. The one this box is reached on is not attached:
+    # kernel driver and prisma-hot-card attaches them to the dataplane once it
+    # answers. The one this box is reached on is not attached:
     # its address is Linux's, and the way back below is worked out for a card
     # DPDK takes.
     kernel_cards = without_dpdk(topo, claimed, dpdk_ids(dpdk_ids_path))
@@ -1509,7 +1509,7 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
         # what: an override, every card, every card but the reserve, or the
         # last card with a reserve it could not honour.
         "claim_why": claim_why,
-        # #754: attached through AF_XDP because DPDK has no driver for them,
+        # #754: on the dataplane through the kernel's driver,
         # and the card of that kind this box is reached on, left to Linux.
         "kernel_cards": kernel_cards,
         "kernel_mgmt": kernel_mgmt,
@@ -2277,7 +2277,7 @@ def render_vpp(p):
             "kernel-driver":
                 "no card on this box has a DPDK driver. The dataplane starts\n"
                 "  # without one, and is given these through the kernel's\n"
-                "  # driver (AF_XDP): "
+                "  # driver: "
                 + (" ".join(p["kernel_cards"]) or "none"),
             "no-way-back": (
                 f"'{p['no_way_back']}', the only card this box has,\n"
@@ -2665,7 +2665,7 @@ def render_report(p, vpp_base):
         out.append("# dataplane NIC PCI address: none, because this box has "
                    "no card the dataplane could claim")
     if p["kernel_cards"]:
-        out.append("# through the kernel's driver (AF_XDP), because DPDK has "
+        out.append("# through the kernel's driver, because DPDK has "
                    "none for them: " + " ".join(p["kernel_cards"]))
     if p["kernel_mgmt"]:
         out.append(f"# '{p['kernel_mgmt']}' has no DPDK driver either and "
