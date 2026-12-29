@@ -245,6 +245,9 @@ OPERATIONAL_RULES = [
     # #642: each steering rule and whether it steers or fell back.
     (["show", "traffic-steering"], "typed",
      "OperationalService.ListSteeringRules", "#642"),
+    # #758: a layer-2 segment and the MAC addresses heard in it.
+    (["show", "segment"], "typed",
+     "OperationalService.ListSegments / ListSegmentMacs", "#758"),
     # #740: each RSVP-TE LSP the box is head, transit or tail of.
     # #741: LDP's neighbours, bindings and hellos, and the label table.
     (["show", "mpls", "ldp"], "typed", "OperationalService.GetMpls", "#741"),
@@ -542,7 +545,9 @@ BLOCK_ENTRIES = {"config": ("nat", "rpki", "bfd", "router", "interface", "mpls",
                             # #642: the block, and a rule in it.
                             "traffic-steering",
                             # #730: three statements, read from flowspec.json.
-                            "flowspec"),
+                            "flowspec",
+                            # #758: statements, read back by ListSegments.
+                            "segment"),
                  "traffic-steering": ("rule",),
                  # #597: `aaa` holds one level, `radius`.
                  "aaa": ("radius",),

@@ -26,6 +26,7 @@ import json
 import re
 
 from config import _is_lcp_tap
+import l2seg
 
 from system import is_number
 
@@ -656,7 +657,8 @@ def operator_interfaces(names):
     out of the configuration read back from the box. One reading, so a name
     cannot be configuration here and noise there.
     """
-    return [n for n in names if n != NULL_INTERFACE and not _is_lcp_tap(n)]
+    return [n for n in names if n != NULL_INTERFACE and not _is_lcp_tap(n)
+            and not l2seg.is_tunnel_name(n)]
 
 
 def lcp_pairs(show_lcp: str) -> dict:

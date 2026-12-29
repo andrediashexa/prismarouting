@@ -21,7 +21,7 @@
 
 | Class | Commands |
 |---|---|
-| typed | 1095 |
+| typed | 1097 |
 | text | 4 |
 | none | 0 |
 | n/a | 61 |
@@ -196,6 +196,7 @@ screen as text, for a console.
 | `show interface <interface>` | typed | OperationalService.ListInterfaces | every account |  |
 | `show hardware` | typed | OperationalService.GetHardware | every account |  |
 | `show version` | typed | OperationalService.GetVersion | every account |  |
+| `show segment <segment> mac` | typed | OperationalService.ListSegments / ListSegmentMacs | every account | #758 |
 | `show flowspec` | typed | OperationalService.ListFlowspecRules | every account | #730 |
 | `show mpls ldp neighbor` | typed | OperationalService.GetMpls | every account | #741 |
 | `show mpls ldp binding` | typed | OperationalService.GetMpls | every account | #741 |
@@ -279,6 +280,7 @@ Entered with `configure`; `EditRequest.path` = `[]`; changed by: administrator.
 | `mpls ldp` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `mpls traffic-eng router-id <address>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `mpls traffic-eng tunnel <name>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
+| `segment <segment>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `flowspec interface <interface>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `flowspec peer <address>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |
 | `flowspec maximum-rules <1-10000>` | typed | ConfigService.Edit (path) | enters the block; its statements are classified under it, and GetConfig reads them by area |

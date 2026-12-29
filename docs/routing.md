@@ -1498,9 +1498,71 @@ without one, and a peer that insists on Router Alert cannot be spoken to
 through the dataplane. It was written against its own three-router lab and the
 RFC, not against another vendor's router: that comparison is still to make.
 
+
 #### IPv6 over labels (#737)
 
 VPP pushes a label onto an IPv6 packet when the kernel's route says so and has an IPv6 next hop (`lab/mpls-ipv6-label.sh`). What does not exist yet is the other shape, 6PE and VPNv6 over an IPv4 core: Linux refuses an IPv4 next hop on an IPv6 route (`IPv6 does not support RTA_VIA attribute`), and the path the box uses (zebra, the kernel, linux_nl, VPP) goes through exactly that. FRR 10.7.1 also cannot originate an IPv6 labeled-unicast prefix: that family has no `redistribute`, and a `network` statement is stored and puts nothing in the table. Both are the reasons these are not offered as working features.
+
+### A layer-2 segment over VXLAN (#758)
+
+A segment carries Ethernet frames between places joined by an IP network: the
+hosts at each end are on one LAN. It is stage 1 of
+[#746](https://github.com/andrediashexa/hexarouting/issues/746): the far ends
+are typed by hand, and no protocol runs. It is off until a segment is written.
+
+```
+segment office vni 100
+segment office source 10.0.0.1
+segment office remote 10.0.0.2
+segment office remote 10.0.0.3
+segment office interface enp2s0.7
+```
+
+| Statement | What it is |
+|---|---|
+| `vni <1-16777214>` | the number both ends share; one segment has it |
+| `source <address>` | the address of this box the tunnels leave from |
+| `remote <address>` | a far end, IPv4 or IPv6 like the source; 64 at most |
+| `interface <name>` | a port: a whole card, or a VLAN sub-interface; 32 at most |
+| `mac-limit <1-65536>` | the MAC addresses it learns, 4096 when unsaid |
+
+A box has 256 segments at most. A VLAN port gives its tag up on the way in and
+takes it on the way out, so each end may use a VLAN of its own for the same
+segment. A MAC address nobody has spoken from for 5 minutes is forgotten.
+
+**What a commit refuses**, by the segment's name: no `vni`, one `vni` or one
+port in two segments, a `remote` with no `source` or of the other family, and a
+port that has an address, a VRF, DHCP, a side of the CGNAT or a bundle over it.
+A port is bridged or it is routed. It has no Linux end, so FRR does not see it.
+
+**What it does not do.** VXLAN DOES NOT ENCRYPT: over a network that is not
+yours, put it inside IPsec or WireGuard. What crosses a segment is not
+translated by the CGNAT. A frame that came from one far end is never sent to
+another, so every far end MUST list every other one (a full mesh). There is no
+spanning tree: two boxes that join the same LAN to the same segment are a loop.
+
+**The network underneath MUST carry 50 bytes more than the segment** (70 over
+IPv6). A commit warns when it does not: the frames still arrive, as fragments,
+at twice the packets.
+
+`show segment` lists each port and far end with its packets, and says `NOT IN
+THE DATAPLANE` for what is configured and was not read there. It does not say
+that a far end answers: nothing in VXLAN tells. `show segment <name> mac` lists
+the MAC addresses heard and what each is behind.
+
+That list is VPP's `l2_fib_table_dump`, which walks the whole table. VPP held
+every worker for it: 4.6 ms with no MAC and 25 ms with 16384, measured on 26.06
+at 2.4 GHz. The `bpa` plugin marks it as safe to run beside the workers, as
+VPP's own ageing scan does, and `lab/vxlan.sh` reads in VPP's event log that no
+worker stops.
+
+`lab/vxlan.sh` runs it against VXLAN endpoints of Linux: two segments on two
+VLANs of one card, two far ends, a broadcast that arrives once and only in its
+segment, a far end that does not reach the other through the box, a 1500-byte
+packet, IPv6 underneath, a far end taken away and put back, and a dataplane
+that starts again, and the API's two calls over gRPC. 12 of its checks go red
+without a segment. **Not measured**:
+another vendor's endpoint, and the throughput of a segment.
 
 ### Addresses
 

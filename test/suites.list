@@ -146,6 +146,7 @@ sh test/test_prisma_backplane.sh
 sh test/test_initramfs_trim.sh
 sh test/test_prisma_hot_card.sh
 python3 test/test_kernel_driver_cards.py
+python3 test/test_l2seg.py
 python3 test/test_vty_broker.py
 python3 test/test_makefile_recipes.py
 sh test/test_iso_ready.sh

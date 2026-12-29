@@ -1941,9 +1941,11 @@ def vpp_cards(names, counters, attrs, hw, aliases):
     for idx in sorted(names):
         name = names[idx]
         # And the TUN end of a tunnel's pair (#626), tun4096 up, which is
-        # the same inside of a pair as a tap.
+        # the same inside of a pair as a tap; and a segment's VXLAN tunnel
+        # (#758), numbered by VPP as it is made, so its row would be another
+        # far end's after a commit.
         if name == "local0" or name.startswith("tap") \
-                or re.fullmatch(r"tun[0-9]{4,}", name):
+                or re.fullmatch(r"tun[0-9]{4,}|vxlan_tunnel[0-9]+", name):
             continue
         parent = name.split(".")[0]
         h = hw.get(name) or hw.get(parent) or {}

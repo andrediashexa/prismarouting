@@ -186,6 +186,7 @@ reference/prismash-vty-user-guide/interface-configuration/index.md 20b1bea6-67df
 reference/prismash-vty-user-guide/interface-configuration/interface-ipv6-box-pair-ospf-and-is-is.md ef0a0fcb-02e5-4bfd-bce6-72f717ac574f
 reference/prismash-vty-user-guide/interface-configuration/interface-sub-interfaces-vrf-tunnels-bundles-and-loopbacks.md ac9f3df4-1f11-46cd-9c2d-92aecea45bee
 reference/prismash-vty-user-guide/ipsec-tunnels.md f68c22ea-1aa1-4f69-838e-d30debae23bd
+reference/prismash-vty-user-guide/mpls-ldp-labeled-bgp-l3vpn-and-rsvp-te.md 4cdeeb23-7542-4a41-9ec6-b913fdcffa58
 reference/prismash-vty-user-guide/pool-configuration/index.md fd760cf0-0110-4357-8be6-9f260699143d
 reference/prismash-vty-user-guide/pool-configuration/pool-prefix-list-port-range-and-reserve.md 3138e35b-ff70-42bd-bdf3-fb7d02006bd2
 reference/prismash-vty-user-guide/pool-configuration/pool-removing-a-setting-and-the-complete-example.md 2c6d0896-46ac-4756-a5a6-40885c13ab25
@@ -208,6 +209,7 @@ reference/prismash-vty-user-guide/show-commands/show-interface-the-dataplane-s-i
 reference/prismash-vty-user-guide/show-commands/show-log-what-happened-on-the-box.md 04a3c644-b75b-4909-b571-18cb760e2bd4
 reference/prismash-vty-user-guide/show-commands/the-other-show-commands.md 052bab0e-4c6d-4b4c-aa18-d0a0b0d215f6
 reference/prismash-vty-user-guide/vty-commands-operational-configuration-and-bulk-changes.md 114b911c-d3db-4d0f-85ee-6303cfceba87
+reference/prismash-vty-user-guide/vxlan-one-local-network-across-different-places.md 1407af54-de85-440a-b997-4c356eeca9a2
 reference/prismash-vty-user-guide/wireguard-tunnels.md 97250da8-f88e-41c5-b220-df64742bf3a3
 reference/timeouts-and-the-rfc-floors.md 52ec307f-bbb8-4ef1-ba85-83e7a1f70574
 reference/what-runs-on-the-box.md 7549c9da-aff7-4bc4-a644-0dee7561b0dc
@@ -244,6 +246,7 @@ referencia-2/vty-prismash-guia-de-uso/enrutamiento-ssh-usuarios-y-snmp/listas-de
 referencia-2/vty-prismash-guia-de-uso/enrutamiento-ssh-usuarios-y-snmp/sistema-ssh-hostname-dns-y-cuentas-de-usuario.md 015534e0-d442-41dc-b6fd-d63affc5b2a8
 referencia-2/vty-prismash-guia-de-uso/enrutamiento-ssh-usuarios-y-snmp/snmp-y-api-de-gestion-en-prismash.md a1c056fc-b294-4472-90d4-17ddaf0caa22
 referencia-2/vty-prismash-guia-de-uso/index.md c841489f-199f-4251-901b-acdaad10267d
+referencia-2/vty-prismash-guia-de-uso/mpls-ldp-bgp-con-etiqueta-l3vpn-y-rsvp-te.md 82f61530-343f-4f1f-8994-96fe6c43ce3f
 referencia-2/vty-prismash-guia-de-uso/politica-de-enrutamiento-policy-options/index.md f876eb15-1b05-475d-8ba0-d848ac26d1fc
 referencia-2/vty-prismash-guia-de-uso/politica-de-enrutamiento-policy-options/policy-options-donde-se-aplica-una-politica-y-como-comprobarla.md 82e08725-fe81-408b-8e24-ffa4db636913
 referencia-2/vty-prismash-guia-de-uso/politica-de-enrutamiento-policy-options/policy-options-que-se-rechaza.md fb56ec7c-d163-4930-b034-36d7e974d0a3
@@ -253,6 +256,7 @@ referencia-2/vty-prismash-guia-de-uso/sd-wan-seleccion-de-camino-por-calidad-del
 referencia-2/vty-prismash-guia-de-uso/tuneles-gre-e-ipip.md dd7cc1d6-d7e0-4c55-93b2-941ccc4838a9
 referencia-2/vty-prismash-guia-de-uso/tuneles-ipsec.md 01f29f7b-ede8-483b-95ad-4fa716241da8
 referencia-2/vty-prismash-guia-de-uso/tuneles-wireguard.md 5dd9f1ef-e2f7-4379-89d5-783ddd9050be
+referencia-2/vty-prismash-guia-de-uso/vxlan-una-red-local-entre-lugares-distintos.md 004c658c-5d2c-4355-bc2e-7f5ec5a9d99d
 referencia/api-de-gerencia-grpc-para-quem-integra.md c53e3173-9ea8-47d6-97b1-74e7923ab686
 referencia/index.md 4e3d993b-52ab-453b-ad0a-ca3c23c53120
 referencia/multi-tenant-com-vrf.md 6e32b6c8-1bf2-445b-b200-63c4a8b2e87a
@@ -282,6 +286,7 @@ referencia/vty-prismash-guia-de-uso/configuracao-de-pppoe/pppoe-limite-de-banda-
 referencia/vty-prismash-guia-de-uso/configuracao-de-pppoe/pppoe-sessoes-historico-e-registro.md 60abd6cf-5675-467f-a34d-331b636522d0
 referencia/vty-prismash-guia-de-uso/descobrir-comandos-no-vty-o-as-abreviacoes-e-as-recusas.md 0229380e-1a15-498e-b624-33c13d497f0b
 referencia/vty-prismash-guia-de-uso/index.md 76bf5603-f7ce-417c-84fa-afb2fb9fac3b
+referencia/vty-prismash-guia-de-uso/mpls-ldp-bgp-com-rotulo-l3vpn-e-rsvp-te.md 1f70f584-d102-4c0d-b4b5-00fcec80d312
 referencia/vty-prismash-guia-de-uso/politica-de-roteamento-policy-options/index.md 1c72d22f-ce14-4ad8-8c65-7f57a72744b1
 referencia/vty-prismash-guia-de-uso/politica-de-roteamento-policy-options/policy-options-o-que-e-recusado.md 4a99ffcf-c86a-420b-b5a7-248f85c30a57
 referencia/vty-prismash-guia-de-uso/politica-de-roteamento-policy-options/policy-options-onde-a-politica-e-aplicada-e-como-conferir.md 8a58f659-b7e4-4bb9-8559-904f9bcd0bc2
@@ -295,6 +300,7 @@ referencia/vty-prismash-guia-de-uso/sd-wan-hub-e-filiais-com-bgp.md f27c5350-fdc
 referencia/vty-prismash-guia-de-uso/tuneis-gre-e-ipip.md 072d4b45-257d-468c-b7f0-05079ec1610d
 referencia/vty-prismash-guia-de-uso/tuneis-ipsec.md 2634ed07-aa4b-437c-a61c-c59ec5302ae8
 referencia/vty-prismash-guia-de-uso/tuneis-wireguard.md 67d02713-2df0-4b91-836b-6338e06c1545
+referencia/vty-prismash-guia-de-uso/vxlan-uma-rede-local-entre-lugares-diferentes.md f0f4de1f-ca96-4cf9-ad6a-88b649ebdebd
 start-here/access-login-and-roles.md c9cda7dc-ee21-49ae-80af-7f8381399922
 start-here/appliance-installation/index.md 49d67a01-f95d-4a51-a416-e02b14d031b5
 start-here/appliance-installation/installation-records-two-disk-mirror-and-unattended-install.md 0380aa14-a68e-4762-adca-ec005380b587

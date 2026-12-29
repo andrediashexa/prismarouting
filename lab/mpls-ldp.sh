@@ -247,6 +247,22 @@ expect_in "and VPP put a LABEL on the wire for it" "MPLS" "$(cat /tmp/cap.txt)"
 expect_in "and it is the label P gave (${LBL:-?})" "label ${LBL:-none}" "$(cat /tmp/cap.txt)"
 
 if [ "$MODE" = on ]; then
+  # P's ldpd is killed: no withdraw, only a session its kernel closes. Its labels are
+  # in P's kernel still, so what is measured is this box: it has to let go when
+  # the session does, and take the label again when P is back.
+  echo "=== P's ldpd dies without a word ==="
+  _t0=$(date +%s); kill -9 $(ps -eo pid,args | awk '/\/ldpd .*-N P / {print $1}') 2>/dev/null
+  wait_for 200 sh -c '! ip route show 10.8.8.8/32 | grep -q "encap mpls"'
+  echo "    the box let go after $(($(date +%s) - _t0)) s"
+  expect_not_in "the kernel route lost the dead neighbour's label" "encap mpls" "$(ip route show 10.8.8.8/32)"
+  sleep 2
+  expect_not_in "and VPP too" "mpls-label" "$(vppctl show ip fib 10.8.8.8/32 2>&1)"
+  ip netns exec host ping -c 4 -W 2 -i 0.4 10.8.8.8 > /tmp/ping5.txt 2>&1
+  expect_in "the traffic goes on as plain IP, by the IGP's route" " 0% packet loss" "$(cat /tmp/ping5.txt)"
+  ip netns exec P /usr/lib/frr/ldpd -d -N P -A 127.0.0.1 -f /etc/frr/P/ldpd.conf 2>/dev/null
+  wait_for 90 sh -c 'ip route show 10.8.8.8/32 | grep -q "encap mpls"'
+  expect_in "P back: the label comes back by itself" "encap mpls" "$(ip route show 10.8.8.8/32)"
+  sleep 3
   echo "=== the label is withdrawn ==="
   ip netns exec P vtysh -N P -c "configure terminal" -c "mpls ldp" -c "address-family ipv4" \
     -c "no interface veth-p0" 2>&1 | head -2

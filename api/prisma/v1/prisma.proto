@@ -1783,6 +1783,12 @@ service OperationalService {
   // configured), which is not the same as "no neighbour"; `labels_unreadable`
   // likewise for the label table.
   rpc GetMpls(GetMplsRequest) returns (GetMplsResponse);
+  // #758: `show segment` - each layer-2 segment over VXLAN, its ports and its
+  // far ends, and which of them the dataplane holds. `unreadable` is true when
+  // the dataplane did not answer, which is not the same as "it holds none".
+  rpc ListSegments(ListSegmentsRequest) returns (ListSegmentsResponse);
+  // #758: `show segment <name> mac` - the MAC addresses heard in one segment.
+  rpc ListSegmentMacs(ListSegmentMacsRequest) returns (ListSegmentMacsResponse);
   rpc ListFlowspecRules(ListFlowspecRulesRequest) returns (ListFlowspecRulesResponse);
   // The IPsec certificate store (#628): what is held, and importing and
   // removing a certificate or a CA - the private key never leaves the box.
@@ -4462,6 +4468,62 @@ message GetMplsResponse {
   repeated MplsLabel labels = 4;
   bool ldp_unreadable = 5;
   bool labels_unreadable = 6;
+}
+
+message ListSegmentsRequest {}
+
+// A port of a segment: a card or a VLAN sub-interface.
+message SegmentPort {
+  string interface = 1;
+  bool in_dataplane = 2;
+}
+
+// A far end of a segment. The counters are the tunnel's since it was made; 0
+// when it is not in the dataplane.
+message SegmentRemote {
+  string address = 1;
+  bool in_dataplane = 2;
+  uint64 rx_packets = 3;
+  uint64 tx_packets = 4;
+}
+
+// One layer-2 segment over VXLAN (#758). VXLAN does not encrypt.
+message Segment {
+  string name = 1;
+  uint32 vni = 2;
+  // The address its tunnels leave from; "" when it has no far end.
+  string source = 3;
+  // The most MAC addresses it learns.
+  uint32 mac_limit = 4;
+  bool in_dataplane = 5;
+  repeated SegmentPort ports = 6;
+  repeated SegmentRemote remotes = 7;
+}
+
+message ListSegmentsResponse {
+  repeated Segment segments = 1;
+  bool unreadable = 2;
+}
+
+message ListSegmentMacsRequest {
+  // The segment's name.
+  string name = 1;
+}
+
+// A MAC address and where it was last heard: exactly one of the two is set.
+message SegmentMac {
+  string mac = 1;
+  // The port it is behind.
+  string interface = 2;
+  // The far end it is behind.
+  string remote = 3;
+}
+
+message ListSegmentMacsResponse {
+  repeated SegmentMac macs = 1;
+  // False when no segment has the name asked for.
+  bool found = 2;
+  bool unreadable = 3;
 }
 
 message ListRsvpTunnelsRequest {}

@@ -1271,3 +1271,40 @@ bpa_api_hookup (vlib_main_t *vm)
 }
 
 VLIB_API_INIT_FUNCTION (bpa_api_hookup);
+
+/*
+ * VPP's own dump of a bridge domain's MAC addresses, answered without stopping
+ * the workers (#758): it is what `show segment <name> mac` reads. It walks all
+ * 256k buckets of the table whatever is in it, and VPP holds every worker for
+ * a message nobody marked: measured on 26.06 at 2.4 GHz, 4.6 ms with no MAC,
+ * 9 ms with 4096 and 25 ms with 16384. The walk only reads, and it is the one
+ * VPP's own ageing scan (l2fib_scan) makes with the workers running.
+ *
+ * In a process that ends once it is done: the core's messages get their
+ * numbers in a process of VPP's own, after the main loop's entry and after a
+ * plugin's own hookup. Marked at either, it changed nothing (measured).
+ */
+/* not a unit: a VPP process node; it needs the graph and its clock. */
+static uword
+bpa_core_messages_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
+{
+  u32 id, tries;
+
+  for (tries = 0; tries < 600; tries++)
+    {
+      id = vl_msg_api_get_msg_index ((u8 *) "l2_fib_table_dump_c25fdce6");
+      if (id != ~0)
+	{
+	  vl_api_set_msg_thread_safe (vlibapi_get_main (), id, 1);
+	  break;
+	}
+      vlib_process_suspend (vm, 0.1);
+    }
+  return 0;
+}
+
+VLIB_REGISTER_NODE (bpa_core_messages_node) = {
+  .function = bpa_core_messages_process,
+  .type = VLIB_NODE_TYPE_PROCESS,
+  .name = "bpa-core-messages",
+};

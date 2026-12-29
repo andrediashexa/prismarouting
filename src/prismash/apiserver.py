@@ -1719,6 +1719,28 @@ def mpls_of(sh):
     return out
 
 
+def segments_of(sh):
+    """ListSegments (#758): what `show segment` reads, as fields."""
+    rows = sh.segment_facts()
+    return {"unreadable": any(not r["read"] for r in rows),
+            "segments": [
+                {"name": r["name"], "vni": r["vni"], "source": r["source"],
+                 "mac_limit": r["macs"], "in_dataplane": r["held"],
+                 "ports": [{"interface": p["port"], "in_dataplane": p["held"]}
+                           for p in r["ports"]],
+                 "remotes": [{"address": t["remote"], "in_dataplane": t["held"],
+                              "rx_packets": t["rx"], "tx_packets": t["tx"]}
+                             for t in r["remotes"]]} for r in rows]}
+
+
+def segment_macs_of(sh, name):
+    """ListSegmentMacs (#758): what `show segment <name> mac` reads; `found`
+    is false for a name that is no segment."""
+    rows = sh.segment_mac_rows(name)
+    return {"found": rows is not False, "unreadable": rows is None,
+            "macs": rows or []}
+
+
 def flowspec_of(sh):
     import flowspec
     """ListFlowspecRules (#730): what `show flowspec` reads."""
@@ -1747,6 +1769,9 @@ READERS = {
                               for r in sh.tunnels_data(a or "")],
     # #642: `show traffic-steering`'s reading.
     "steering": lambda sh, a: steering_of(sh),
+    # #758: `show segment` and `show segment <name> mac`.
+    "segments": lambda sh, a: segments_of(sh),
+    "segment_macs": lambda sh, a: segment_macs_of(sh, a["name"]),
     # #740: `show mpls traffic-eng tunnel`'s reading.
     "rsvp": lambda sh, a: rsvp_of(sh),
     # #741: the LDP and label-table screens' reading.
@@ -4910,6 +4935,20 @@ def build(sessions, stats_factory, pb, rpc, grpc, history=None, health=None,
                 labels=[pb.MplsLabel(**r) for r in got["table"]],
                 ldp_unreadable=got["unreadable_neighbor"],
                 labels_unreadable=got["unreadable_table"])
+
+        # not a unit: an rpc, driven by test/test_l2seg.py (the reading) and lab/vxlan.sh.
+        def ListSegments(self, req, context):
+            got = self._ask(context, "segments")
+            return pb.ListSegmentsResponse(
+                segments=[msg_from_dict(pb.Segment, s) for s in got["segments"]],
+                unreadable=got["unreadable"])
+
+        # not a unit: an rpc, driven by test/test_l2seg.py (the reading) and lab/vxlan.sh.
+        def ListSegmentMacs(self, req, context):
+            got = self._ask(context, "segment_macs", {"name": req.name})
+            return pb.ListSegmentMacsResponse(
+                macs=[pb.SegmentMac(**m) for m in got["macs"]],
+                found=got["found"], unreadable=got["unreadable"])
 
         # not a unit: an rpc, driven by test/test_flowspec.py (the reading) and lab/api-grpc.sh.
         def ListFlowspecRules(self, req, context):

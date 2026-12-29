@@ -116,6 +116,7 @@ import pppoetrail
 import quality as quality_mod
 import steering as steering_mod
 import trafficeng as te_mod
+import l2seg
 import mplsshow
 import flowspec
 import flowvalid
@@ -2835,6 +2836,7 @@ HINT_NOTES = {
 #: is empty exactly when the operator needs it (#283).
 ARG_HOST_NIC = "<nic>"
 ARG_POOL = "<pool>"
+ARG_SEGMENT = "<segment>"
 ARG_USER = "<user>"
 ARG_SNMP_USER = "<snmp-user>"
 ARG_PREFIX_LIST = "<prefix-list>"
@@ -3122,6 +3124,10 @@ SHOW = {
     "hardware": ("the box's physical NICs as Linux has them, and which one "
                  "carries the default route", None),
     "version": ("Prisma Routing, VPP and FRR versions", None),
+    "segment": ("layer-2 segments over VXLAN: ports, far ends, and what the "
+                "dataplane holds of each",
+                {ARG_SEGMENT: ("only this segment", {
+                    "mac": ("the MAC addresses heard, and behind what", None)})}),
     "flowspec": ("BGP FlowSpec rules received from peers, and what the "
                  "dataplane could do with each", None),
     "mpls": ("MPLS: what the box holds", {
@@ -4678,6 +4684,8 @@ DELTA_ADMIN = ("vrrp_set", "vrrp_del",
                "aaa_changed",
                # RSVP-TE (#740): rsvp.json, which moves labels, like routing.
                "te_changed",
+               # Layer-2 segments (#758): what is bridged to what.
+               "segments_changed",
                # FlowSpec (#730): flowspec.json, which decides what is dropped.
                "flowspec_changed",
                # IPsec (#628): strongSwan's configuration and its keys.
@@ -5679,6 +5687,9 @@ TREE = {
                            "<name>"),
             }),
         }),
+        # #758: a layer-2 segment over VXLAN. Statements, not a block.
+        "segment": ("a layer-2 segment over VXLAN: vni, source, remote, "
+                    "interface, mac-limit", ARG_SEGMENT),
         # #730: FlowSpec enforcement. Statements, not a block.
         "flowspec": ("drop what BGP FlowSpec peers ask to be dropped", {
             "interface": ("an interface the rules are enforced on, on the "
@@ -11417,6 +11428,13 @@ class Shell:
         cfg.aaa = aaa_mod.read_conf(legacy=pppoe_mod.CONF_PATH)
         # RSVP-TE (#740): the tunnels, from the file the service reads.
         cfg.te = te_mod.read_conf()
+        # Layer-2 segments (#758): the file, as the dataplane bears it out.
+        cfg.segments = l2seg.read_conf()
+        if cfg.segments:
+            cfg.segments = l2seg.as_held(
+                cfg.segments, l2seg.read_back(self.api),
+                {p: self.api.interface_index(p) for s in cfg.segments.values()
+                 for p in s["ports"]})
         cfg.flowspec = flowspec.read_conf()
         (cfg.snmp, cfg.snmp_communities, cfg.snmp_users,
          cfg.snmp_trap_hosts) = self.snmp.read()
@@ -15489,6 +15507,8 @@ class Shell:
         expecting FRR to see the port.
         """
         blocks = target.interface_names() | set(target.frr_interface_names())
+        # A port of a layer-2 segment is bridged and not routed (#758).
+        blocks -= {p for s in target.segments.values() for p in s["ports"]}
         # The loopbacks come from the TARGET and not from the dataplane, which
         # is the one difference from a card: naming a loopback is what creates
         # it, so at this point in the apply it does not exist yet and a read
@@ -15896,6 +15916,8 @@ class Shell:
             # A tunnel needs its router-id, a destination and a path that
             # ends there (#740).
             if not self.check_te(target):
+                ok = False
+            if not self.check_segments(target):
                 ok = False
             if not self.check_flowspec(target):
                 ok = False
@@ -17210,6 +17232,10 @@ class Shell:
             for why in list_refusals:
                 self.err_prose(*why)
             return False
+        # A port out of its segment before anything else touches it (#758).
+        if d.get("segments_changed") and \
+                not self.release_segments(running, target):
+            return False
         for name in d["pool_remove"]:
             p = Pool(name)
             r = self.api_call("bpa_pool_add_del", p.api_args(is_add=False))
@@ -18116,6 +18142,11 @@ class Shell:
         # RSVP-TE (#740): the file the service re-reads when it changes.
         if d.get("te_changed"):
             if not self.apply_te(target):
+                return False
+        # Layer-2 segments (#758): their ports exist by now, with no address
+        # and no Linux end.
+        if d.get("segments_changed"):
+            if not self.apply_segments(target):
                 return False
         # FlowSpec (#730): the file the watcher enforces the dataplane from.
         if d.get("flowspec_changed"):
@@ -22557,6 +22588,14 @@ class Shell:
             if why:
                 self.err_prose(f"{te_mod.HIERARCHY}: not taken", why)
             return True
+        # Layer-2 segments (#758): `segment ...`, an administrator's.
+        if _ww[:1] == [l2seg.HIERARCHY]:
+            if not self.require(CAP_ALL, l2seg.HIERARCHY):
+                return True
+            why = l2seg.stage(self.candidate.segments, w)
+            if why:
+                self.err_prose(f"{l2seg.HIERARCHY}: not taken", why)
+            return True
         # FlowSpec (#730): `flowspec ...`, an administrator's: it drops traffic.
         if _ww[:1] == [flowspec.HIERARCHY]:
             if not self.require(CAP_ALL, flowspec.HIERARCHY):
@@ -26546,6 +26585,9 @@ class Shell:
         if line == "show license":
             self.show_license()
             return
+        if line.split()[:2] == ["show", l2seg.HIERARCHY]:
+            self.show_segment(line.split()[2:])
+            return
         if line == "show flowspec":
             self.show_flowspec()
             return
@@ -29484,6 +29526,104 @@ class Shell:
             self.err(sentence)
         return not why
 
+    def check_segments(self, target) -> bool:
+        """`segment` (#758): False, saying why, when it cannot be committed."""
+        why = l2seg.check(target.segments, l2seg.port_uses(target))
+        for sentence in why:
+            self.err_prose("segment: not taken", sentence)
+        if not why:
+            self.say_segment_mtus(target)
+        return not why
+
+    def say_segment_mtus(self, target):
+        """
+        l2seg.mtu_notes(), at the check every commit makes: each interface's MTU
+        as this configuration sets it, or as the dataplane has it.
+        """
+        if not target.segments:
+            return
+        _, out = self.dp.run("show interface")
+        mtus = {n: int(e["mtu"]) for n, e in
+                routes.parse_interfaces(out).items()
+                if is_number(e["mtu"]) and int(e["mtu"])}
+        for sentence in l2seg.mtu_notes(target.segments, target.addresses,
+                                        dict(mtus, **target.mtus), 1500):
+            print_prose("warning: " + sentence)
+
+    def release_segments(self, running, target) -> bool:
+        """What leaves a segment, out of the dataplane before its ports go."""
+        why = l2seg.take_out(self.api, running.segments, target.segments)
+        if why:
+            self.err_prose(f"{l2seg.HIERARCHY}: not applied", why)
+        return not why
+
+    def apply_segments(self, target) -> bool:
+        """
+        The segments into the dataplane and into their file (#758). A port of
+        one has no Linux end: `lcp-auto-subint` pairs a VLAN sub-interface of a
+        paired card by itself, and what is bridged is not routed.
+        """
+        _, out = self.dp.run("show lcp")
+        paired = routes.lcp_pairs(out)
+        for s in target.segments.values():
+            for p in s["ports"]:
+                if p in paired and not self.set_lcp_pair(p, "", False):
+                    return False
+        why = l2seg.put_in(self.api, target.segments, target.vlans)
+        if why:
+            self.err_prose(f"{l2seg.HIERARCHY}: not applied", why)
+            return False
+        old_umask = os.umask(CONFIG_UMASK)
+        try:
+            ok, why = l2seg.write_conf(target.segments)
+        finally:
+            os.umask(old_umask)
+        if not ok:
+            self.err_prose(f"{l2seg.HIERARCHY}: not saved", why)
+        return ok
+
+    def segment_facts(self):
+        """`show segment` as data: l2seg.facts() on this box."""
+        held = l2seg.read_conf()
+        back = l2seg.read_back(self.api) if held else {}
+        rows = l2seg.interface_rows(self.api) if held else {}
+        _, out = self.dp.run("show interface") if held else (0, "")
+        return l2seg.facts(held, back, rows,
+                           routes.parse_interface_counters(out))
+
+    def segment_mac_rows(self, name, facts=None):
+        """
+        `show segment <name> mac` as data: l2seg.mac_rows(), None when the
+        dataplane does not answer and False for no segment of that name.
+        """
+        found = [r for r in facts or self.segment_facts() if r["name"] == name]
+        if not found:
+            return False
+        return l2seg.mac_rows(l2seg.macs(self.api, found[0]["vni"]),
+                              l2seg.interface_rows(self.api), found[0])
+
+    def show_segment(self, words):
+        """`show segment [<name> [mac]]` (#758)."""
+        found = self.segment_facts()
+        if words:
+            found = [r for r in found if r["name"] == words[0]]
+            if not found:
+                self.err(f"no segment called {words[0]}")
+                return
+        if words[1:] == ["mac"]:
+            rows = self.segment_mac_rows(words[0], found)
+            if rows is None:
+                self.err("the dataplane does not answer")
+                return
+            for line in l2seg.mac_lines(rows):
+                print("  " + line)
+            return
+        if words[1:]:
+            self.err("show segment [<name> [mac]]")
+            return
+        for line in l2seg.show_lines(found):
+            print("  " + line)
+
     def export_vpn_again(self, had, handed) -> bool:
         """
         bgpd told to export the VPN routes of each VRF a reload changed (#742):
@@ -32322,6 +32462,11 @@ class Shell:
         cfg = self.candidate or self.running_config()
         return {name: "CGNAT pool" for name in cfg.pools}
 
+    def dyn_segments(self):
+        """Layer-2 segments (#758) in the candidate, or running."""
+        cfg = self.candidate or self.running_config()
+        return {name: "layer-2 segment" for name in cfg.segments}
+
     def dyn_users(self):
         cfg = self.candidate or self.running_config()
         return {name: "account" for name in cfg.users}
@@ -32436,6 +32581,7 @@ class Shell:
         ARG_TUNNEL: "dyn_tunnels",
         ARG_HOST_NIC: "dyn_host_nics",
         ARG_POOL: "dyn_pools",
+        ARG_SEGMENT: "dyn_segments",
         ARG_USER: "dyn_users",
         ARG_SNMP_USER: "dyn_snmp_users",
         ARG_PREFIX_LIST: "dyn_prefix_lists",
