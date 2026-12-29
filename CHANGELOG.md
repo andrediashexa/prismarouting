@@ -79,6 +79,18 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.163.2 - FlowSpec for IPv6 matches length, DSCP, flow label and fragments, and limits and marks
+
+### Added
+
+- **FlowSpec for IPv6 matches length, DSCP, flow label, fragments and ranges, and
+  limits and marks** ([#730](https://github.com/andrediashexa/hexarouting/issues/730)).
+  Until now an IPv6 rule was enforced only when it was a drop by prefix, protocol,
+  port or ICMP type. A packet with an extension header other than the fragment one
+  is not matched by a rule on a protocol or a port. A redirect stays IPv4 only.
+
+### Fixed
+
 ## 0.163.1 - A card DPDK cannot start goes back to Linux, an idle box runs cool, and FlowSpec matches only what was asked
 
 ### Added

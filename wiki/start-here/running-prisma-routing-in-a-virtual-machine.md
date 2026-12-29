@@ -2,6 +2,12 @@
 
 What a virtual machine needs to have for the box to forward, and what changes in it compared to a physical server. For anyone who is going to evaluate the product on a hypervisor, or put it into production on one.
 
+
+:::info
+**Want the step by step?** The guide [Installing in a Proxmox VM](/s/wiki-en/doc/installing-in-a-proxmox-vm-4eY32LD4YN) goes from creating the VM to full performance, in eight short steps. This page explains what the box adjusts on its own in a VM.
+
+:::
+
 # Memory and processor
 
 | Resource | What to ask for | What happens if it is missing |

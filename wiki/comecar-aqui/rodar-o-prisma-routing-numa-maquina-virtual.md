@@ -2,6 +2,12 @@
 
 O que uma máquina virtual precisa ter para a caixa encaminhar, e o que muda nela em relação a um servidor físico. Para quem vai avaliar o produto num hipervisor, ou pô-lo em produção num.
 
+
+:::info
+**Quer o passo a passo?** O guia [Instalar numa VM no Proxmox](/s/wiki/doc/instalar-numa-vm-no-proxmox-f4UamIfngJ) leva da criação da VM ao desempenho máximo, em oito passos curtos. Esta página explica o que a caixa ajusta sozinha numa VM.
+
+:::
+
 # Memória e processador
 
 | Recurso | O que pedir | O que acontece se faltar |

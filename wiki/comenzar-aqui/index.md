@@ -5,7 +5,7 @@ De cero a un CGNAT traduciendo tráfico, en tres pasos. Si es su primera vez con
 | Paso | Página | Responde |
 |------|--------|----------|
 | 1\. Dimensionar | [¿Cuánta máquina y cuántas IP necesito?](/s/wiki/doc/cuanta-maquina-y-cuantas-ip-necesito-zpcHfJNODg) | La máquina mínima, cuántas direcciones públicas y cuánto log, en una pantalla |
-| 2\. Instalar | [Instalación del appliance](/s/wiki/doc/instalacion-del-appliance-MgWUcARKzM) | Cómo instala la ISO, qué pregunta y cómo automatizarlo |
+| 2\. Instalar | [Instalación del appliance](/s/wiki/doc/instalacion-del-appliance-MgWUcARKzM) · guías para [servidor físico](/s/wiki-es/doc/instalar-en-un-servidor-fisico-jOdoIEZ5f6) y [VM de Proxmox](/s/wiki-es/doc/instalar-en-una-vm-de-proxmox-p29wAdK4Os) | Cómo instala la ISO, qué pregunta y cómo automatizarlo |
 | 3\. Configurar | [Primeros pasos](/s/wiki/doc/primeros-pasos-1atRsTUyKZ), después [Configurar el CGNAT paso a paso](/s/wiki/doc/configurar-el-cgnat-paso-a-paso-v0ecpO8lbt) | De la ISO al prompt, y del prompt al primer suscriptor traducido, con la pantalla que el equipo muestra en cada paso |
 
 ¿Prefiere partir de una configuración lista? Los [Ejemplos de configuración](/s/wiki/doc/ejemplos-de-configuracion-SlhWg3MICW) traen cada escenario completo, para copiar y ajustar.

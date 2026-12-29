@@ -61,6 +61,8 @@ class FakeApi:
         table answers ok and changes nothing (#744).
         """
         sw, t = args["sw_if_index"], args["ip4_table_index"]
+        if t == c.NOT_SET:              # the IPv6 table is a place of its own
+            sw, t = (sw, 6), args["ip6_table_index"]
         if t not in self.tables:
             return Reply(False, reason="no such table")
         if args["is_add"]:
@@ -90,6 +92,8 @@ class FakeApi:
         if message == "sw_interface_dump":
             return Reply(fields={"rows": [{"sw_if_index": i} for i in
                                           (0, *self.ifaces.values())]})
+        if "table_id" not in args:      # the ACL plugin's, which holds nothing
+            return Reply(fields={"rows": []})
         t = self.tables.get(args["table_id"])
         return Reply(fields={"rows": [{"hit_next_index": h, "opaque_index": o}
                                       for h, o in t["hits"]]}) \
@@ -173,6 +177,104 @@ def hits(comps, frame, family="ipv4"):
                for m, val in found)
 
 
+def packet6(proto=17, l4=b"", frag=None, dscp=0, flow=0, size=None, before=b"",
+            src="2001:db8:10::2", dst="2001:db8:20::2"):
+    """
+    An Ethernet frame with an IPv6 header. `frag` (offset, more) puts a fragment
+    header before the transport; `before` (its number, bytes) another one.
+    """
+    nxt, ext = proto, b""
+    if frag:
+        nxt, ext = 44, bytes([proto, 0]) + (frag[0] << 3 | frag[1]).to_bytes(2, "big") + bytes(4)
+    if before:
+        nxt, ext = before[0], bytes([proto, 0]) + bytes(6)
+    head = (6 << 28 | dscp << 22 | flow).to_bytes(4, "big") \
+        + (size - 40 if size else len(ext + l4)).to_bytes(2, "big") + bytes([nxt, 64]) \
+        + ipaddress.ip_address(src).packed + ipaddress.ip_address(dst).packed
+    return (b"\2" * 12 + b"\x86\xdd" + head + ext + l4).ljust(96, b"\0")
+
+
+def ipv6():
+    """The rules of RFC 8956, on packets built byte by byte."""
+    print("IPv6 (RFC 8956): what each rule matches")
+    def on(comps, frame):
+        return hits(comps, frame, "ipv6")
+    udp = ports(9, 53)
+    for name, comps, yes, no in (
+            ("DSCP 46", {"dscp": "= 46 "}, [packet6(dscp=46), packet6(6, dscp=46, flow=5)],
+             [packet6(dscp=45), packet6(dscp=0, flow=0xFFFFF)]),
+            ("flow label 4660", {"flwlbl": "= 4660 "}, [packet6(flow=4660)],
+             [packet6(flow=4661), packet6(flow=4660 | 1 << 19)]),
+            ("flow label up to 7", {"flwlbl": "<= 7 "}, [packet6(flow=7, dscp=63)],
+             [packet6(flow=8)]),
+            ("length 1000 or more, the header counted", {"pktlen": ">= 1000 "},
+             [packet6(size=1000), packet6(size=1500)], [packet6(size=999)]),
+            ("length up to 100", {"pktlen": "<= 100 "}, [packet6(size=100), packet6(size=40)],
+             [packet6(size=101)]),
+            ("protocol UDP and DSCP 46, behind a fragment header too",
+             {"proto": "= 17 ", "dscp": "= 46 "},
+             [packet6(17, dscp=46), packet6(17, dscp=46, frag=(0, 1)),
+              packet6(17, dscp=46, frag=(100, 0))],
+             [packet6(6, dscp=46), packet6(6, dscp=46, frag=(0, 1))]),
+            ("destination port 53, no protocol", {"dstp": "= 53 ", "dscp": "= 0 "},
+             [packet6(17, udp), packet6(6, udp), packet6(17, udp, frag=(0, 1))],
+             [packet6(50, udp), packet6(17, udp, frag=(9, 1)), packet6(17, ports(53, 9)),
+              packet6(17, udp, before=(60, 0))]),
+            ("ICMPv6 echo", {"type": "= 128 ", "pktlen": "<= 1500 "},
+             [packet6(58, b"\x80\0")], [packet6(1, b"\x80\0"), packet6(58, b"\x81\0"),
+                                       packet6(6, b"\x80\0")]),
+            ("TCP SYN", {"tcp": "∋ 2", "pktlen": "<= 1500 "},
+             [packet6(6, ports(9, 80, 2)), packet6(6, ports(9, 80, 2), frag=(0, 1))],
+             [packet6(6, ports(9, 80, 16)), packet6(17, ports(9, 80, 2))]),
+            ("is-fragment", {"pktfrag": "∋ 2"},
+             [packet6(17, frag=(9, 1)), packet6(17, frag=(4096, 0))],
+             [packet6(17), packet6(17, frag=(0, 1)), packet6(17, frag=(0, 0))]),
+            ("first fragment", {"pktfrag": "∋ 4"}, [packet6(17, frag=(0, 1))],
+             [packet6(17), packet6(17, frag=(9, 1)), packet6(17, frag=(0, 0))]),
+            ("last fragment", {"pktfrag": "∋ 8"}, [packet6(17, frag=(9, 0))],
+             [packet6(17, frag=(9, 1)), packet6(17, frag=(0, 0))]),
+            ("destination 2001:db8:20::/48, no more", {"to": "2001:db8:20::/48/off 0",
+                                                      "dscp": "= 0 "},
+             [packet6()], [packet6(dst="2001:db8:21::2")]),
+            ("source 2001:db8:10::2", {"from": "2001:db8:10::2/128", "dscp": "= 0 "},
+             [packet6()], [packet6(src="2001:db8:10::3")])):
+        got = [on(comps, p) for p in yes], [on(comps, p) for p in no]
+        check(name, all(got[0]) and not any(got[1]), str(got))
+    for name, comps, why in (
+            ("don't-fragment", {"pktfrag": "∋ 1"}, "not in an IPv6 packet"),
+            ("a prefix at an offset", {"to": "::1234:0:0:0/96/off 64"}, "offset"),
+            ("an extension header as a protocol", {"proto": "= 44 "}, "extension header"),
+            ("ports in a later fragment", {"dstp": "= 53 ", "pktfrag": "∋ 2"},
+             "no packet can match"),
+            ("a length under the header", {"pktlen": "< 40 "}, "40 bytes"),
+            ("a port of ICMPv6", {"dstp": "= 53 ", "proto": "= 58 "}, "no packet can match"),
+            ("next header of FRR's own", {"nhdr": "= 6 "}, "not a classifier field")):
+        s, g = c.sessions(comps, "ipv6")
+        check(f"{name}: refused by name", not s and why in " ".join(g), str(g))
+    s, _ = c.sessions({"from": "2001:db8::/32", "tcp": "∋ 2", "dscp": "= 1 "}, "ipv6")
+    check("the widest rule fits five vectors, which is a table's most",
+          all(sum(c.window(m)[:2]) <= 5 and c.window(m)[1] <= 5 for m, _ in s))
+    m, v = c.exempt(["2001:db8:20::1"], v6=True)[0]
+    check("exempt: this box's own address is its 16 bytes at 38",
+          bytes.fromhex(m)[38:54] == b"\xff" * 16
+          and bytes.fromhex(v)[38:54] == ipaddress.ip_address("2001:db8:20::1").packed)
+    check("alternatives_v6: a port moves eight bytes behind a fragment header",
+          [c.alternatives_v6("dstp", "= 53 ", b)[0][0][0][0] for b in (False, True)]
+          == [56, 64])
+    check("sessions_v6: a rule about no transport is said once, a protocol twice",
+          len(c.sessions_v6({"dscp": "= 1 "})[0]) == 1
+          and len(c.sessions_v6({"proto": "= 17 "})[0]) == 2)
+    check("lines_v6: behind a fragment header the transport is eight bytes on",
+          c.lines_v6(14, True)["l4"] - c.lines_v6(14, False)["l4"] == 8)
+    check("products and settled: too many, and none, are said",
+          "at most" in c.products([[[]] * 100] * 3)[1]
+          and "at most" in c.settled([1] * 65)[1][0]
+          and "no packet" in c.settled([])[1][0] and c.settled([1]) == ([1], []))
+    check("protocols: none asked is not none possible",
+          c.protocols({"dscp": "= 1 "}) == (None, "")
+          and c.protocols({"type": "= 8 "}, True)[0] == [58])
+
+
 def main():
     print("a rule matches what it says and nothing more (#730)")
     # Each shown red on 0.163.0: the first fragment was one of is-fragment's,
@@ -216,6 +318,8 @@ def main():
           c.joined([(20, 1, 1, 1), (20, 1, 0, 1)]) is None
           and c.joined([(20, 1, 1, 1), (20, 1, 2, 2)])[1][20] == 3)
 
+    ipv6()
+
     print("the cover")
     got = c.cover(200, 1500, 16)
     ok = True
@@ -247,7 +351,8 @@ def main():
     check("last fragment: one alternative per offset bit", len(alts) == 13)
     check("an unknown component is named",
           "not a classifier field" in c.alternatives("flwlbl", "= 1")[1])
-    check("IPv6 is not offered", "IPv6" in c.alternatives("dscp", "= 1", True)[1])
+    check("IPv6 has its own places", c.alternatives("dscp", "= 1", True)[0]
+          == [[(14, 2, 1 << 6, 63 << 6)]])
     check("tcp flags other than one bit are refused",
           c.alternatives("tcp", "∋ 3")[1] != "")
     check("protocol with a range is refused",
@@ -532,6 +637,53 @@ def main():
     check("vrf_tables: the host's, and {} when it cannot be read",
           f.vrf_tables(lambda: '[{"ifname":"red","linkinfo":{"info_data":{"table":10}}}]')
           == {"red": 10} and f.vrf_tables(lambda: "x") == {})
+
+    print("the IPv6 half: a chain, a table and names of its own")
+    api = FakeApi()
+    conf = {"peers": ["10.0.0.2"], "interfaces": ["host-b-s"], "maximum": 10}
+
+    def rule6(family, comps):
+        """An accepted rule with a drop only the classifier can say."""
+        acts = [("drop", "")]
+        return {"family": family, "text": str(comps), "peer": "10.0.0.2",
+                "components": comps, "actions": acts, "action": "drop",
+                "dataplane": f.dataplane(comps, acts, family)}
+    both = [rule6("ipv4", {"to": "10.20.0.0/24", "dscp": "= 46 "}),
+            rule6("ipv6", {"to": "2001:db8:20::/48", "dscp": "= 46 "})]
+    st = f.tick(api, both, conf, ["10.20.0.1", "2001:db8:20::1", "2001:db8:99::1"], {})
+    check("both families enforced, each by its own engine",
+          sorted(v[1] for v in st["verdicts"].values()) == ["police", "police6"]
+          and f.confirmations(st)["police"] and f.confirmations(st)["police6"],
+          str((st["police"].get("error"), st["police6"].get("error"))))
+    check("on the interface's IPv4 table and on its IPv6 one",
+          set(api.pattached) == {1, (1, 6)}
+          and api.pattached[1] != api.pattached[(1, 6)], str(api.pattached))
+    check("with names apart, so neither takes the other's for a stray",
+          st["police"]["names"] == ["fs1-0", "fs1-x"]
+          and st["police6"]["names"] == ["fv1-0", "fv1-x"]
+          and f.strays(api, st["police"]["names"]) == []
+          and f.strays(api, st["police6"]["names"], True) == [])
+    check("this box's address in the attacked prefix is let through, and only it",
+          st["police6"]["wanted"] == 2)
+    st2 = f.tick(api, both, conf, ["10.20.0.1", "2001:db8:20::1", "2001:db8:99::1"], st)
+    check("a second pass writes nothing", st2["police6"]["gen"] == 1)
+    lost = f.tick(api, both, conf, ["10.20.0.1", "2001:db8:20::1"],
+                  dict(st2, police6={}))
+    check("an IPv6 chain nobody recorded is taken out and built again",
+          f.confirmations(lost)["police6"] and not api.dangling()
+          and lost["police"]["gen"] == 1, str(lost["police6"]))
+    gone = f.tick(api, both[:1], conf, ["10.20.0.1"], lost)
+    check("withdrawn, it goes and the IPv4 one stays",
+          set(api.pattached) == {1} and f.confirmations(gone)["police"]
+          and not [n for n in api.policers.values() if n.startswith("fv")])
+    mine = rule6("ipv6", {"to": "2001:db8:20::1/128", "dscp": "= 46 "})
+    check("a rule for this box's own IPv6 address is refused",
+          "own address" in f.plan([mine], conf, ["2001:db8:20::1"])[1][f.key_of(mine)][1])
+    check("an IPv6 redirect is refused by name", f.route(
+        {"to": "2001:db8::/32"}, [("redirect-vrf", "RT:1:1")], "ipv6")[2]
+        == ["redirect of an IPv6 rule"])
+    check("police6_tick is police_tick on the other table",
+          f.police6_tick(FakeApi(), [], conf, {})["applied"])
 
     print("rules that change, and a dataplane that restarts (#744)")
     r2 = dict(rule, key="k2", value=2000, sessions=[(ex[0][0], "00" * 48)])

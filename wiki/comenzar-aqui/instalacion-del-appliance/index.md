@@ -2,6 +2,12 @@
 
 La ISO es un **medio de instalación**, no un appliance para uso directo. Arranca sin ninguna credencial, ejecuta el producto para inspección y ofrece un comando que la convierte en una máquina con dueño.
 
+
+:::info
+**¿Dónde va a correr el equipo?** Antes de instalar, siga la guía de su caso, en pasos cortos: [¿Servidor físico o máquina virtual?](/s/wiki-es/doc/servidor-fisico-o-maquina-virtual-07Hi44MHHf) · [Instalar en un servidor físico](/s/wiki-es/doc/instalar-en-un-servidor-fisico-jOdoIEZ5f6) · [Instalar en una VM de Proxmox](/s/wiki-es/doc/instalar-en-una-vm-de-proxmox-p29wAdK4Os)
+
+:::
+
 La ISO está en <https://prismarouting.com.br/releases/>, en la carpeta de la versión, con el `sha256` al lado. No todas las versiones traen ISO: las que solo traen el paquete de actualización son correcciones que se aplican sobre un equipo ya instalado. Por eso la carpeta <https://prismarouting.com.br/releases/latest/> ofrece **dos** cosas, cada una con su `sha256`: la **ISO más reciente** (`prisma-routing-<versión>.iso`), que es la que se graba para una máquina nueva, y el **paquete de actualización más reciente** (`prisma-routing-<versión>-upgrade.tar.gz`), que es el que se aplica después. Después de una versión solo de corrección, las dos tienen números diferentes, y eso es lo esperado: la ISO es de la última versión completa y el paquete es de la corrección más reciente.
 
 Para una máquina nueva, descargue la ISO de `latest/` y verifíquela antes de grabarla: `sha256sum -c prisma-routing-<versión>.iso.sha256` tiene que responder `OK`. Una vez instalado, lleve el equipo a la versión más reciente desde la propia VTY:

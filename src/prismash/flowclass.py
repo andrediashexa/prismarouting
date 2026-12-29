@@ -19,6 +19,11 @@ take more than SESSIONS_MAX sessions is refused by name rather than approximated
 A rule is a product: every alternative of every component, so a port that is
 "source or destination" and a fragment that is "any fragment" multiply.
 
+IPv6 (RFC 8956) has the same frame and another header (lines_v6): what a field
+is about may sit behind a fragment header, so a rule on a protocol or a port is
+said twice, once for each place. A packet with any other extension header is
+not looked into and not matched: that is less than the rule says, never more.
+
 A VLAN tag moves the IP header four bytes further and nothing here knows it:
 flowspec.plan() refuses these rules when a listed interface is a sub-interface,
 a tunnel or a loopback.
@@ -46,6 +51,8 @@ def offsets(base):
 OFFSET = offsets(FRAME)
 VECTOR = 16
 FRAME_BYTES = 48          # three vectors, up to and including the TCP flags
+#: IPv6: five, the most a table takes, to the TCP flags behind a fragment header.
+FRAME_BYTES_V6 = 80
 SESSIONS_MAX = 64
 PRODUCTS_MAX = 4096
 
@@ -80,7 +87,7 @@ def alternatives(key, text, v6=False, base=FRAME):
     one component says, or ([], the reason the classifier cannot say it).
     """
     if v6:
-        return [], "IPv6 through the classifier is not offered yet"
+        return alternatives_v6(key, text, False, base)
     OFFSET = offsets(base)
     if key in ("to", "from"):
         p = _prefix(text, False)
@@ -152,10 +159,31 @@ NEEDS = {"port": (6, 17), "dstp": (6, 17), "srcp": (6, 17), "tcp": (6,),
          "type": (1,), "code": (1,)}
 
 
+def protocols(comps, v6=False):
+    """
+    (the protocols a packet of this rule may have, why): None for a rule on no
+    field of a transport, and a reason when no packet has them all.
+    """
+    protos = None
+    for key in comps:
+        if key in NEEDS:
+            need = (58,) if v6 and key in ("type", "code") else NEEDS[key]
+            protos = [p for p in need if protos is None or p in protos]
+    if protos is None:
+        return None, ""
+    if "proto" in comps:
+        r = span(comps["proto"], 255)
+        # A list or a range is the protocol component's own refusal.
+        protos = [p for p in protos if r is None or r[0] <= p <= r[1]]
+    return protos, "" if protos else (
+        "no packet can match it: a port is TCP's or UDP's, a flag TCP's, an "
+        "ICMP field ICMP's")
+
+
 def transport(comps, base=FRAME):
     """
-    ([AND-groups], why): what a rule on ports, TCP flags or an ICMP field asks
-    for besides, or ([], "") for a rule on none.
+    ([AND-groups], why): what an IPv4 rule on ports, TCP flags or an ICMP field
+    asks for besides, or ([], "") for a rule on none.
 
     A classifier compares bytes and knows no protocol. A rule for port 53 with
     no protocol matched any packet with 53 at that place, an ESP or a GRE one
@@ -163,35 +191,140 @@ def transport(comps, base=FRAME):
     (#730). So the protocol is pinned to the ones that have the field, and the
     fragment offset to 0.
     """
-    protos = None
-    for key in comps:
-        if key in NEEDS:
-            protos = [p for p in NEEDS[key] if protos is None or p in protos]
-    if protos is None:
-        return [], ""
-    if "proto" in comps:
-        r = span(comps["proto"], 255)
-        # A list or a range is the protocol component's own refusal.
-        protos = [p for p in protos if r is None or r[0] <= p <= r[1]]
+    protos, why = protocols(comps)
     if not protos:
-        return [], ("no packet can match it: a port is TCP's or UDP's, a flag "
-                    "TCP's, an ICMP field ICMP's")
+        return [], why
     at = offsets(base)
     return [[(at["proto"], 1, p, 0xFF), (at["frag"], 2, 0, 0x1FFF)]
             for p in protos], ""
 
 
-def joined(fields):
+def lines_v6(base, behind):
+    """
+    Where IPv6's fields are for a classifier that reads from `base`: the fixed
+    header, then the transport right after it or, with `behind`, after a
+    fragment header of eight bytes, whose own first byte is the protocol.
+    """
+    after = base + 40
+    return {"tos": base, "flow": base, "len": base + 4, "next": base + 6,
+            "src": base + 8, "dst": base + 24,
+            "proto": after if behind else base + 6, "frag": after + 2,
+            "l4": after + 8 if behind else after,
+            "tcpflags": (after + 8 if behind else after) + 13}
+
+
+FRAGMENT = 44
+#: Next-header values that announce another header and not what the packet
+#: carries: RFC 8956's component 3 is the upper layer, so none of these is one.
+EXTENSIONS = (0, 43, FRAGMENT, 51, 60, 135, 139, 140)
+
+
+def alternatives_v6(key, text, behind=False, base=FRAME):
+    """
+    alternatives() for IPv6. `behind`: the transport after a fragment header.
+    """
+    at = lines_v6(base, behind)
+    if key in ("to", "from"):
+        p = _prefix(text, True)
+        if p is None:
+            return [], "prefix at an offset"
+        net = ipaddress.ip_network(p)
+        return [[(at["dst" if key == "to" else "src"], 16,
+                  int(net.network_address), int(net.netmask))]], ""
+    if key == "proto":
+        r = span(text, 255)
+        if r is None or r[0] != r[1]:
+            return [], "protocol with several operands or a range"
+        if r[0] in EXTENSIONS:
+            return [], f"protocol {r[0]} is an extension header"
+        return [[(at["proto"], 1, r[0], 0xFF)]], ""
+    if key == "pktlen":
+        r = span(text, 65535)
+        if r is None:
+            return [], "several operands or none"
+        # The packet's length has the 40 bytes of header the field leaves out.
+        if r[1] < 40:
+            return [], "no packet can match it: an IPv6 header is 40 bytes"
+        return [[(at["len"], 2, value, mask)] for value, mask in
+                cover(max(r[0] - 40, 0), r[1] - 40 if r[1] < 65535 else 65535, 16)], ""
+    if key == "flwlbl":
+        r = span(text, 0xFFFFF)
+        if r is None:
+            return [], "several operands or none"
+        return [[(at["flow"], 4, value, mask)]
+                for value, mask in cover(r[0], r[1], 20)], ""
+    if key == "dscp":
+        r = span(text, 63)
+        if r is None:
+            return [], "several operands or none"
+        return [[(at["tos"], 2, value << 6, mask << 6)]
+                for value, mask in cover(r[0], r[1], 6)], ""
+    if key == "pktfrag":
+        w = str(text).replace("\u2203", "\u220b").split()
+        f = int(w[1]) if len(w) == 2 and w[0] == "\u220b" and w[1].isdecimal() else 0
+        if f == 1:
+            return [], "don't-fragment is not in an IPv6 packet"
+        if f not in (2, 4, 8):
+            return [], "fragment other than one of is, first or last"
+        later = [1 << i for i in range(3, 16)]
+        if f == 4:
+            return [[(at["frag"], 2, 1, 0xFFF9)]], ""
+        return [[(at["frag"], 2, b, b | (1 if f == 8 else 0))] for b in later], ""
+    if key in ("srcp", "dstp", "port", "type", "code", "tcp"):
+        # The transport's own fields are IPv4's, moved.
+        alts, why = alternatives(key, text, False, base)
+        move = at["l4"] - offsets(base)["l4"]
+        return [[(o + move, n, v, m) for o, n, v, m in alt] for alt in alts], why
+    return [], f"{key} is not a classifier field"
+
+
+def sessions_v6(comps, base=FRAME):
+    """
+    sessions() for IPv6: the rule said for a transport right after the header
+    and for one behind a fragment header, or once when it is about neither.
+    """
+    protos, why = protocols(comps, True)
+    if why:
+        return [], [why]
+    places = [False, True]
+    if "pktfrag" in comps:
+        places = [True]
+    elif "proto" not in comps and protos is None:
+        places = [None]
+    out, gaps = [], []
+    for behind in places:
+        groups = []
+        for key, text in comps.items():
+            alts, why = alternatives_v6(key, text, bool(behind), base)
+            if why and f"{key}: {why}" not in gaps:
+                gaps.append(f"{key}: {why}")
+            groups.append(alts)
+        if gaps:
+            return [], gaps
+        at = lines_v6(base, bool(behind))
+        also = [(at["next"], 1, FRAGMENT, 0xFF)] if behind else []
+        if protos is not None:
+            # The first fragment is the one with the transport's fields.
+            also += [(at["frag"], 2, 0, 0xFFF8)] if behind else []
+            groups.append([[(at["proto"], 1, p, 0xFF)] for p in protos])
+        got, why = products(groups + [[also]], FRAME_BYTES_V6)
+        if why:
+            return [], [why]
+        out += got
+    return settled(out)
+
+
+def joined(fields, width=FRAME_BYTES):
     """
     (mask, value) of the window for one AND of fields, or None when two of
     them ask different values of one bit: that alternative is no packet, and
     ORed together it would be a different one.
     """
-    m, v = bytearray(FRAME_BYTES), bytearray(FRAME_BYTES)
+    m, v = bytearray(width), bytearray(width)
     for offset, nbytes, value, mask in fields:
-        fm, fv = bytearray(FRAME_BYTES), bytearray(FRAME_BYTES)
+        fm, fv = bytearray(width), bytearray(width)
         _put(fm, fv, offset, nbytes, value, mask)
-        for i in range(FRAME_BYTES):
+        for i in range(width):
             if (v[i] ^ fv[i]) & m[i] & fm[i]:
                 return None
             m[i] |= fm[i]
@@ -199,14 +332,45 @@ def joined(fields):
     return bytes(m), bytes(v)
 
 
+def products(groups, width=FRAME_BYTES):
+    """
+    ([(mask hex, value hex)], why): every way to take one alternative of each
+    group, the ones that are no packet left out.
+    """
+    n = 1
+    for g in groups:
+        n *= len(g)
+    # A ceiling on the work: some of these are dropped below, so the count that
+    # is refused is settled()'s.
+    if n > PRODUCTS_MAX:
+        return [], f"would take {n} sessions, {SESSIONS_MAX} at most"
+    combos = [[]]
+    for g in groups:
+        combos = [p + alt for p in combos for alt in g]
+    got = [joined(fields, width) for fields in combos]
+    return [(m.hex(), v.hex()) for m, v in filter(None, got)], ""
+
+
+def settled(out):
+    """(sessions, gaps) of what products() left: none, or too many, is a gap."""
+    if not out:
+        return [], ["no packet can match it: a later fragment carries no "
+                    "ports, flags or ICMP fields"]
+    if len(out) > SESSIONS_MAX:
+        return [], [f"would take {len(out)} sessions, {SESSIONS_MAX} at most"]
+    return out, []
+
+
 def sessions(comps, family, base=FRAME):
     """
-    ([(mask hex, value hex)], gaps): every (mask, value) pair of the 48-byte
-    window that says the rule, or the reasons it cannot be said.
+    ([(mask hex, value hex)], gaps): every (mask, value) pair of the window
+    that says the rule, or the reasons it cannot be said.
     """
+    if family == "ipv6":
+        return sessions_v6(comps, base)
     gaps, groups = [], []
     for key, text in comps.items():
-        alts, why = alternatives(key, text, family == "ipv6", base)
+        alts, why = alternatives(key, text, False, base)
         if why:
             gaps.append(f"{key}: {why}")
         else:
@@ -219,30 +383,11 @@ def sessions(comps, family, base=FRAME):
             groups.append(also)
     if gaps:
         return [], gaps
-    n = 1
-    for g in groups:
-        n *= len(g)
-    # A ceiling on the work first: some of the products are no packet at all
-    # and are dropped below, so the count that is refused is the one after.
-    if n > PRODUCTS_MAX:
-        return [], [f"would take {n} sessions, {SESSIONS_MAX} at most"]
-    products = [[]]
-    for g in groups:
-        products = [p + alt for p in products for alt in g]
-    out = []
-    for fields in products:
-        got = joined(fields)
-        if got:
-            out.append((got[0].hex(), got[1].hex()))
-    if not out:
-        return [], ["no packet can match it: a later fragment carries no "
-                    "ports, flags or ICMP fields"]
-    if len(out) > SESSIONS_MAX:
-        return [], [f"would take {len(out)} sessions, {SESSIONS_MAX} at most"]
-    return out, []
+    out, why = products(groups)
+    return ([], [why]) if why else settled(out)
 
 
-def exempt(addresses, base=FRAME):
+def exempt(addresses, base=FRAME, v6=False):
     """
     [(mask hex, value hex)]: one session per address, matching that destination
     and nothing else. Put FIRST in a chain with a permit (or an unmetered
@@ -250,10 +395,11 @@ def exempt(addresses, base=FRAME):
     is never dropped or metered by a rule written for the prefix.
     """
     out = []
-    at = offsets(base)["dst"]
+    at = lines_v6(base, False)["dst"] if v6 else offsets(base)["dst"]
     for a in addresses:
-        m, v = bytearray(FRAME_BYTES), bytearray(FRAME_BYTES)
-        _put(m, v, at, 4, int(ipaddress.IPv4Address(a)), 0xFFFFFFFF)
+        width, size = (FRAME_BYTES_V6, 16) if v6 else (FRAME_BYTES, 4)
+        m, v = bytearray(width), bytearray(width)
+        _put(m, v, at, size, int(ipaddress.ip_address(a)), (1 << 8 * size) - 1)
         out.append((bytes(m).hex(), bytes(v).hex()))
     return out
 
@@ -410,13 +556,15 @@ def attached(api, sw):
     return None if t in (None, NOT_SET, -1) else t
 
 
-def _set(api, message, sw, table, add):
+def _set(api, message, sw, table, add, v6=False):
     return api.call(message, {
-        "sw_if_index": sw, "is_add": add, "ip4_table_index": table,
-        "ip6_table_index": NOT_SET, "l2_table_index": NOT_SET})
+        "sw_if_index": sw, "is_add": add,
+        "ip4_table_index": NOT_SET if v6 else table,
+        "ip6_table_index": table if v6 else NOT_SET,
+        "l2_table_index": NOT_SET})
 
 
-def swap(api, new, want, old, held, message=INPUT_ACL):
+def swap(api, new, want, old, held, message=INPUT_ACL, v6=False):
     """
     The interfaces `want` (sw_if_index) on the chain `new` (None: on none), the
     ones of `held` off the chain `old`, and `old` deleted once nothing uses it.
@@ -430,6 +578,8 @@ def swap(api, new, want, old, held, message=INPUT_ACL):
     (lab/flowspec.sh). So an interface has no classifier
     between two API messages, and a rule that did not change is not enforced
     for that long.
+
+    `v6`: the interface's IPv6 table, which is a place of its own.
 
     `old` is None when the caller knows the dataplane does not hold it (a
     restarted VPP): its indexes may be somebody else's by now. A table on the
@@ -447,7 +597,7 @@ def swap(api, new, want, old, held, message=INPUT_ACL):
         if why:
             break
         if old is not None and cur == old:
-            r = _set(api, message, sw, old, False)
+            r = _set(api, message, sw, old, False, v6)
             if r.ok:
                 off.append(sw)
             elif sw in want:
@@ -456,16 +606,16 @@ def swap(api, new, want, old, held, message=INPUT_ACL):
             else:                     # gone, or not said: keep the chain
                 stuck.append(sw)
         if new is not None and sw in want:
-            r = _set(api, message, sw, new, True)
+            r = _set(api, message, sw, new, True, v6)
             if not r.ok:
                 why = f"interface {sw}: {r.reason}"
                 break
             on.append(sw)
     if why:
         for sw in on:
-            _set(api, message, sw, new, False)
+            _set(api, message, sw, new, False, v6)
         for sw in off:
-            _set(api, message, sw, old, True)
+            _set(api, message, sw, old, True, v6)
         return False, why
     if old is not None and not stuck:
         release(api, old)

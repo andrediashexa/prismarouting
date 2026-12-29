@@ -1272,7 +1272,7 @@ prefix; protocol; source, destination or either port; ICMP type and code (the
 ACL's port fields); one TCP flag bit. A component with more than one operand is
 refused by name because FRR prints the RFC's AND and OR bits the same way
 (`= 53 , = 80` is an OR, `>= 1024 , <= 2000` an AND) and the box does not
-guess. The flow label is refused by name; a rate and a marking are the
+guess. The flow label is the classifier's; a rate and a marking are the
 policer's and a redirect the input classifier's (below). A rule is never widened or narrowed to fit. A rule bgpd
 itself cannot parse (an `!=` operand on a port, measured) makes FRR 10.7.1
 reset the peer's session with an UPDATE error; that is bgpd's, and cannot be
@@ -1295,11 +1295,27 @@ carries the vectors the table skips (without them VPP answers `invalid value`
 for any table that skips). A table's first all-zero vector is NOT part of what
 the CLI shows, which is why the box builds the tables itself. Packets with a
 VLAN tag are four bytes off and IPv4 options shift the transport header: only
-untagged, option-free IPv4 is classified (IPv6 through the classifier is not
-offered yet). `show flowspec` says `enforced` for these only when the sessions
+untagged, option-free IPv4 is classified. `show flowspec` says `enforced` for these only when the sessions
 were read back (`classify_session_dump`) on every listed interface. The lab
 (`lab/flowspec.sh`) drops a 1200-byte datagram, DSCP 46 and a fragmented
 datagram and passes the near misses (800 bytes, DSCP 40 and 0, unfragmented).
+
+**IPv6 through the classifier (RFC 8956).** The same frame and another header:
+traffic class and flow label at 14-17, payload length 18, next header 20, source
+22-37, destination 38-53, transport 54. The packet length a rule names counts the
+40 bytes of header, which the field does not. A port or a protocol may sit behind
+a fragment header, so such a rule is written twice, once for each place, and the
+one behind it asks for the first fragment where it names a port. **A packet with
+any other extension header is not matched by a rule on a protocol, a port or an
+ICMP type**: less than was asked, never more. A don't-fragment rule and a prefix
+at an offset are refused by name, and so is a redirect of an IPv6 rule. The
+IPv6 rules are a chain and a set of policers of their own (`fv<n>-...`, beside
+the IPv4 `fs<n>-...`) on the interface's IPv6 table. `lab/flowspec-v6.sh` sends
+packets built by hand, five of each, over a session with an ExaBGP peer.
+
+**What a rule on a port means with no protocol.** RFC 8955 has a port, a TCP flag
+and an ICMP field be false for a packet of any other protocol and for a later
+fragment. The classifier compares bytes, so the box adds both to such a rule.
 
 **What each rule matched, and one chain for all that a policer says
 ([#730](https://github.com/andrediashexa/hexarouting/issues/730)).** `show flowspec` prints under each enforced rule `matched <n>
