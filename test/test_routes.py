@@ -290,8 +290,8 @@ _if = routes.parse_interfaces(
     "ens19                             1      up          9000/0/0/0\n"
     "tap0                              2      up          9000/0/0/0\n",
     "", SAME)
-check(_if["ens19"]["host"] == "tap0 ens19",
-      f"a card paired as itself does not show its Linux end, only the TAP: "
+check(_if["ens19"]["host"] == "ens19",
+      f"a card paired as itself shows its Linux end, without the TAP: "
       f"{_if['ens19']['host']!r}")
 check(_if["tap0"]["host"] == "ens19",
       f"and the TAP's row names the card once, not twice: "
@@ -300,10 +300,13 @@ _old = routes.parse_interfaces(
     "              Name               Idx    State  MTU (L3/IP4/IP6/MPLS)\n"
     "host-veth-vpp                     1      up          9000/0/0/0\n",
     "", LCP)
-check(_old["host-veth-vpp"]["host"] == "tap4096 vppwan0",
-      f"and a pair with its own Linux name reads as it did: "
+check(_old["host-veth-vpp"]["host"] == "vppwan0",
+      f"and a pair with its own Linux name shows that name alone: "
       f"{_old['host-veth-vpp']['host']!r}")
-print("  ens19 tap0 ens19 -> Linux column 'tap0 ens19'")
+_none = routes.parse_interfaces("ens20   3   up   9000/0/0/0\n", "", SAME)
+check(_none["ens20"]["host"] == "",
+      f"an interface with no pair has no Linux name: {_none!r}")
+print("  ens19 tap0 ens19 -> Linux column 'ens19'")
 
 # --- VPP's DPDK name, read back to an address (#389) ---
 # The bus is hexadecimal and the second socket's cards in a dual-socket

@@ -156,3 +156,14 @@ error: the card this box is reached on was handed over and nothing took it
 * [Getting started](/s/wiki/doc/getting-started-WksYlCtcGd) — the path from the ISO to the first CGNAT
 * [Sizing and requirements](/s/wiki/doc/sizing-and-requirements-IHPnUSMSom) — how many cards the machine needs
 * [Management in its own VRF](/s/wiki/doc/management-in-a-vrf-of-its-own-tTlK811qdt) — when management cannot stay on the main network
+
+### A card with no DPDK driver
+
+The dataplane uses cards through DPDK, and not every card has a driver there. The onboard ports of many servers do not: those of the HP DL360 Gen9 (Broadcom BCM5719), for example. Intel X520, X710 and i350 do.
+
+Such a card **works all the same**, through Linux's driver, and Prisma warns at login, in `show interface` and in `show hardware`:
+
+* `NOT LOADED BY DPDK`: the port forwards, but without DPDK's switching capacity. The processor copies every packet. It suits tests, management and light traffic; for subscribers, use a card with a DPDK driver.
+* `NOT IN THE DATAPLANE (VPP)`: the port switches and routes nothing. Only Linux has it.
+
+The card the box is reached on stays with Linux.

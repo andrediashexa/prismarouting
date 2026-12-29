@@ -7,7 +7,7 @@ Everything `show interface` shows for each dataplane port, and how to read it. T
 ```
 prisma> show interface
   Interface                  State  MTU    Address             Linux
-  enp1s0                     up     9000   203.0.113.1/24      tap0 enp1s0
+  enp1s0                     up     9000   203.0.113.1/24      enp1s0
   enp2s0                     up     1500   -                   -
 
   2 interface(s) on the dataplane can forward
@@ -15,7 +15,7 @@ prisma> show interface
 
 It answers from the **dataplane**, with state, MTU, addresses and the `linux_cp` pair. The latter because it is the name FRR and `ip` use, and whoever moves between the two tools needs both side by side.
 
-**The card shows up with the name Linux gave it.** The box claims the cards on its own and names each one, in the dataplane, with the name it had in Linux: `enp1s0` remains `enp1s0`, and that is how it shows up here, at the prompt and in routing. A card with an `interface` block enters Linux with that same name, and that is what the **Linux** column shows, next to the internal `tap` the pair uses - `linux-name` is only needed to choose a different one. A port whose name has slashes is a card no one named; routing refuses names longer than 16 characters, and `commit` says so before trying.
+**The card shows up with the name Linux gave it.** The box claims the cards on its own and names each one, in the dataplane, with the name it had in Linux: `enp1s0` remains `enp1s0`, and that is how it shows up here, at the prompt and in routing. A card with an `interface` block enters Linux with that same name, and that is what the **Linux** column shows - `linux-name` is only needed to choose a different one. A port whose name has slashes is a card no one named; routing refuses names longer than 16 characters, and `commit` says so before trying.
 
 
 :::warning
@@ -25,7 +25,7 @@ It is the same trap as `show ip route`: the question answered from the wrong sid
 
 :::
 
-**The list is of what you configured**: cards, VLAN sub-interfaces and loopbacks. `local0` does not appear — it is VPP's null interface and configures nothing — and neither does the `linux_cp` pair's `tap`: it is created and destroyed by this product, and its name is already in the **Linux** column of the interface it belongs to.
+**The list is of what you configured**: cards, VLAN sub-interfaces and loopbacks. `local0` does not appear — it is VPP's null interface and configures nothing — and neither does the `linux_cp` pair's `tap`: it is created and destroyed by this product. Its name is gone from the **Linux** column too, which carries only the name Linux knows; `-` is an interface with no pair.
 
 Both appeared up to 0.103.0, on the argument that hiding what the dataplane reports would be the command deciding what you can see. The argument holds for interfaces the box has; it does not hold for a VPP artifact or for half of a pair — and the price of keeping them was a wrong count of the number of cards, each counted twice, once as itself and once as its `tap`. The half of the argument that was about diagnosis still stands: a `tap` **named explicitly** still answers, so `show interface tap4096` shows what exists on a box with a broken pair.
 

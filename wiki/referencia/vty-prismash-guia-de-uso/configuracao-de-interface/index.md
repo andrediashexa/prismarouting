@@ -271,7 +271,7 @@ prisma> show interface enp3s0
     state       up
     mtu         9000
     addresses   200.150.0.1/24
-    linux       tap4096 vppwan0
+    linux       vppwan0
     vrf         0 (default)
     mac         02:fe:c1:ed:07:aa
     urpf        off

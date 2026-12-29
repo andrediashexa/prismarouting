@@ -798,6 +798,16 @@ printf '%s\n' "$OUT" | say_box
   && printf '%s\n' "$OUT" | grep -q "0000:3b:00.1 is not on vfio-pci" \
   && ok "one card bound and one not: the bound one is handed over, the other said" \
   || bad "a half-bound box produced (rc=$RC): $OUT"
+
+# Both on vfio-pci and in ONE group (#755), as a DL360 Gen9's onboard ports
+# are: compose refuses a device named twice, and no container starts.
+rm "$R/sys/bus/pci/devices/0000:3b:00.1/iommu_group"
+ln -s "../../../kernel/iommu_groups/7" "$R/sys/bus/pci/devices/0000:3b:00.1/iommu_group"
+on_driver "$R" vfio-pci 0000:3b:00.1
+OUT=$(PRISMA_ROOT=$R sh "$BIN" --compose-devices 2>&1)
+[ "$(printf '%s\n' "$OUT" | grep -c -- "- /dev/vfio/7")" = 1 ] \
+  && ok "two cards in one IOMMU group: its node is named once" \
+  || bad "one group for two cards produced: $OUT"
 rm -rf "$R"
 
 # The box with no IOMMU: uio_pci_generic, and the node the bind produced.

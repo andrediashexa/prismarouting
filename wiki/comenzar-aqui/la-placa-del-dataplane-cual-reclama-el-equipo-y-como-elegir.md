@@ -156,3 +156,14 @@ error: the card this box is reached on was handed over and nothing took it
 * [Primeros pasos](/s/wiki/doc/primeros-pasos-1atRsTUyKZ) — el camino de la ISO al primer CGNAT
 * [Dimensionamiento y requisitos](/s/wiki/doc/dimensionamiento-y-requisitos-FuEOaBC4vd) — cuántas placas necesita la máquina
 * [Gestión en una VRF propia](/s/wiki/doc/gestion-en-una-vrf-propia-ibjQgO0n3X) — cuando la gestión no puede quedar en la red principal
+
+### Placa sin driver en DPDK
+
+El dataplane usa las placas por DPDK, y no todas tienen driver allí. Los puertos onboard de muchos servidores no lo tienen: los del HP DL360 Gen9 (Broadcom BCM5719), por ejemplo. Intel X520, X710 e i350 sí.
+
+Una placa así **funciona igual**, por el driver de Linux, y Prisma avisa en el login, en `show interface` y en `show hardware`:
+
+* `NOT LOADED BY DPDK`: el puerto reenvía, pero sin la capacidad de conmutación de DPDK. El procesador copia cada paquete. Sirve para pruebas, gestión y poco tráfico; para suscriptores, use una placa con driver en DPDK.
+* `NOT IN THE DATAPLANE (VPP)`: el puerto no conmuta ni enruta nada. Solo Linux lo tiene.
+
+La placa por la que se accede al equipo sigue en Linux.

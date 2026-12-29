@@ -319,7 +319,7 @@ from one minute to 30 days ahead; `schedule.parse_when` has the grammar.
 ```
 prisma> show interface
   Interface                  State  MTU    Address             Linux
-  GigabitEthernet0/12/0      up     9000   203.0.113.1/24      tap0
+  GigabitEthernet0/12/0      up     9000   203.0.113.1/24      wan0
   TenGigabitEthernet0/8/0    up     1500   -                   -
 
   2 interface(s) on the dataplane can forward
@@ -331,8 +331,11 @@ configured, the answer was `lo`
 ([#112](https://github.com/andrediashexa/hexarouting/issues/112)). Same shape as
 `show ip route` answering from the RIB.
 
-The **Linux** column carries the `linux_cp` pair, because that is the name FRR
-and `ip` know the interface by.
+The **Linux** column carries the Linux end of the `linux_cp` pair, because that
+is the name FRR and `ip` know the interface by. `-` is an interface with no
+pair. The pair's TAP was printed beside it, `tap0 ens19`, until
+[#753](https://github.com/andrediashexa/hexarouting/issues/753): a name this
+product makes and Linux has no netdev by.
 
 **On an installed box the names are the cards' Linux names.** The tuner names
 every card it claims after the netdev Linux had - `ens19`, `enp3s0f0` - so
@@ -347,8 +350,7 @@ and the commit check says so before FRR is handed one.
 * **What is listed is what an operator configured**: cards, VLAN
   sub-interfaces and loopbacks. `local0` is not - it is VPP's null interface
   and takes no configuration of any kind - and neither is the TAP half of a
-  `linux_cp` pair, which this product creates and destroys and which is
-  already on its partner's row, in the `Linux` column
+  `linux_cp` pair, which this product creates and destroys
   ([#403](https://github.com/andrediashexa/hexarouting/issues/403)).
 
   Both were listed until 0.103.0, on the argument that hiding an interface the

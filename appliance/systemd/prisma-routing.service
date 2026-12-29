@@ -52,6 +52,10 @@ PartOf=prisma-routing-containers.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=/usr/lib/prisma-routing/wait-for-vpp 60
+# The cards DPDK has no driver for (#754), on the dataplane before the file that
+# names them. `-`: a card that would not attach must not cost the box the rest
+# of its configuration.
+ExecStartPre=-/usr/lib/prisma-routing/prisma-hot-card attach-kernel
 ExecStart=/usr/bin/prismash --load /etc/prisma-routing/prisma-routing.conf
 # Which dataplane and routing containers the configuration is now on, so
 # watch-the-dataplane can tell one Docker started again under it (#548).

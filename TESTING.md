@@ -417,7 +417,10 @@ sh tools/lab.sh soak            # 210 s of churn, about four minutes in all
 sh tools/lab.sh soak 28800      # eight hours of it
 ```
 
-`bench3vm` is excluded for the same reason and one more: it is a
+`onboard-nic` is excluded as well: it installs the ISO of the tree, which has to
+be built first, on a machine whose cards DPDK has no driver for (#754).
+
+`bench3vm` is excluded for the soak's reason and one more: it is a
 **measurement bench** ([#475](https://github.com/andrediashexa/hexarouting/issues/475)).
 It installs the newest released ISO (sha256 checked) onto a qemu/KVM guest
 and puts it between two Debian guests - 240 subscribers opening real TCP and

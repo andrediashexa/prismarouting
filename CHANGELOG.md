@@ -79,6 +79,48 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.163.0 - A server's onboard ports forward without a DPDK driver, and the box says so
+
+### Added
+
+- **A network card DPDK has no driver for forwards all the same**
+  ([#754](https://github.com/andrediashexa/hexarouting/issues/754)), through
+  the driver Linux has for it. The onboard ports of a DL360 Gen9 (Broadcom
+  BCM5719) are such cards: the box took them from Linux, bound them to a driver
+  that could not use them, and they worked nowhere. It is slower than
+  a card on DPDK, and how much was not measured. The card this box is reached
+  on stays with Linux.
+
+- **A warning when a card is not on DPDK, or not on the dataplane at all**
+  ([#754](https://github.com/andrediashexa/hexarouting/issues/754)): at login,
+  in `show interface` and `show hardware`, on the console at boot and in `show
+  log`. `NOT LOADED BY DPDK` is a card that forwards through Linux's driver,
+  without DPDK's switching capacity; `NOT IN THE DATAPLANE (VPP)` is one that
+  switches nothing.
+
+### Fixed
+
+- **Two of a server's ports could stay with Linux on the installation medium**
+  ([#754](https://github.com/andrediashexa/hexarouting/issues/754)): a line of
+  VPP's example configuration, in a comment, was read as a claim.
+
+- **`show hardware` listed the TAP of every pair**
+  ([#753](https://github.com/andrediashexa/hexarouting/issues/753)) among what
+  the dataplane holds.
+
+- **A card of several ports could keep every container from starting**
+  ([#755](https://github.com/andrediashexa/hexarouting/issues/755)). Ports that
+  share an IOMMU group had the group's device named once each, and the whole
+  stack was refused: no dataplane and no routing.
+
+- **`show interface` names the Linux interface only, without the internal TAP**
+  ([#753](https://github.com/andrediashexa/hexarouting/issues/753)): the
+  **Linux** column read `tap0 enp1s0` and now reads `enp1s0`, and so does the
+  `linux` row of one interface. The TAP is made and removed by this product and
+  Linux has no interface by that name. `show interface tap0` still answers, for
+  a pair that is broken. In the API, the `linux_name` of a tunnel carried the
+  same two names and now carries one.
+
 ## 0.162.13 - A block of 512 ports is 512 of TCP and 512 of UDP
 
 ### Added

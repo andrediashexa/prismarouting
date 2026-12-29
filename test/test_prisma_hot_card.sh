@@ -56,6 +56,9 @@ case "\$*" in
   "show hardware "*) grep -q "^\$3\$" "$S/vpp" && echo "\$3   2   up   \$3" ;;
   "create interface af_xdp "*) [ -s "$S/refuse" ] && { cat "$S/refuse"; exit 1; }
                                echo "\$7" >> "$S/vpp"; echo "\$7" ;;
+  "create host-interface v2 name "*) [ -s "$S/refuse" ] && { cat "$S/refuse"; exit 1; }
+                               echo "host-\$5" >> "$S/vpp"; echo "host-\$5" ;;
+  "set interface name "*) sed -i "s/^\$4\$/\$5/" "$S/vpp" ;;
 esac
 exit 0
 EOF
@@ -64,7 +67,9 @@ cat > "$T/tune" <<EOF
 echo "tune \$*" >> "$S/calls"
 for a; do n=\$a; done
 v=\$(cat "$S/verdict")
+[ "\$n" = --kernel-cards ] && { cat "$S/kernel" 2>/dev/null; exit 0; }
 [ "\$v" = claim ] && { echo "claim: \$n"; exit 0; }
+[ "\$v" = kernel ] && { echo "claim-kernel: \$n"; exit 0; }
 echo "leave: \$n: \$v"; exit 1
 EOF
 cat > "$T/systemctl" <<EOF
@@ -118,10 +123,13 @@ cat > "$T/udevadm" <<EOF
 #!/bin/sh
 echo "udevadm \$*" >> "$S/calls"
 EOF
+printf '#!/bin/sh\necho "tc $*" >> "%s"\n[ -e "%s" ] && [ "$2" = add ] && exit 1\nexit 0\n' "$S/calls" "$S/notc" > "$T/tc"
+printf '#!/bin/sh\nexit 0\n' > "$T/sysctl"; chmod +x "$T/tc" "$T/sysctl"
 chmod +x "$T/ip" "$T/vppctl" "$T/tune" "$T/systemctl" "$T/udevadm" "$T/giveback"
 HC() {
   PRISMA_SLEEP=: PRISMA_LOAD_WAIT=30 PRISMA_LOAD_RETRY=10 \
   PRISMA_ROOT=$R PRISMA_IP=$T/ip PRISMA_VPPCTL=$T/vppctl PRISMA_TUNE=$T/tune \
+  PRISMA_TC=$T/tc PRISMA_SYSCTL=$T/sysctl \
   PRISMA_SYSTEMCTL=$T/systemctl PRISMA_UDEVADM=$T/udevadm PRISMA_GIVE_BACK=$T/giveback \
   PRISMA_EVENTS_PY=$REPO/src/prismash/events.py PRISMA_EVENTS=$S/events.log \
   PRISMA_DOORS=$S/no-doors.sock \
@@ -199,6 +207,7 @@ exec "$T/ip" "\$@"
 EOF
 chmod +x "$T/ip2"
 OUT=$(PRISMA_ROOT=$R PRISMA_IP=$T/ip2 PRISMA_VPPCTL=$T/vppctl PRISMA_TUNE=$T/tune \
+  PRISMA_TC=$T/tc PRISMA_SYSCTL=$T/sysctl \
       PRISMA_SYSTEMCTL=$T/systemctl PRISMA_UDEVADM=$T/udevadm \
       sh "$REPO/appliance/prisma-hot-card" add eth9); RC=$?
 [ $RC = 1 ] && said "still held" && ! called "af_xdp" \
@@ -388,6 +397,56 @@ OUT=$(HC restart-dataplane); RC=$?
   && ok "loaded already by another start (the watcher): success, not started again" \
   || bad "an already active configuration (rc=$RC): $(cat "$S/calls")"
 rm -f "$S/loadfails" "$S/loaded"
+
+echo "=== a card DPDK has no driver for, attached before the configuration (#754) ==="
+fresh; echo kernel > "$S/verdict"; echo eth9 > "$S/kernel"
+OUT=$(HC attach-kernel); RC=$?
+[ $RC = 0 ] && called "create host-interface v2 name xdp-eth9 hw-addr 52:54:00:12:34:58" \
+  && called "set interface name host-xdp-eth9 eth9" && ! called af_xdp \
+  && ok "attached through a packet socket, under its own name and MAC" \
+  || bad "the card was not attached (rc=$RC): $OUT"
+grep -q "^eth9 0000:00:14.0 xdp-eth9 kernel$" "$R/run/prisma-routing/hot-cards" \
+  && ! said "moves it to DPDK" \
+  && ok "recorded as the kernel's for good, and no restart is offered" \
+  || bad "the record or the words: $OUT $(cat "$R/run/prisma-routing/hot-cards")"
+# The configuration loaded again with the dataplane up: the tuner now lists the
+# card by the kernel's name, and taking it again would cut it off.
+mv "$R/sys/class/net/eth9" "$R/sys/class/net/xdp-eth9" 2>/dev/null
+echo xdp-eth9 > "$S/names"; echo xdp-eth9 > "$S/kernel"; : > "$S/calls"
+OUT=$(HC attach-kernel); RC=$?
+[ $RC = 0 ] && ! called "create host" && ! called "link set dev" \
+  && ok "asked again with it attached: nothing is touched" \
+  || bad "a card already attached was taken again (rc=$RC): $(cat "$S/calls")"
+# Docker started a dataplane that died: it holds no card, and Linux still has
+# this one under the dead one's name for it.
+: > "$S/vpp"; : > "$S/names"; echo eth9 > "$S/kernel"; : > "$S/calls"
+OUT=$(HC attach-kernel); RC=$?
+[ $RC = 0 ] && said "attaching it again" \
+  && called "create host-interface v2 name xdp-eth9" \
+  && [ "$(grep -c "^eth9 " "$R/run/prisma-routing/hot-cards")" = 1 ] \
+  && ok "a dataplane started again is given its card again, in one row" \
+  || bad "the card did not come back (rc=$RC): $OUT; $(cat "$S/calls")"
+called "tc filter add dev xdp-eth9 ingress matchall action drop" \
+  && ok "and the kernel's own copy of each packet is dropped" \
+  || bad "the kernel would answer beside the dataplane: $(cat "$S/calls")"
+: > "$S/calls"; OUT=$(HC restart-dataplane)
+called "tc qdisc del dev xdp-eth9 clsact" \
+  && ok "which is undone when the card goes back to Linux" \
+  || bad "the drop stays on a card handed back: $(cat "$S/calls")"
+fresh; echo kernel > "$S/verdict"; echo eth9 > "$S/kernel"; : > "$S/notc"
+OUT=$(HC attach-kernel); RC=$?; rm -f "$S/notc"
+[ $RC = 1 ] && ! called "create host-interface" && called "link set dev xdp-eth9 name eth9" \
+  && ok "a kernel that cannot be kept quiet: not attached, and back under its name" \
+  || bad "attached with the kernel answering too (rc=$RC): $OUT; $(cat "$S/calls")"
+fresh; echo down > "$S/vppstate"; echo eth9 > "$S/kernel"
+OUT=$(HC attach-kernel); RC=$?
+[ $RC = 1 ] && ! called "link set dev" \
+  && ok "with the dataplane not answering, nothing is taken" \
+  || bad "a card was taken with no dataplane (rc=$RC): $OUT"
+grep -q '^ExecStartPre=-/usr/lib/prisma-routing/prisma-hot-card attach-kernel$' \
+    "$REPO/appliance/systemd/prisma-routing.service" \
+  && ok "and the configuration's unit runs it before it loads the file" \
+  || bad "prisma-routing.service does not attach the cards before the load"
 
 echo "=== the paths it runs are the paths install.sh writes ==="
 # Measured on a KVM guest: the default pointed at /usr/lib/prisma-routing/

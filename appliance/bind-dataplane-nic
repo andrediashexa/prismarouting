@@ -180,9 +180,16 @@ if [ "${1:-}" = "--compose-devices" ]; then
         say "compose: the dataplane starts without it."
         continue
       fi
-      _vfio_cards="$_vfio_cards /dev/vfio/$_g"
+      # ONE NODE A GROUP, not one a card (#755). A DL360 Gen9's four onboard
+      # ports are one group, the node was written four times, and compose
+      # refused the file: "has non-unique elements". No container started,
+      # FRR included.
+      case " $_vfio_cards " in
+        *" /dev/vfio/$_g "*) ;;
+        *) _vfio_cards="$_vfio_cards /dev/vfio/$_g" ;;
+      esac
     done
-    # The container device itself, once, plus one group node per card - and
+    # The container device itself, once, plus one node per group - and
     # only when there is a group to open through it. A container given the
     # groups and not /dev/vfio/vfio cannot open the VFIO container at all,
     # and the EAL fails with the cards in front of it.

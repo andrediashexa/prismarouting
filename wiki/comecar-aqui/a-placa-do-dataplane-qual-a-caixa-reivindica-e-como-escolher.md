@@ -156,3 +156,14 @@ error: the card this box is reached on was handed over and nothing took it
 * [Primeiros passos](/s/wiki/doc/primeiros-passos-TAWDdSrYG7) — o caminho da ISO ao primeiro CGNAT
 * [Dimensionamento e requisitos](/s/wiki/doc/dimensionamento-e-requisitos-f42dC4k45s) — quantas placas a máquina precisa
 * [Gerência numa VRF própria](/s/wiki/doc/gerencia-numa-vrf-propria-J762fuX62R) — quando a gerência não pode ficar na rede principal
+
+### Placa sem driver no DPDK
+
+O dataplane usa as placas pelo DPDK, e nem toda placa tem driver nele. As portas onboard de muitos servidores não têm: as do HP DL360 Gen9 (Broadcom BCM5719), por exemplo. Intel X520, X710 e i350 têm.
+
+Uma placa assim **funciona mesmo assim**, pelo driver do Linux, e o Prisma avisa no login, no `show interface` e no `show hardware`:
+
+* `NOT LOADED BY DPDK`: a porta encaminha, mas sem a capacidade de comutação do DPDK. O processador copia cada pacote. Serve para teste, gerência e pouco tráfego; para assinantes, use uma placa com driver no DPDK.
+* `NOT IN THE DATAPLANE (VPP)`: a porta não comuta nem roteia nada. Só o Linux a tem.
+
+A placa por onde a caixa é acessada continua no Linux.
