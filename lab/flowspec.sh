@@ -237,6 +237,53 @@ except OSError:
     print(0)
 PY
 ip netns exec dst python3 /tmp/tcpserve.py > /dev/null 2>&1 &
+cat > /tmp/watch.py <<'PY'
+# What reaches the victim's card: `frags <dport>` prints first/later fragments
+# to it, `raw <protocol>` the packets of a protocol.
+import socket, sys, time
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
+s.bind(("d-b", 0)); s.settimeout(0.5)
+first, later, raw, ids, end = 0, 0, 0, set(), time.time() + 2.5
+while time.time() < end:
+    try:
+        p, who = s.recvfrom(4000)
+    except OSError:
+        continue
+    if who[2] == socket.PACKET_OUTGOING or p[30:34] != bytes([10, 20, 0, 2]):
+        continue
+    fo = int.from_bytes(p[20:22], "big")
+    if sys.argv[1] == "raw":
+        raw += p[23] == int(sys.argv[2])
+    elif p[23] == 17 and fo & 0x3FFF:
+        if fo & 0x1FFF:
+            later += 1
+        else:
+            first += int.from_bytes(p[36:38], "big") == int(sys.argv[2])
+print(raw if sys.argv[1] == "raw" else f"{first}/{later}")
+PY
+cat > /tmp/rawsend.py <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_RAW, int(sys.argv[1]))
+s.bind(("10.10.0.2", 0))
+port = int(sys.argv[2]).to_bytes(2, "big")
+for _ in range(5):
+    s.sendto(port + port + b"x" * 200, ("10.20.0.2", 0)); time.sleep(0.1)
+PY
+frags_got() {  # <dport>: first/later fragments of 5 datagrams of 1200 bytes
+  # In pieces of 900: at 1500 the first one is rule L's (length >= 1000).
+  ip netns exec src ip route replace default via 10.10.0.1 mtu lock 900
+  ip netns exec dst python3 /tmp/watch.py frags "$1" > /tmp/frag.out 2>&1 &
+  _r=$!; sleep 0.5
+  ip netns exec src python3 /tmp/udpsend.py "$1" 10.10.0.2 0 1200
+  wait $_r; cat /tmp/frag.out
+  ip netns exec src ip route replace default via 10.10.0.1
+}
+raw_got() {  # <protocol> <number where a port would be>: packets of 5
+  ip netns exec dst python3 /tmp/watch.py raw "$1" > /tmp/raw.out 2>&1 &
+  _r=$!; sleep 0.5
+  ip netns exec src python3 /tmp/rawsend.py "$1" "$2"
+  wait $_r; cat /tmp/raw.out
+}
 scrub_got() {  # <dport>: datagrams of 5 that ns scrub got for the victim's address
   ip netns exec scrub python3 /tmp/udprecv.py "$1" > /tmp/scrub.out 2>&1 &
   _r=$!; sleep 0.5
@@ -285,6 +332,15 @@ all_probes() {  # <phase>: the near misses pass; the rules' traffic does what $2
   passes "Q near miss: DSCP 40" "$(udp_got 5702 10.10.0.2 0 64 160)"
   passes "Q near miss: DSCP 0" "$(udp_got 5702 10.10.0.2 0 64 0)"
   $_chk "R: fragments (payload 2000)" "$(udp_got 5703 10.10.0.2 0 2000)"
+  # is-fragment is every fragment but the first (RFC 8955, 4.2.2.12).
+  _fr=$(frags_got 5703)
+  if [ "$_want" = drop ]; then
+    expect "R: the first fragments pass and the later ones do not (first/later: $_fr)" test "$_fr" = "5/0"
+  else
+    expect "R not enforced: first and later fragments both arrive ($_fr)" test "$_fr" = "5/5"
+  fi
+  $_chk "Y: port 5900 and no protocol, by udp (payload 200)" "$(udp_got 5900 10.10.0.2 0 200)"
+  passes "Y near miss: protocol 253 with 5900 where a port would be" "$(raw_got 253 5900)"
   passes "R near miss: not fragmented" "$(udp_got 5703 10.10.0.2 0 100)"
   if [ "$_want" = drop ]; then
     _f=$(udp_got 5500 10.10.0.2 0 900)
@@ -368,6 +424,7 @@ neighbor 10.0.0.1 {
         route L { match { destination 10.20.0.0/24; protocol udp; packet-length >=1000; } then { discard; } }
         route Q { match { destination 10.20.0.0/24; protocol udp; dscp =46; } then { discard; } }
         route R { match { destination 10.20.0.0/24; protocol udp; fragment [ is-fragment ]; } then { discard; } }
+        route Y { match { destination 10.20.0.0/24; destination-port =5900; packet-length >=100; } then { discard; } }
         route X { match { destination 10.20.0.0/24; protocol udp; destination-port =6100; } then { mark 10; } }
         route V { match { destination 10.20.0.0/24; protocol udp; destination-port =6200; } then { redirect 65001:100; } }
         route H { match { destination 10.20.0.0/24; protocol udp; destination-port [ =5600 =5601 ]; } then { discard; } }
@@ -427,7 +484,7 @@ kill -USR1 "$EXA"
 echo
 echo "=========== it announces the routes: its rules are valid and act ==========="
 _n=0
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 13 ] || [ "$_n" -ge 60 ]; do sleep 2; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 14 ] || [ "$_n" -ge 60 ]; do sleep 2; _n=$((_n + 1)); done
 SHOW=$(hx -c "show flowspec" 2>&1)
 printf '%s\n' "$SHOW" | head -60 | sed 's/^/  show: /'
 all_probes drop
@@ -471,7 +528,7 @@ _n=0
 until hx -c "show flowspec" 2>/dev/null | grep -q "5900" || [ "$_n" -ge 40 ]; do sleep 1; _n=$((_n + 1)); done
 _n=0
 _t=$(date +%s)
-until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 12 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
+until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 13 ] || [ "$_n" -ge 60 ]; do sleep 1; _n=$((_n + 1)); done
 [ "$MODE" = off ] || { sleep 12; expect "a rule that did not change keeps its count ($(matched "destination port = 5300") after ${_a2:-none})" test "$(matched "destination port = 5300")" -ge "${_a2:-1}"; }
 echo "  the change was enforced $(($(date +%s) - _t)) s after bgpd had it"
 hx -c "show flowspec" 2>&1 | grep -A1 "enforced\|pending" | head -40 | sed 's/^/  show: /'
@@ -524,10 +581,10 @@ if [ "$MODE" != off ]; then
     > /tmp/watch-b2.log 2>&1 &
   WATCH=$!
   _n=0
-  until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 12 ] || [ "$_n" -ge 60 ]; do sleep 2; _n=$((_n + 1)); done
+  until [ "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 13 ] || [ "$_n" -ge 60 ]; do sleep 2; _n=$((_n + 1)); done
   hx -c "show flowspec" 2>&1 | grep -A3 ' pending ' | head -8 | sed 's/^/  show: /'
   sed 's/^/  watch: /' /tmp/watch-b2.log | tail -5
-  expect "every rule is enforced again" test "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 12
+  expect "every rule is enforced again" test "$(hx -c "show flowspec" 2>/dev/null | grep -c '^10.* enforced ')" -ge 13
   expect "with no table or policer left over ($(tables) and $(vb show policer | grep -c '"fs'), $_t0 and $_p0 before)" \
     test "$(tables)" -eq "$_t0" -a "$(vb show policer | grep -c '"fs')" -eq "$_p0"
   expect "the length rule drops 800 bytes" test "$(udp_got 5301 10.10.0.2 0 800)" -eq 0
