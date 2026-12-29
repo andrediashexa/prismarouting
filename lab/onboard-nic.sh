@@ -114,6 +114,8 @@ expect "and on a VLAN, whose tag this card takes off in hardware" test "${V1:-0}
 expect_in "and the dataplane counted the packets" "rx packets" "$CNT"
 expect "again after 'system dataplane restart'" test "${P2:-0}" -ge 4
 expect "again after a reboot, from the saved configuration" test "${P3:-0}" -ge 4 -a "${V3:-0}" -ge 4
+expect "and the VLAN has its Linux end, so FRR sees it (#756)" \
+  sh -c "printf '%s\n' \"\$1\" | awk '\$1 == \"ens16.7\" && \$NF == \"ens16.7\" {f=1} END {exit !f}'" - "$NOTE"
 expect_in "'show interface' says how it forwards" "ens16: NOT LOADED BY DPDK" "$NOTE"
 expect_in "'show hardware' does not promise it to DPDK" "DPDK has no driver for this card" "$HW"
 expect_in "and the self-test says so on the console" "NOT LOADED BY DPDK" "$SELF"
