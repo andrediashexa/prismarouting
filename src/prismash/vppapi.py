@@ -1132,7 +1132,7 @@ VTY_MESSAGES = frozenset({
     # ...and what an interrupted pass left behind, found and taken out: a
     # policer by its index, and the classifier's tables with their chains.
     "policer_dump_v2", "classify_table_ids", "classify_table_info",
-    "policer_classify_set_interface",
+    "bpa_police_set", "bpa_police_get",
     "acl_stats_intf_counters_enable",
     # A WAN that dials by PPPoE (#643): the session's interface, the session
     # the host's watcher hands it, and the dump the running configuration

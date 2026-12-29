@@ -1004,3 +1004,36 @@ define bpa_capture_read_reply
   u32 n_bytes;
   u8 data[n_bytes];
 };
+
+/** \brief The classifier tables whose sessions name a policer, on an
+    interface: VPP's policer_classify_set_interface, metered once for every
+    worker (#759). An add replaces the table that is there; a removal names it.
+    @param ip4_table_index - ~0 for the family left as it is
+*/
+autoreply define bpa_police_set
+{
+  u32 client_index;
+  u32 context;
+
+  vl_api_interface_index_t sw_if_index;
+  u32 ip4_table_index [default=0xffffffff];
+  u32 ip6_table_index [default=0xffffffff];
+  bool is_add [default=true];
+};
+
+/** \brief The tables an interface has, ~0 for none */
+define bpa_police_get
+{
+  u32 client_index;
+  u32 context;
+
+  vl_api_interface_index_t sw_if_index;
+};
+
+define bpa_police_get_reply
+{
+  u32 context;
+  i32 retval;
+  u32 ip4_table_index;
+  u32 ip6_table_index;
+};

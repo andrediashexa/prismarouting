@@ -745,4 +745,8 @@ int bpa_nat64_out2in (vlib_main_t *vm, vlib_buffer_t *b, bpa_per_thread_t *pt,
 int bpa_nat64_out2in_icmp (vlib_main_t *vm, vlib_buffer_t *b,
 			   bpa_per_thread_t *pt, bpa_session_t *s);
 
+/* bpa_police.c: FlowSpec's rates and markings, one bucket for every worker. */
+int bpa_police_set (u32 sw_if_index, u32 ip4_table, u32 ip6_table, int is_add);
+u32 bpa_police_table (u32 sw_if_index, int is_ip6);
+
 #endif /* __included_bpa_h__ */

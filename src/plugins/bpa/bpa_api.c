@@ -1227,6 +1227,37 @@ vl_api_bpa_pppoe_client_dump_t_handler (vl_api_bpa_pppoe_client_dump_t *mp)
     }
 }
 
+/* not a unit: needs VPP; lab/flowspec-rate.sh sends it. */
+static void
+vl_api_bpa_police_set_t_handler (vl_api_bpa_police_set_t *mp)
+{
+  vl_api_bpa_police_set_reply_t *rmp;
+  int rv;
+
+  VALIDATE_SW_IF_INDEX (mp);
+  rv = bpa_police_set (clib_net_to_host_u32 (mp->sw_if_index),
+		       clib_net_to_host_u32 (mp->ip4_table_index),
+		       clib_net_to_host_u32 (mp->ip6_table_index), mp->is_add);
+  BAD_SW_IF_INDEX_LABEL;
+  REPLY_MACRO (VL_API_BPA_POLICE_SET_REPLY);
+}
+
+/* not a unit: needs VPP; lab/flowspec-rate.sh sends it. */
+static void
+vl_api_bpa_police_get_t_handler (vl_api_bpa_police_get_t *mp)
+{
+  vl_api_bpa_police_get_reply_t *rmp;
+  u32 sw = clib_net_to_host_u32 (mp->sw_if_index);
+  int rv = 0;
+
+  REPLY_MACRO2 (VL_API_BPA_POLICE_GET_REPLY, ({
+		  rmp->ip4_table_index =
+		    clib_host_to_net_u32 (bpa_police_table (sw, 0));
+		  rmp->ip6_table_index =
+		    clib_host_to_net_u32 (bpa_police_table (sw, 1));
+		}));
+}
+
 #include <bpa/bpa.api.c>
 
 /* not a unit: it registers this plugin's messages with VPP's API at
@@ -1267,6 +1298,9 @@ bpa_api_hookup (vlib_main_t *vm)
   vl_api_set_msg_thread_safe (vlibapi_get_main (),
 			      bpa_main.msg_id_base + VL_API_BPA_CAPTURE_STATUS,
 			      1);
+  /* Asked at each pass of the FlowSpec watcher: two numbers read (#759). */
+  vl_api_set_msg_thread_safe (vlibapi_get_main (),
+			      bpa_main.msg_id_base + VL_API_BPA_POLICE_GET, 1);
   return 0;
 }
 

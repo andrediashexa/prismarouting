@@ -441,7 +441,10 @@ PERMIT = 1
 
 #: The two classifiers, by what attaches a table to an interface.
 INPUT_ACL = "input_acl_set_interface"
-POLICER = "policer_classify_set_interface"
+#: The plugin's (bpa_police.c), in the place of VPP's policer classifier: that
+#: one meters without a lock, and with two workers let nine times a rate through
+#: (#759). It answers which table an interface has, and an add replaces it.
+POLICER = "bpa_police_set"
 
 
 #: A session's action: none, or the packet looked up in another IPv4 table (its
@@ -542,26 +545,30 @@ def release(api, head):
         "match_n_vectors": 1, "mask_len": VECTOR, "mask": bytes(VECTOR)}).ok
 
 
-def attached(api, sw):
+def attached(api, sw, message=INPUT_ACL, v6=False):
     """
-    The IPv4 table the input classifier of `sw` uses, None for none, or False
-    when the dataplane does not say. There is no such question for the policer
-    classifier: policer_classify_dump (VPP 26.06, classify_api.c) takes the
-    length of a vector from the middle of it, and MUST NOT be sent.
+    The table the input classifier (its IPv4 one) or the policer classifier of
+    `sw` uses, None for none, or False when the dataplane does not say. The
+    second is asked of the plugin: VPP's policer_classify_dump (26.06,
+    classify_api.c) takes the length of a vector from the middle of it, and
+    MUST NOT be sent.
     """
-    r = api.call("classify_table_by_interface", {"sw_if_index": sw})
+    ask, field = ("bpa_police_get", "ip6_table_index" if v6 else "ip4_table_index") \
+        if message == POLICER else ("classify_table_by_interface", "ip4_table_id")
+    r = api.call(ask, {"sw_if_index": sw})
     if not r.ok:
         return False
-    t = r.fields.get("ip4_table_id", NOT_SET)
+    t = r.fields.get(field, NOT_SET)
     return None if t in (None, NOT_SET, -1) else t
 
 
 def _set(api, message, sw, table, add, v6=False):
-    return api.call(message, {
-        "sw_if_index": sw, "is_add": add,
-        "ip4_table_index": NOT_SET if v6 else table,
-        "ip6_table_index": table if v6 else NOT_SET,
-        "l2_table_index": NOT_SET})
+    args = {"sw_if_index": sw, "is_add": add,
+            "ip4_table_index": NOT_SET if v6 else table,
+            "ip6_table_index": table if v6 else NOT_SET}
+    if message != POLICER:
+        args["l2_table_index"] = NOT_SET
+    return api.call(message, args)
 
 
 def swap(api, new, want, old, held, message=INPUT_ACL, v6=False):
@@ -570,14 +577,15 @@ def swap(api, new, want, old, held, message=INPUT_ACL, v6=False):
     ones of `held` off the chain `old`, and `old` deleted once nothing uses it.
     (True, "") or (False, why), and then what was there is put back.
 
-    THE OLD ONE COMES OFF FIRST (#744). VPP answers "ok" to an add on an
+    THE OLD ONE OF THE INPUT CLASSIFIER COMES OFF FIRST (#744). VPP answers "ok" to an add on an
     interface that has a table and changes nothing (in_out_acl.c and
     policer_classify.c, 26.06: "Return ok on ADD operaton if feature is already
     enabled"). Adding over it left the interface on the old chain: the new rules
     did nothing, the withdrawn ones went on, and the screen said `enforced`
     (lab/flowspec.sh). So an interface has no classifier
     between two API messages, and a rule that did not change is not enforced
-    for that long.
+    for that long. The policer classifier is the plugin's, which replaces a
+    table in one message: a rate has no such moment (#759).
 
     `v6`: the interface's IPv6 table, which is a place of its own.
 
@@ -586,17 +594,19 @@ def swap(api, new, want, old, held, message=INPUT_ACL, v6=False):
     interface that is not `old` is another feature's (traffic-steering uses the
     same classifier) and is refused, not replaced.
     """
-    off, on, stuck, why = [], [], [], ""
+    off, on, over, stuck, why = [], [], [], [], ""
     for sw in sorted(set(want) | set(held)):
-        cur = attached(api, sw) if message == INPUT_ACL else \
-            (old if sw in held else None)
+        cur = attached(api, sw, message, v6)
         if sw in want and cur is False:
             why = f"interface {sw}: its classifier could not be read"
         elif sw in want and cur is not None and cur != old:
             why = f"interface {sw}: another feature holds its classifier"
         if why:
             break
-        if old is not None and cur == old:
+        if old is not None and cur == old and message == POLICER \
+                and new is not None and sw in want:
+            over.append(sw)           # replaced below, in one message
+        elif old is not None and cur == old:
             r = _set(api, message, sw, old, False, v6)
             if r.ok:
                 off.append(sw)
@@ -613,7 +623,10 @@ def swap(api, new, want, old, held, message=INPUT_ACL, v6=False):
             on.append(sw)
     if why:
         for sw in on:
-            _set(api, message, sw, new, False, v6)
+            if sw in over:
+                _set(api, message, sw, old, True, v6)
+            else:
+                _set(api, message, sw, new, False, v6)
         for sw in off:
             _set(api, message, sw, old, True, v6)
         return False, why

@@ -336,7 +336,7 @@ OFF_MODES="audit:off backplane:off policy:off policy-a:off policy-b:off policy-c
            show-log:off show-log-watch:off transceiver:off default-mtu:off
            system-logging:off mgmt-vrf:off vty-ssh:off tuning-advice:off
            pppoe:off tunnel:off wireguard:off ipsec:off sdwan-hubs:off
-           branch-wan:off sdwan-quality:off sdwan-steer:off flowspec:off flowspec-v6:off vxlan:off flowspec-v6:off
+           branch-wan:off sdwan-quality:off sdwan-steer:off flowspec:off flowspec-v6:off vxlan:off flowspec-rate:off flowspec-ha:off flowspec-v6:off
            pppoe-client:off mpls-ldp:off mpls-interface:off mpls-bgp-lu:off mpls-rsvp:off mpls-vpn:off mpls-vpn6:off mpls-ipv6-label:off"
 
 # What a lab is given for its off run, or nothing when it has none.

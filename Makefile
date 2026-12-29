@@ -24,6 +24,7 @@ test: vectors $(BUILD)/test_bpa $(BUILD)/test_bpa_ports $(BUILD)/test_bpa_rtsp \
       $(BUILD)/test_bpa_xcvr \
       $(BUILD)/test_bpa_wg \
       $(BUILD)/test_bpa_linkcount \
+      $(BUILD)/test_bpa_police \
       $(BUILD)/test_bpa_pfxset \
       $(BUILD)/test_bpa_pppoe_guard \
       $(BUILD)/test_bpa_pppoe_shaper \
@@ -201,6 +202,11 @@ $(BUILD)/test_bpa_wg: test/test_bpa_wg.c \
 	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_wg.c
 
 # A port's link changes, counted (#588): two calls and a struct.
+$(BUILD)/test_bpa_police: test/test_bpa_police.c \
+                   src/plugins/bpa/bpa_police.h test/bpa_shim.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_police.c
+
 $(BUILD)/test_bpa_linkcount: test/test_bpa_linkcount.c \
                    src/plugins/bpa/bpa_linkcount.h test/bpa_shim.h
 	@mkdir -p $(BUILD)

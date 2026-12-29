@@ -141,7 +141,18 @@ class FakeApi:
         if message == "policer_del":
             return Reply() if self.policers.pop(args["policer_index"], None) \
                 else Reply(False, reason="no policer")
-        if message == "policer_classify_set_interface":
+        if message == "bpa_police_get":     # the plugin's (#759)
+            sw = args["sw_if_index"]
+            return Reply(fields={
+                "ip4_table_index": self.pattached.get(sw, c.NOT_SET),
+                "ip6_table_index": self.pattached.get((sw, 6), c.NOT_SET)})
+        if message == "bpa_police_set":     # an add replaces what is there
+            if args["is_add"] and "l2_table_index" not in args:
+                sw, t = args["sw_if_index"], args["ip4_table_index"]
+                if t == c.NOT_SET:
+                    sw, t = (sw, 6), args["ip6_table_index"]
+                if t in self.tables:
+                    self.pattached.pop(sw, None)
             return self.set_table(self.pattached, args)
         if message == "input_acl_set_interface":
             return self.set_table(self.attached, args)
@@ -516,6 +527,22 @@ def main():
     ok, why = c.swap(api, head, [1], None, [], c.POLICER)
     check("swap: the policer classifier carries it, the input ACL does not",
           ok and api.pattached == {1: head} and api.attached == {}, why)
+    check("attached: read back from the plugin, by family",
+          c.attached(api, 1, c.POLICER) == head and c.attached(api, 2, c.POLICER)
+          is None and c.attached(api, 1, c.POLICER, True) is None)
+    sent, plain = [], api.call
+    api.call = lambda m, a: (sent.append((m, a.get("is_add"))), plain(m, a))[1]
+    nxt, _, _ = c.build(api, [c.item(ex[0][0], ex[0][1], c.PERMIT)])
+    ok, why = c.swap(api, nxt, [1], head, [1], c.POLICER)
+    check("swap: a rate's chain is replaced in one message, never taken off first",
+          ok and api.pattached == {1: nxt} and head not in api.tables
+          and [s for s in sent if s[0] == c.POLICER] == [(c.POLICER, True)], str(sent))
+    third, _, _ = c.build(api, [c.item(ex[0][0], ex[0][1], c.PERMIT)])
+    api.call = lambda m, a: Reply(False, reason="no") \
+        if m == c.POLICER and a["sw_if_index"] == 2 else plain(m, a)
+    ok, why = c.swap(api, third, [1, 2], nxt, [1], c.POLICER)
+    check("swap: one interface refuses, and the other has its old chain back",
+          not ok and api.pattached == {1: nxt} and nxt in api.tables, why)
 
     print("what a rate or a marking is")
     k, v, why = f._police_action([("rate", "1000")])
