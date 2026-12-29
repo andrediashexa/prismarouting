@@ -27,6 +27,10 @@ rpc in [docs/api.md](api.md). Which VTY command each rpc reaches, and which
 commands no rpc reaches yet, is [docs/api-coverage.md](api-coverage.md),
 generated from the VTY's grammar.
 
+## 0.163.4 - A FlowSpec rate limit holds with any number of workers
+
+* **Contract:** unchanged (the same `prisma.proto` as 0.163.3). A rate that `ListFlowspecRules` says is enforced is now held with more than one worker (#759).
+
 ## 0.163.3 - Layer-2 segments over VXLAN
 
 * **Contract:** additive (`prisma.proto` sha256 `37c21b9c07c22e1775bac7377da06d717129f4ee74c25da36030cb2d82f84b44`). New: `OperationalService.ListSegments` and `ListSegmentMacs` (#758), with `Segment`, `SegmentPort`, `SegmentRemote` and `SegmentMac`. `in_dataplane` is read from the dataplane and never assumed; `unreadable` means it did not answer; the packet counters start when the tunnel is made. The `segment` statements are written as lines through `Edit`.

@@ -79,6 +79,29 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.163.4 - A FlowSpec rate limit holds with any number of workers
+
+### Added
+
+- **A pair that changes hands during an attack is measured**
+  ([#730](https://github.com/andrediashexa/hexarouting/issues/730)):
+  `lab/flowspec-ha.sh`. No packet of the dropped flows passes when the active
+  box dies or when it comes back, unless its BGP session is late: then the
+  attack passes until the session is up
+  ([#760](https://github.com/andrediashexa/hexarouting/issues/760)).
+
+### Fixed
+
+- **A FlowSpec rate limit let through up to nine times its rate with more than
+  one worker** ([#759](https://github.com/andrediashexa/hexarouting/issues/759)).
+  VPP meters with no lock: a rate of 1 Gb/s with 10 offered passed 9.07 on two
+  workers, and `show flowspec` said `enforced`. The plugin meters now, one
+  bucket for every worker: 1.00 on 1, 2 and 4. A box with one worker was exact
+  before and is now.
+- Changing a FlowSpec rate or marking no longer leaves the interface without
+  its rules between two messages (#759), and `enforced` asks the dataplane which
+  chain the interface has.
+
 ## 0.163.3 - Layer-2 segments over VXLAN, and a wiki page for MPLS
 
 ### Added

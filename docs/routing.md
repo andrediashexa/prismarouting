@@ -1374,9 +1374,25 @@ the other lacks) and the first decides. That order holds among policed rules;
 a drop of the ACL's (what it can match: prefixes, ports, protocol) is enforced
 before any of them, so a narrow rate or marking inside such a drop does not
 rescue its traffic. A policer is shared by every listed
-interface and by every worker, and the policer classifier does not move packets
-to one worker: under several workers the limit is approximate, and how far off
-is not measured.
+interface and by every worker.
+
+**One rate for every worker (#759).** VPP's `ip4-policer-classify` meters with
+no lock, and a worker whose clock is one period behind the last writer's fills
+the bucket again (`policer.h`, an unsigned subtraction). The `bpa` plugin has a
+node in its place, `bpa-ip4-police` and `bpa-ip6-police`: the same tables, the
+same policers and counters, a lock for each policer, and a time that never goes
+back. Measured with a rate of 1 Gb/s, packets of 512 bytes:
+
+| Offered | Workers | VPP's node | The plugin's |
+|---|---|---|---|
+| 3 Gb/s | 2 | 2.50 Gb/s | 1.00 |
+| 10 Gb/s | 2 | 9.07 Gb/s | 1.00 |
+
+With 128-byte packets and all of them over the rate, one worker took 6.65
+million a second against 6.18, and four took 14.3 against 9.5.
+`lab/flowspec-rate.sh` holds 10 Mb/s and 1 Gb/s to 5 per cent on 1, 2 and 4
+workers. `bpa_police_get` says which table an interface has, so an attachment
+is read back, and `bpa_police_set` replaces one in a single message.
 
 **Changing the rules (#744).** VPP answers `ok` to an attach on an interface
 that already has a classifier table and changes nothing (`in_out_acl.c`,
@@ -1386,10 +1402,8 @@ chain now comes off before the new one goes on, so between two API messages
 that interface enforces no classifier rule. Tables are deleted with a mask of
 `match_n_vectors` vectors: without one VPP refuses the delete (-7) and the
 table stays, 1 MB each. `enforced` also asks which table the interface uses
-(`classify_table_by_interface`). For the policer there is no safe question:
-`policer_classify_dump` measures a vector from its middle and MUST NOT be sent,
-so its attachment rests on the answer to the removal, and on the policers' names
-to tell a restarted dataplane. None of these messages is `mp_safe`: each one
+(`classify_table_by_interface`), and of the policer `bpa_police_get`: VPP's
+`policer_classify_dump` measures a vector from its middle and MUST NOT be sent. None of these messages is `mp_safe`: each one
 stops the workers for as long as it takes, which is short and not measured.
 
 One interface has one input classifier. If `traffic-steering` holds it the rule

@@ -1363,7 +1363,9 @@ def police_tick(api, police, conf, last, v6=False):
                     error="the dataplane's policers could not be read")
     alive = bool(names) and policers_held(api, names) == len(names)
     if sig == last.get("signature") and last.get("applied") and alive \
-            and flowclass.count(api, tables) == want and idx == was:
+            and flowclass.count(api, tables) == want and idx == was \
+            and all(flowclass.attached(api, sw, flowclass.POLICER, v6) == head
+                    for sw in was):
         return dict(last, readback=want, readback_policers=len(names))
     if not alive:
         head, tables, held, names, was = None, [], [], [], []
@@ -1457,7 +1459,7 @@ def reclaim(api, stray, v6=False):
     lead to them; "" when they are gone, or why not. Nothing is deleted while
     an interface may still use it: each chain comes off every interface first,
     which is safe to ask of one that has another table or none (VPP refuses a
-    removal that does not name the table there, policer_classify.c).
+    removal that does not name the table there, bpa_police.c).
     """
     import flowclass
     where, left = {}, set(stray)

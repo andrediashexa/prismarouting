@@ -421,7 +421,20 @@ What has to agree is who the rules are taken from, whether they are validated
 and how many are enforced. `show cgnat ha` compares those against the peer's
 copy and names each difference. The interfaces are not compared by name, each
 box having its own, only that both have one. The counters are each box's own.
-Not measured: a takeover during an attack.
+
+**A takeover during an attack**, measured by `lab/flowspec-ha.sh`: two drops, a
+rate and a customer's flow, without a stop. The active box is killed whole: the
+customer is silent for 3.0 s, which is the election, and not one packet of the
+drops passes. It comes back and takes the address again: none passes either, its
+session being up by then. A rate is each box's own bucket, so a takeover lets
+through at most one burst more.
+
+**If its BGP session is late, the attack passes.** A box that comes back takes
+the address as soon as its dataplane is up. With the session possible only 10 s
+after that, every packet of the dropped flows passed for 17.7 s
+([#760](https://github.com/andrediashexa/hexarouting/issues/760)). To bring a
+box back in the middle of an attack, give it the lower priority first, and the
+higher one once `show flowspec` says `enforced`.
 
 ### `show cgnat ha` and not `show bpa ha`
 
