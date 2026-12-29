@@ -85,9 +85,8 @@ within() {  # <what> <passed> <wanted>: within 5 per cent
 }
 for W in 1 2 4; do
   echo "=========== $W worker(s) ==========="
-  LAB_WORKERS=$W; export LAB_WORKERS
-  LAB_WORKER_COUNT=$W; export LAB_WORKER_COUNT
-  vpp -c "$(startup_conf lcp)" > /tmp/vpp.log 2>&1 & VPPPID=$!
+  # The number of workers is this lab's subject, not the caller's request.
+  vpp -c "$(LAB_WORKER_COUNT=$W startup_conf lcp workers)" > /tmp/vpp.log 2>&1 & VPPPID=$!
   wait_vpp /tmp/vpp.log || exit 1
   use_binary_api
   v create packet-generator interface pg9 >/dev/null; v set interface state pg9 up
