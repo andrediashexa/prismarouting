@@ -1913,6 +1913,21 @@ def hot_card_notes(names, path=None):
             "moves it to DPDK"]
 
 
+def pair_order(names):
+    """
+    The order the Linux ends are made in (#756): every interface before the
+    sub-interfaces on it, and otherwise by name.
+
+    linux_cp pairs ens16.7 onto ens16's pair and refuses it, "can't find LCP
+    for ens16", when that is not there yet. The names came out of a set, whose
+    order changes with every process, so half the loads of one saved file left
+    the VLAN on the dataplane with no Linux end, and FRR without it (5 of 10
+    in a lab). A card on DPDK was in front by another rule; a card on the
+    kernel's driver and one added to a running box were not.
+    """
+    return sorted(names, key=lambda n: (n.count("."), n))
+
+
 def card_warnings(cards, held, kernel, left=()):
     """
     What an operator has to know about the cards that are not switching at
@@ -17564,7 +17579,8 @@ class Shell:
         # The pair, before anything that needs FRR to see the interface. A
         # loopback with no pair is invisible to the routing daemons, which is
         # the entire reason an operator creates one.
-        for ifname, host in d["lcp_set"].items():
+        for ifname in pair_order(d["lcp_set"]):
+            host = d["lcp_set"][ifname]
             # A pair RENAMED, which `linux-name` on a card that already
             # carries its default pair is (#389). The dataplane answers
             # "exists" to a second pair on one interface - apply_management_path

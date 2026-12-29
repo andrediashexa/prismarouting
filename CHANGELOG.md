@@ -100,6 +100,12 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A VLAN could load without its Linux end, and routing did not see it**
+  ([#756](https://github.com/andrediashexa/hexarouting/issues/756)), about half
+  the time the saved configuration loaded, at a boot for one. The VLAN was
+  paired into Linux before its card. Cards on DPDK were not affected; a card on
+  Linux's driver and one added to a running box were.
+
 - **Two of a server's ports could stay with Linux on the installation medium**
   ([#754](https://github.com/andrediashexa/hexarouting/issues/754)): a line of
   VPP's example configuration, in a comment, was read as a claim.

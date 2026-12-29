@@ -152,6 +152,22 @@ check("- /usr/share/prisma-routing:/usr/share/prisma-routing:ro" in _yaml
       "the list is where install.sh puts it and the management container "
       "can read it")
 
+print("=== a card's Linux end before its VLANs' (#756) ===")
+import random                                                     # noqa: E402
+names = ["ens16.7", "ens16", "bond0.100", "loop0", "bond0", "ens16.700"]
+for _ in range(20):
+    random.shuffle(names)
+    order = prismash.pair_order(names)
+    if order != ["bond0", "ens16", "loop0", "bond0.100", "ens16.7",
+                 "ens16.700"]:
+        break
+check(order == ["bond0", "ens16", "loop0", "bond0.100", "ens16.7",
+                "ens16.700"],
+      f"parents first, whatever order they came in: {order}")
+check('for ifname in pair_order(d["lcp_set"])' in
+      open(os.path.join(REPO, "src", "prismash", "prismash.py")).read(),
+      "and the apply uses it")
+
 print("=== the warning ===")
 cards = ["eno1", "eno2", "eno3", "ens2f0"]
 said = prismash.card_warnings(cards, {"eno2", "ens2f0", "local0"}, {"eno2"},
