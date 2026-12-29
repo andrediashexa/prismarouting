@@ -1560,7 +1560,8 @@ worker stops.
 VLANs of one card, two far ends, a broadcast that arrives once and only in its
 segment, a far end that does not reach the other through the box, a 1500-byte
 packet, IPv6 underneath, a far end taken away and put back, and a dataplane
-that starts again. 10 of its checks go red without a segment. **Not measured**:
+that starts again, and the API's two calls over gRPC. 12 of its checks go red
+without a segment. **Not measured**:
 another vendor's endpoint, and the throughput of a segment.
 
 ### Addresses

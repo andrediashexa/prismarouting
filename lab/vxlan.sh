@@ -1,5 +1,5 @@
 #!/bin/sh
-# OFF-RED-AT-LEAST: 10
+# OFF-RED-AT-LEAST: 12
 # Layer-2 segments over VXLAN (#758, stage 1 of #746), against VXLAN endpoints
 # of LINUX, which are not Prisma's.
 #
@@ -122,6 +122,46 @@ v event-logger trace api barrier >/dev/null; v event-logger clear >/dev/null
 $HX -c "show segment blue mac" >/dev/null 2>&1
 expect_in "reading them stops no worker" "(mp-safe): l2_fib_table_dump" "$(v show event-logger 4000)"
 v event-logger trace api barrier disable >/dev/null
+
+echo "=========== the management API, over gRPC ==========="
+C=/tmp/api; mkdir -p $C/box
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=lab CA" -keyout $C/ca.key -out $C/ca.crt 2>/dev/null
+for n in prisma-api:serverAuth root:clientAuth; do
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=${n%:*}" -keyout $C/${n%:*}.key -out $C/${n%:*}.csr 2>/dev/null
+  printf 'subjectAltName=DNS:%s\nextendedKeyUsage=%s\n' "${n%:*}" "${n#*:}" > $C/ext
+  openssl x509 -req -in $C/${n%:*}.csr -CA $C/ca.crt -CAkey $C/ca.key -CAcreateserial -days 2 \
+    -extfile $C/ext -out $C/${n%:*}.crt 2>/dev/null
+done
+cp $C/prisma-api.key $C/box/server.key; cp $C/prisma-api.crt $C/box/server.crt; cp $C/ca.crt $C/box/clients-ca.crt
+sh tools/gen-api.sh /tmp/apistubs >/dev/null 2>&1
+commit "api permit-root yes" >/dev/null
+sleep 300 | python3 src/prismash/apiserver.py --listen 127.0.0.1:50551 --dir $C/box \
+  --stubs /tmp/apistubs --stop-on-eof > /tmp/apiserver.log 2>&1 &
+n=0; until grep -q "prisma.v1 on" /tmp/apiserver.log || [ $n -ge 30 ]; do sleep 0.5; n=$((n+1)); done
+API=$(python3 - /tmp/apistubs $C <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+import grpc
+from prisma.v1 import prisma_pb2 as pb, prisma_pb2_grpc as rpc
+f = lambda n: open(f"{sys.argv[2]}/{n}", "rb").read()
+ops = rpc.OperationalServiceStub(grpc.secure_channel(
+    "127.0.0.1:50551", grpc.ssl_channel_credentials(f("ca.crt"), f("root.key"), f("root.crt")),
+    options=(("grpc.ssl_target_name_override", "prisma-api"),)))
+r = ops.ListSegments(pb.ListSegmentsRequest(), timeout=60)
+for s in r.segments:
+    print("SEGMENT", s.name, s.vni, s.source, s.in_dataplane,
+          [(p.interface, p.in_dataplane) for p in s.ports],
+          [(t.address, t.in_dataplane, t.rx_packets > 0) for t in s.remotes])
+m = ops.ListSegmentMacs(pb.ListSegmentMacsRequest(name="blue"), timeout=60)
+print("MACS", m.found, sorted({x.interface or x.remote for x in m.macs}))
+print("NONE", ops.ListSegmentMacs(pb.ListSegmentMacsRequest(name="nobody"), timeout=60).found)
+PY
+)
+echo "$API" | tail -6 | sed 's/^/  /'
+expect_in "ListSegments: the port and both far ends, with traffic" \
+  "SEGMENT blue 100 10.0.0.1 True [('host-cust.5', True)] [('10.0.0.2', True, True), ('10.0.0.3', True, True)]" "$API"
+expect_in "ListSegmentMacs: what each MAC is behind" "MACS True ['10.0.0.2', '10.0.0.3', 'host-cust.5']" "$API"
+expect_in "and a name that is no segment is not found" "NONE False" "$API"
 
 if [ "$MODE" != off ]; then
   echo "=========== a far end taken away ==========="
