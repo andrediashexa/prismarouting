@@ -77,6 +77,23 @@ version has a chance of seeing it.
 
 ### Added
 
+- **The Zabbix template for Zabbix 6.0 and 7.0, and a Grafana dashboard, ready
+  to import from the repository** ([#761](https://github.com/andrediashexa/hexarouting/issues/761)).
+  `monitoring/` holds them, with the product's enterprise number filled in, for
+  an operator who imports them without a box at hand. A Zabbix 6.0.12 refused
+  the 7.0 export, once for each of three things: the `vendor` tag, a
+  preprocessing step with no `parameters`, and a group UUID of the template's
+  own for "Templates/Network devices". `tools/zabbix-template.py --zabbix 6.0`
+  writes it with all three changed. That file was compared with
+  `configuration.importcompare` against the template imported into a
+  production 6.0.12 and holds the same objects. The dashboard, from
+  `tools/grafana-dashboard.py` in English and in Brazilian Portuguese, runs on
+  Grafana 9.3 or later with the Zabbix plugin 4.2 or later. The datasource,
+  the host group, the host and the interfaces are variables, and the traffic
+  panel repeats once for each interface selected. `test/test_monitoring_files.py`
+  holds each file to its generator, and each panel to an item the template
+  has. `monitoring/` ships in neither the medium nor the upgrade artifact.
+
 ### Fixed
 
 ## 0.163.4 - A FlowSpec rate limit holds with any number of workers

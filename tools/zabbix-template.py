@@ -20,6 +20,22 @@ json and not yaml, and the suites run there.
 
 @PEN@ is {$PRISMA.PEN}'s default: `show snmp zabbix-template` fills in the
 number the box serves PRISMA-ROUTING-MIB under, as `show snmp mib` does.
+
+THE FILES IN monitoring/zabbix/ (#761) are this program with the number filled
+in, for an operator who imports the template without a box at hand:
+
+    python3 tools/zabbix-template.py --pen 67033              > ...-7.0.json
+    python3 tools/zabbix-template.py --pen 67033 --zabbix 6.0 > ...-6.0.json
+
+ZABBIX 6.0 refused the 7.0 export, measured on a production 6.0.12 through
+configuration.import, once for each of three things, and took it with all
+three changed: `vendor` is a 7.0 tag ("unexpected tag"); a preprocessing step
+with no `parameters` is refused where 7.0 defaults them; and 7.0's
+`template_groups` is 6.0's `groups`, matched by UUID first - a UUID of our own
+for "Templates/Network devices" reads as a second group of that name, which
+6.0 refuses as existing. 36bff6c2... is the UUID 6.0 creates that group with.
+After the import every item, rule, trigger, prototype, macro and value map
+counted as in the file, and the host polled.
 """
 import json, sys, uuid
 
@@ -1081,6 +1097,63 @@ def build():
                               "templates": [tpl]}}
 
 
+#: The UUID Zabbix 6.0 creates "Templates/Network devices" with.
+Z6_NETWORK_DEVICES = "36bff6c29af64692839d077febfc7079"
+
+
+def preprocessing_steps(o):
+    """Every preprocessing step anywhere in `o`."""
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == "preprocessing":
+                yield from v
+            else:
+                yield from preprocessing_steps(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from preprocessing_steps(v)
+
+
+def for_zabbix_6(export):
+    """The 7.0 export `export`, rewritten as one Zabbix 6.0 imports."""
+    z = export["zabbix_export"]
+    z["version"] = "6.0"
+    z["groups"] = [{"uuid": Z6_NETWORK_DEVICES, "name": g["name"]}
+                   for g in z.pop("template_groups")]
+    for t in z["templates"]:
+        t.pop("vendor", None)
+    for step in preprocessing_steps(z["templates"]):
+        step.setdefault("parameters", [""])
+    # Keys in the order 6.0's own export writes them.
+    export["zabbix_export"] = {"version": z.pop("version"),
+                               "groups": z.pop("groups"), **z}
+    return export
+
+
+def render(export, pen=None):
+    """The export as the file holds it; @PEN@ filled in when `pen` is given."""
+    text = json.dumps(export, indent=2, ensure_ascii=False) + "\n"
+    return text.replace('"@PEN@"', json.dumps(pen)) if pen else text
+
+
+# not a unit: the command line; test/test_zabbix_template.py and
+# test/test_monitoring_files.py run it and compare what it prints.
+def main(argv):
+    pen = zabbix = None
+    args = list(argv)
+    while args:
+        a = args.pop(0)
+        if a == "--pen" and args and args[0].isdigit():
+            pen = args.pop(0)
+        elif a == "--zabbix" and args and args[0] in ("6.0", "7.0"):
+            zabbix = args.pop(0)
+        else:
+            sys.exit("usage: zabbix-template.py [--pen <number>] [--zabbix 6.0|7.0]")
+    export = build()
+    if zabbix == "6.0":
+        export = for_zabbix_6(export)
+    sys.stdout.write(render(export, pen))
+
+
 if __name__ == "__main__":
-    json.dump(build(), sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
+    main(sys.argv[1:])

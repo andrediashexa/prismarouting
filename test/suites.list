@@ -208,6 +208,7 @@ python3 test/test_vrf_devices.py
 python3 test/test_mgmt_linux_only.py
 sh test/test_set_hostname.sh
 python3 test/test_zabbix_template.py
+python3 test/test_monitoring_files.py
 python3 test/test_api_contract.py
 python3 test/test_apiserver.py
 python3 test/test_typedcfg.py

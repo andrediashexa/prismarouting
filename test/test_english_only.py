@@ -50,7 +50,7 @@ def ok(msg):
 
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCOPE = ("src", "lab", "appliance", "tools", "ref", "docs")
+SCOPE = ("src", "lab", "appliance", "tools", "ref", "docs", "monitoring")
 
 #: The one file in SCOPE that is allowed to carry Portuguese, and why.
 #:
@@ -61,6 +61,14 @@ SCOPE = ("src", "lab", "appliance", "tools", "ref", "docs")
 #: docs/routing.md, every one of them real, and 14 in the file below, every one
 #: of them a quoted wiki title.
 EXCUSED = {
+    "monitoring/grafana/labels.pt-BR.json": "the Brazilian-Portuguese labels "
+                                            "of the Grafana dashboard, each "
+                                            "keyed by its English one (#761): "
+                                            "the translation is the file",
+    "monitoring/grafana/prisma-routing-grafana.pt-BR.json": "the dashboard "
+                                            "built with those labels, which "
+                                            "is what a Brazilian operator "
+                                            "imports (#761)",
     "docs/wiki-audit.md": "it quotes the titles and section headings of a "
                           "Brazilian-Portuguese wiki, which are identifiers "
                           "of somebody else's document",
@@ -226,6 +234,10 @@ def offenders():
             # A URL is not prose. github.com would otherwise match `com` on
             # every issue link in the tree.
             probe = re.sub(r"https?://\S+", "", line)
+            # Nor is a data: URI. It is the same compressed pixel data as the
+            # PNGs above, written out in base64, and the Grafana dashboard's
+            # inlined logo matched `ja` on its first run (#761).
+            probe = re.sub(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=]+", "", probe)
             for allowed in ALLOWED:
                 probe = probe.replace(allowed, " ")
             words = set(re.findall(r"[a-zà-ú]+", probe.lower()))
