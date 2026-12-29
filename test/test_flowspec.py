@@ -377,7 +377,8 @@ def main():
     ka, kb = f.key_of(r1), f.key_of(r2)
     on = held({ka: ["enforced", "acl"], kb: ["refused", "no such"]})
     check("confirmations and outcomes: enforced only when it was read back",
-          f.confirmations(on) == {"acl": True, "redirect": False, "police": False}
+          f.confirmations(on) == {"acl": True, "redirect": False, "police": False,
+                                    "police6": False}
           and f.outcomes(on) == {ka: ("enforced", ""), kb: ("refused", "no such")}
           and f.outcomes(held({ka: ["enforced", "acl"]}, False)) == {}
           and f.outcomes(held({ka: ["enforced", "police"]})) == {}

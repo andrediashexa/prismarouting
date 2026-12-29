@@ -282,6 +282,8 @@ def route(comps, acts, family):
         return "acl", entries, []
     import flowclass
     if [n for n, _ in acts] == ["redirect-vrf"]:
+        if family == "ipv6":
+            return None, None, ["redirect of an IPv6 rule"]
         sess, why = flowclass.sessions(comps, family)
         if why:
             return None, None, why
@@ -470,20 +472,22 @@ def key_of(rule):
            f"{action_text(rule['actions'])}"
 
 
-def _own_inside(comps, mine):
+def _own_inside(comps, mine, family="ipv4"):
     """
-    (exact, inside): of this box's IPv4 addresses, the one a rule's destination
-    IS (a /32 equal to it) or None, and the ones the destination prefix merely
-    CONTAINS. A rule with no destination contains every one.
+    (exact, inside): of this box's addresses of the rule's family, the one its
+    destination IS (a host prefix equal to it) or None, and the ones the
+    destination prefix merely CONTAINS. A rule with no destination contains
+    every one.
     """
-    dst = _prefix(comps["to"], False) if "to" in comps else "0.0.0.0/0"
+    v6 = family == "ipv6"
+    dst = _prefix(comps["to"], v6) if "to" in comps else ("::/0" if v6 else "0.0.0.0/0")
     if dst is None:
         return None, []
     net = ipaddress.ip_network(dst)
-    v4 = [a for a in mine if a.version == 4]
-    exact = next((a for a in v4 if net.prefixlen == 32
+    same = [a for a in mine if a.version == net.version]
+    exact = next((a for a in same if net.prefixlen == net.max_prefixlen
                   and a == net.network_address), None)
-    return exact, [a for a in v4 if a in net]
+    return exact, [a for a in same if a in net]
 
 
 def precedence(comps):
@@ -529,13 +533,14 @@ def plan(found, conf, local=()):
     own address cuts off the peer that sent it, and the management with it), and
     a rule whose prefix merely CONTAINS one is enforced with that address let
     through, or left unmetered, before the rule.
-    A `police` item is {key, kind, value, sessions}.
+    A `police` item is {key, kind, value, sessions, v6}: an IPv6 rule's chain is
+    another one, on the interface's IPv6 table, and its engine is `police6`.
     """
     import flowclass
     entries, verdicts, seen, sessions, police = [], {}, set(), [], []
     mine = [ipaddress.ip_address(a) for a in local]
     taken, by_peer, limits = 0, {}, conf.get("limits") or {}
-    moves, exempt_cls, exempt_pol = [], set(), set()
+    moves, exempt_cls, exempt_pol = [], set(), {False: set(), True: set()}
     frameless = no_frame(conf["interfaces"])
     decided = {}
     found = sorted(found, key=lambda r: not r.get("best", True))
@@ -577,7 +582,7 @@ def plan(found, conf, local=()):
                 if why:
                     verdicts[k] = ("refused", why)
                     continue
-            exact, inside = _own_inside(r["components"], mine)
+            exact, inside = _own_inside(r["components"], mine, r["family"])
             if exact:
                 verdicts[k] = ("refused", f"its destination is this box's own "
                                f"address {exact}")
@@ -585,7 +590,8 @@ def plan(found, conf, local=()):
             taken += 1
             by_peer[r["peer"]] = by_peer.get(r["peer"], 0) + 1
             decided[same] = r["peer"]
-            verdicts[k] = ("enforced", engine)
+            v6 = r["family"] == "ipv6"
+            verdicts[k] = ("enforced", "police6" if v6 else engine)
             if engine == "redirect":
                 moves.append({"order": precedence(r["components"]), "key": k,
                               "table": to, "sessions": got["sessions"]})
@@ -593,8 +599,9 @@ def plan(found, conf, local=()):
             else:
                 police.append({"key": k, "kind": got["kind"],
                                "value": got["value"], "sessions": got["sessions"],
+                               "v6": v6,
                                "order": precedence(r["components"])})
-                exempt_pol.update(str(a) for a in inside)
+                exempt_pol[v6].update(str(a) for a in inside)
             continue
         own = None
         for e in got:
@@ -640,7 +647,7 @@ def plan(found, conf, local=()):
         for m, v in mv["sessions"]])
     police.sort(key=lambda p: (p.pop("order"), p["key"]))
     for pol in police:
-        pol["exempt"] = sorted(exempt_pol)
+        pol["exempt"] = sorted(exempt_pol[pol["v6"]])
     return entries, verdicts, sessions, police
 
 
@@ -1116,13 +1123,16 @@ def held_now(last, got):
         if key and c:
             h = out.setdefault(key, [f"acl {last.get('signature')}", 0, 0, 0])
             h[1:] = [h[1] + c[0], h[2] + c[1], h[3] + c[0]]
-    pol = last.get("police") or {}
-    for key, idx, name, kind in zip(pol.get("keys") or [], pol.get("policers") or [],
-                                    pol.get("names") or [], pol.get("kinds") or []):
-        c = [got.get((x, idx), [0, 0]) for x in ("conform", "exceed", "violate")]
-        lost = {"drop": c, "rate": c[1:]}.get(kind, [])
-        out[key] = [name, sum(x[0] for x in c), sum(x[1] for x in c),
-                    sum(x[0] for x in lost)]
+    for half in ("police", "police6"):
+        pol = last.get(half) or {}
+        for key, idx, name, kind in zip(pol.get("keys") or [],
+                                        pol.get("policers") or [],
+                                        pol.get("names") or [],
+                                        pol.get("kinds") or []):
+            c = [got.get((x, idx), [0, 0]) for x in ("conform", "exceed", "violate")]
+            lost = {"drop": c, "rate": c[1:]}.get(kind, [])
+            out[key] = [name, sum(x[0] for x in c), sum(x[1] for x in c),
+                        sum(x[0] for x in lost)]
     return out
 
 
@@ -1170,7 +1180,8 @@ def tick(api, found, conf, local, last, stats=read_stats):
     # Before anything is written: a rule about to be replaced has its last
     # packets in the counters of what is there now.
     counted, raw = count(last, stats() if last.get("keys") or
-                         (last.get("police") or {}).get("names") else {},
+                         (last.get("police") or {}).get("names") or
+                         (last.get("police6") or {}).get("names") else {},
                          {k for k, v in verdicts.items() if v[0] == "enforced"})
     sig = signature(entries, conf["interfaces"])
     back = read_back(api)
@@ -1190,8 +1201,17 @@ def tick(api, found, conf, local, last, stats=read_stats):
             "raw": raw,
             "classify": guarded(classify_tick, api, sessions, conf,
                                 last.get("classify") or {}),
-            "police": guarded(police_tick, api, police, conf,
-                              last.get("police") or {})}
+            "police": guarded(police_tick, api,
+                              [p for p in police if not p["v6"]], conf,
+                              last.get("police") or {}),
+            "police6": guarded(police6_tick, api,
+                               [p for p in police if p["v6"]], conf,
+                               last.get("police6") or {})}
+
+
+def police6_tick(api, police, conf, last):
+    """police_tick() for the IPv6 rules: a chain and a set of policers apart."""
+    return police_tick(api, police, conf, last, True)
 
 
 def classify_tick(api, sessions, conf, last):
@@ -1294,7 +1314,7 @@ def _policers_del(api, indexes):
             if not api.call("policer_del", {"policer_index": i}).ok]
 
 
-def police_tick(api, police, conf, last):
+def police_tick(api, police, conf, last, v6=False):
     """
     The policer half of a tick: one policer per rate or marking rule, a
     classifier chain whose sessions name them (the session's hit_next_index is
@@ -1317,6 +1337,9 @@ def police_tick(api, police, conf, last):
     interface, where an add would answer "ok" and do nothing: reclaim() takes it
     out first. Until 0.162.11 it was only said ("restart the dataplane"), and
     every rate, marking and drop by length stayed out until somebody did.
+
+    `v6`: the IPv6 rules' own, on the interface's IPv6 table and with a name of
+    their own, so that neither family takes the other's for a stray.
     """
     import flowclass
     idx, gone = _indexes(api, conf["interfaces"])
@@ -1345,12 +1368,13 @@ def police_tick(api, police, conf, last):
     if not alive:
         head, tables, held, names, was = None, [], [], [], []
     err, made, fresh, new, new_tables = gone, [], [], None, []
-    stray = strays(api, names)
+    stray = strays(api, names, v6)
     if stray and not err:
-        err = reclaim(api, stray)
+        err = reclaim(api, stray, v6)
     if police and not err:
         gen += 1
-        fresh = [f"fs{gen}-{n}" for n in range(len(police))] + [f"fs{gen}-x"]
+        mine = f"{POLICERS[v6]}{gen}"
+        fresh = [f"{mine}-{n}" for n in range(len(police))] + [f"{mine}-x"]
         confs = [police_config(p["kind"], p["value"]) for p in police] \
             + [police_config("unmetered", 0)]
         for name, cfg in zip(fresh, confs):
@@ -1363,7 +1387,7 @@ def police_tick(api, police, conf, last):
             new, new_tables, err = flowclass.build(api, police_items(police, made))
     if not err:
         ok, err = flowclass.swap(api, new, idx if police else [], head, was,
-                                 flowclass.POLICER)
+                                 flowclass.POLICER, v6)
         if not ok:
             flowclass.release(api, new)
     if err:
@@ -1395,7 +1419,8 @@ def police_items(police, indexes):
     import flowclass
     indexes = list(indexes)
     out = [flowclass.item(m, v, indexes[-1])
-           for m, v in flowclass.exempt(police[0]["exempt"])]
+           for m, v in flowclass.exempt(police[0]["exempt"],
+                                        v6=police[0].get("v6", False))]
     for p, i in zip(police, indexes):
         out += [flowclass.item(m, v, i) for m, v in p["sessions"]]
     return out
@@ -1410,10 +1435,15 @@ def _policer_names(api):
             for row in (r.fields or {}).get("rows", [])}
 
 
-def strays(api, names):
+#: What a policer of ours is called, by family: `fs3-0`, and `fv3-0` for IPv6.
+POLICERS = {False: "fs", True: "fv"}
+
+
+def strays(api, names, v6=False):
     """The policers named as this file names them that `names` does not list."""
     return sorted(n for n in _policer_names(api) or ()
-                  if re.match(r"^fs\d+-(\d+|x)$", n) and n not in names)
+                  if re.match(rf"^{POLICERS[v6]}\d+-(\d+|x)$", n)
+                  and n not in names)
 
 
 #: How many policer indexes reclaim() asks about. They are a pool's, given out
@@ -1421,7 +1451,7 @@ def strays(api, names):
 INDEXES_MAX = 4096
 
 
-def reclaim(api, stray):
+def reclaim(api, stray, v6=False):
     """
     Take out of the dataplane the policers called `stray` and the chains that
     lead to them; "" when they are gone, or why not. Nothing is deleted while
@@ -1450,9 +1480,7 @@ def reclaim(api, stray):
         return why
     for head in heads:
         for sw in sws:
-            api.call(flowclass.POLICER, {
-                "sw_if_index": sw, "is_add": False, "ip4_table_index": head,
-                "ip6_table_index": NO_ACL, "l2_table_index": NO_ACL})
+            flowclass._set(api, flowclass.POLICER, sw, head, False, v6)
         if not flowclass.release(api, head):
             return f"classifier table {head} was not deleted"
     kept = _policers_del(api, where.values())
@@ -1465,7 +1493,7 @@ def unreached(last, why):
     nothing is `enforced`, and what was made is kept to be compared next time.
     """
     out = dict(last, applied=False, error=why)
-    for half in ("classify", "police"):
+    for half in ("classify", "police", "police6"):
         if last.get(half):
             out[half] = dict(last[half], applied=False, error=why)
     return out
@@ -1496,15 +1524,18 @@ def confirmations(state):
     """{engine: the dataplane read back all this state wanted of that engine}."""
     back = state.get("readback") or {}
     cls = state.get("classify") or {}
-    pol = state.get("police") or {}
-    return {
+    out = {
         "acl": bool(state.get("applied") and back.get("entries") == state.get("wanted")
                     and back.get("interfaces")),
         "redirect": bool(cls.get("applied") and cls.get("readback") == cls.get("wanted")
-                         and cls.get("interfaces")),
-        "police": bool(pol.get("applied") and pol.get("readback") == pol.get("wanted")
-                       and pol.get("readback_policers") == pol.get("wanted_policers")
-                       and pol.get("interfaces"))}
+                         and cls.get("interfaces"))}
+    for half in ("police", "police6"):
+        pol = state.get(half) or {}
+        out[half] = bool(
+            pol.get("applied") and pol.get("readback") == pol.get("wanted")
+            and pol.get("readback_policers") == pol.get("wanted_policers")
+            and pol.get("interfaces"))
+    return out
 
 
 #: More rules of one peer than this doing the same thing in one pass are said
@@ -1583,10 +1614,10 @@ def overlay(found, state, conf):
     """
     verdicts = state.get("verdicts") or {}
     cls = state.get("classify") or {}
-    pol = state.get("police") or {}
     confirmed = confirmations(state)
     errors = {"acl": state.get("error"), "redirect": cls.get("error"),
-              "police": pol.get("error")}
+              "police": (state.get("police") or {}).get("error"),
+              "police6": (state.get("police6") or {}).get("error")}
     for r in found:
         v = verdicts.get(key_of(r))
         if not v or conf_empty(conf):
