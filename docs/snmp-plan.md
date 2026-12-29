@@ -156,7 +156,7 @@ read, and notes. "PR-MIB" is the product's own MIB (see *The product's MIB*).
 | drops by reason | PR-MIB table of VPP error counters (node, reason, count, severity) | stats segment `/err/*` | every "packets dropped" a screen shows, as rows an NMS can alert on one by one |
 | buffers | PR-MIB buffer pool size, free, allocation failures, per NUMA | stats segment `/buffer-pools/*` | running out of buffers drops everything |
 | the heap | PR-MIB main-heap size, used, the session guard's refusals | API / `show memory` sources | a full heap refused sessions since #460 instead of aborting; the refusals are the warning |
-| the handoff | PR-MIB packets handed to another worker vs already on the owner, per worker | the bpa errors | on virtio this was 100% until #487; on a physical card it is what #29 is about |
+| the handoff | PR-MIB packets handed to another worker vs already on the owner, per worker | the bpa errors | on virtio this was 100% until #487; on a physical card it is what #29 is about; 86% on the first production VM with 7 workers (#702). **Worked in [#762](https://github.com/andrediashexa/hexarouting/issues/762)**: handed off, already on the owner, no owner and dropped by congestion, per worker and direction, read from the statistics segment. The congestion drops are in no CGNAT drop figure today, since `show bpa drops` reads only `bpa-in2out` and `bpa-out2in` |
 | dataplane restarts | PR-MIB restarts, last reason; `sysUpTime` of the dataplane apart from the box's | the container's state | a dataplane that restarts is a CGNAT that drops every session |
 
 The worker load alarm ([#660](https://github.com/andrediashexa/hexarouting/issues/660))
