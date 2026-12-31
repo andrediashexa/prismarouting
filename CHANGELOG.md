@@ -113,6 +113,14 @@ version has a chance of seeing it.
   holds each file to its generator, and each panel to an item the template
   has. `monitoring/` ships in neither the medium nor the upgrade artifact.
 
+### Changed
+
+- **The medium's kernel moves to Debian's 6.1.196-1** (ABI 6.1.0-60), from
+  6.1.195-1. The release gate refused this release's first cut because Debian's
+  archive had already replaced it (`tools/kernel-current.sh`). Rebuilt by
+  `make kernel` with the same module cut: 2722 of Debian's modules. A box
+  upgraded with `system upgrade` keeps its kernel.
+
 ### Fixed
 
 - **A card with two ports on one PCI address no longer stops the dataplane**
