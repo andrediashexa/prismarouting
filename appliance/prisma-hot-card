@@ -387,11 +387,15 @@ list() {
 # longer had.
 # THE NAMES THE DATAPLANE KNEW ITS CARDS BY (#564): "pci name", one per line,
 # from the startup.conf the tuner wrote at boot - `dev <pci> { ... name <n> }`.
+# One line a port: `name ens2,ens2d1` is a card with two (#765).
 startup_names() {
   [ -f "$STARTUP" ] || return 0
   awk '
     $1 == "dev" && $2 ~ /^[0-9a-f]+:[0-9a-f]+:[0-9a-f]+\.[0-9a-f]+$/ { pci = $2 }
-    pci != "" && $1 == "name" { print pci, $2; pci = "" }
+    pci != "" && $1 == "name" {
+      n = split($2, port, ",")
+      for (i = 1; i <= n; i++) print pci, port[i]
+      pci = "" }
     $1 == "}" { pci = "" }' "$STARTUP"
 }
 
@@ -444,11 +448,56 @@ stale_ends() {
   done
 }
 
+# A CARD DPDK WORKS THROUGH THE KERNEL FOR (#765), a Mellanox: it keeps its
+# netdev, and the dataplane's Linux end needs the netdev's name. So the netdev
+# is renamed before the dataplane starts, as a kernel-driver card's is, and its
+# altnames go too. Measured on a DL360 Gen9: with the altname ens2 left on it,
+# "could not pair ens2 with ens2: error -13", and no configuration loaded.
+#
+# No address and no IPv6 on it: the kernel would answer beside the dataplane.
+dpdk_names() {  # <pci>
+  rc=0
+  for n in $(startup_names | awk -v p="$1" '$1 == p {print $2}'); do
+    k=$(kernel_name "$n")
+    if [ -e "$SYSNET/$n/device" ] && [ "$(pci_of "$n")" = "$1" ]; then
+      $IP link set dev "$n" down
+      $IP link set dev "$n" name "$k" || { say "$n: cannot rename it to $k"; rc=1; continue; }
+    fi
+    [ -e "$SYSNET/$k/device" ] || { say "$n: no netdev of $1 has that name"; rc=1; continue; }
+    $UDEVADM settle -t 10 >/dev/null 2>&1
+    for alt in $($IP -d link show dev "$k" 2>/dev/null | awk '$1 == "altname" {print $2}'); do
+      $IP link property del dev "$k" altname "$alt" 2>/dev/null
+    done
+    release_packet "$k"
+    $SYSCTL -qw "net.ipv6.conf.$k.disable_ipv6=1" >/dev/null 2>&1
+    $IP addr flush dev "$k" 2>/dev/null
+    $IP link set dev "$k" up
+    say "$n: ready for DPDK (kernel name $k)"
+  done
+  return $rc
+}
+
+# And back, for a dataplane that did not start: Linux has the card already, and
+# it has to be found under the name the operator knows.
+linux_names() {  # <pci>
+  stale_ends
+  for n in $(startup_names | awk -v p="$1" '$1 == p {print $2}'); do
+    k=$(kernel_name "$n")
+    [ -e "$SYSNET/$k/device" ] || continue
+    $SYSCTL -qw "net.ipv6.conf.$k.disable_ipv6=0" >/dev/null 2>&1
+    $IP link set dev "$k" down 2>/dev/null
+    $IP link set dev "$k" name "$n" 2>/dev/null \
+      || say "$n: could not be renamed back from $k"
+  done
+}
+
 # EACH CARD UNDER THE NAME THE DATAPLANE KNEW IT BY (#564), whatever the
 # kernel gave it back as, so the tuner writes the startup.conf a boot writes
 # and the saved configuration finds its interfaces.
 names_back() {
   while read -r pci n; do
+    # A card with two ports has its names already, or none to be told by.
+    [ -e "$SYSNET/$n/device" ] && continue
     cur=$(netdev_of "$pci")
     [ -n "$cur" ] && [ "$cur" != "$n" ] || continue
     $IP link set dev "$cur" down 2>/dev/null
@@ -637,6 +686,8 @@ case "${1:-}" in
        locked add "$2" ;;
   attach-kernel) locked attach_kernel ;;
   list) list ;;
+  dpdk-names) dpdk_names "${2:?the PCI address}" ;;
+  linux-names) linux_names "${2:?the PCI address}" ;;
   check-dpdk) check_dpdk ;;
   restart-dataplane) restart_dataplane "${2:-}" ;;
   *) echo "usage: prisma-hot-card add <netdev> | attach-kernel | check-dpdk | list | restart-dataplane" >&2; exit 2 ;;

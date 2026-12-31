@@ -1593,9 +1593,8 @@ such a card from Linux and bind it to `vfio-pci`, where it worked for nobody
 - **A card with more than one port on one PCI address is treated the same**
   ([#763](https://github.com/andrediashexa/hexarouting/issues/763)): a
   ConnectX-3. DPDK takes an address, not a port, and VPP exits when
-  `startup.conf` names one twice. The ConnectX-3 ids (`15b3:1003`, `1004`,
-  `1007`) are also left out of the list, because their DPDK driver works only
-  through the kernel's.
+  `startup.conf` names one twice. **Unless DPDK works through its kernel
+  driver**, which is the next section.
 
 - **A card in the list that DPDK cannot start is treated the same**
   ([#757](https://github.com/andrediashexa/hexarouting/issues/757)).
@@ -1609,6 +1608,41 @@ such a card from Linux and bind it to `vfio-pci`, where it worked for nobody
 - **The pairs' TAPs are read on interrupt when no card is on DPDK.** VPP polls
   them from every worker, which kept 19 of them at 100% on that DL360: 240 W and
   64 C with no traffic, 143 W and 41 C with interrupts.
+
+**A Mellanox stays on its kernel driver and DPDK works through it**
+([#765](https://github.com/andrediashexa/hexarouting/issues/765)): `mlx4_core` (ConnectX-3) and `mlx5_core` (ConnectX-4 and
+newer). Bound to `vfio-pci` like any other card, DPDK answers "cannot access
+device, is mlx4_ib loaded?". What it takes, each found on a DL360 Gen9 with a
+two-port ConnectX-3:
+
+| What | Done by | Without it |
+|---|---|---|
+| The card stays on its driver; `mlx4_ib` or `mlx5_ib`, and `ib_uverbs`, are loaded | `bind-dataplane-nic` | DPDK finds no device |
+| `/dev/infiniband` in the dataplane's container | `bind-dataplane-nic --compose-devices` | the same |
+| `mlx4_core.log_num_mgm_entry_size=-1` on the kernel command line, ConnectX-3 only | `prisma-routing-tune` | "cannot attach flow rules (code 95)" and no port starts |
+| One `dev` stanza an address, `name ens2,ens2d1`, in `dev_port` order | `prisma-routing-tune`, and VPP's DPDK plugin with `build/vpp-dpdk-two-ports.patch` | VPP gives both ports one name and drops the second |
+| The netdev is renamed `xdp-ens2`, and loses its altnames | `prisma-hot-card dpdk-names` | the Linux end cannot be made, "error -13", and no configuration loads |
+| A number of receive queues that is a power of two, ConnectX-3 only | `prisma-routing-tune` | DPDK spreads the traffic over no other number |
+
+- **The command line and not `/etc/modprobe.d`:** `mlx4_core` is loaded from
+  the initramfs, which has its own copy of that directory. So a box that gets
+  such a card, or is upgraded with one, forwards through the kernel until the
+  next reboot, and the tuner's report says so.
+- **A port kept for Linux keeps the card with Linux.** DPDK takes an address.
+- **Measured there**, 1518-byte packets one way through the BPA CGNAT, 16
+  queues and 19 workers: 78,777,249 sent in 25 s (38.7 Gbps), 0.114% not
+  received and 0.013% refused by the outgoing ring. The same card through the
+  kernel delivered 0.35 of 2.68 Mpps, and 1.72 Gbps with 0.1% lost.
+- **No ConnectX-4 or newer has been run here.** One that DPDK does not start
+  goes back to the kernel's driver, as any card does (#757).
+
+**The DPDK plugin is built by this repository**, `tools/build-dpdk-plugin.sh`:
+VPP's source at the pinned tag, with that one patch. The rest of VPP is
+fd.io's package. It is kept in `/var/cache/prisma/dpdk-plugin`, because it
+compiles DPDK. `tools/dpdk-symbols.sh` reads from it the offsets the
+transceiver read calls, and `tools/build-images.sh` refuses the two when they
+are not of one build. A box run on `vpp.service`, outside the containers, has
+fd.io's plugin: one port of a ConnectX-3, and no transceiver read.
 
 Two warnings say it, at login, in `show interface` and `show hardware`, on the
 console at boot and in `show log`: `NOT LOADED BY DPDK` forwards without DPDK's

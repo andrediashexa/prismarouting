@@ -64,9 +64,9 @@ with tempfile.TemporaryDirectory() as tmp:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         rc = gen.main(["x", so])
-    check(rc == 0 and out.getvalue().splitlines()[-2:]
-          == ["8086:10fb", "8086:1521"], "and written one a line, "
-          "without the ConnectX-3, whose driver needs the kernel's (#763)")
+    check(rc == 0 and out.getvalue().splitlines()[-4:]
+          == ["15b3:1003", "15b3:1004", "8086:10fb", "8086:1521"], "and written one a line, the "
+          "ConnectX-3 with them: DPDK drives it through mlx4_core (#765)")
     with contextlib.redirect_stderr(io.StringIO()):
         check(gen.main(["x"]) == 2, "with no plugin named, it says how")
 
@@ -75,8 +75,8 @@ ids = tune.dpdk_ids(LIST)
 for card, want, what in (((0x14e4, 0x1657), False, "BCM5719, tg3: DL360 Gen9 onboard"),
                          ((0x14e4, 0x168e), False, "BCM57810, bnx2x"),
                          ((0x10ec, 0x8139), False, "rtl8139, the lab's card"),
-                         ((0x15b3, 0x1003), False, "ConnectX-3, mlx4 (#763)"),
-                         ((0x15b3, 0x1007), False, "ConnectX-3 Pro, mlx4"),
+                         ((0x15b3, 0x1003), True, "ConnectX-3, mlx4 (#765)"),
+                         ((0x15b3, 0x1007), True, "ConnectX-3 Pro, mlx4"),
                          ((0x15b3, 0x1017), True, "ConnectX-5, mlx5"),
                          ((0x14e4, 0x16d7), True, "BCM57414, bnxt"),
                          ((0x8086, 0x10fb), True, "X520"),
@@ -107,6 +107,14 @@ class Topo:
     def pci_nics(self):
         """Every card with an address."""
         return list(self.cards)
+
+    def nic_driver(self, _pci):
+        """No card here is one DPDK works through the kernel for."""
+        return None
+
+    def steered(self, _pci):
+        """And none asks anything of the boot."""
+        return True
 
     def nic_pci(self, name):
         """The card's address, or None for one that is not PCI."""

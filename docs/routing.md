@@ -748,9 +748,8 @@ stubbed method.
 * **Driver** is `device/driver` resolved, and it is the driver holding the NIC
   *now*, not a guess. `vfio-pci`, `uio_pci_generic` and `igb_uio` are the three
   DPDK can take a device through; everything else is a kernel driver and is
-  said to be one. `mlx5` is the exception in practice — it is bifurcated and
-  works kernel-bound — which is what makes this look intermittent across
-  hardware rather than broken.
+  said to be one. `mlx4_core` and `mlx5_core` are the exception (#765): DPDK
+  works through them, so a card the dataplane has is still on them.
 * **Speed** is `speed`, which the kernel writes as `-1` for a link that is down
   and refuses to answer for at all on some drivers. Both come out as `-`: a
   negative megabit printed as a number is a number somebody reads past.

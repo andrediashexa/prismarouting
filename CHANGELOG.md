@@ -77,6 +77,19 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A Mellanox ConnectX-3 forwards through DPDK, with both its ports**
+  ([#765](https://github.com/andrediashexa/hexarouting/issues/765)). It
+  forwarded through the kernel's driver, which copies every packet. On a DL360
+  Gen9, 1518-byte packets one way through the BPA CGNAT: 38.7 Gbps sent and
+  99.87% delivered, where the kernel's path delivered 13% of a like flood. The
+  card stays on `mlx4_core`; the tuner, the binder and the container give DPDK
+  what it needs, and the image carries VPP's DPDK plugin built from its source
+  with one patch, because the packaged one drops the second port. **After the
+  upgrade such a box needs one more reboot**: the card asks for a kernel
+  command line option, and forwards through the kernel until then. A ConnectX-4
+  or newer takes the same path, and none has been run here. A card with one
+  port kept for Linux stays with Linux whole.
+
 - **The Zabbix template for Zabbix 6.0 and 7.0, and a Grafana dashboard, ready
   to import from the repository** ([#761](https://github.com/andrediashexa/hexarouting/issues/761)).
   `monitoring/` holds them, with the product's enterprise number filled in, for
@@ -100,10 +113,10 @@ version has a chance of seeing it.
   ([#763](https://github.com/andrediashexa/hexarouting/issues/763)). A
   ConnectX-3 is one: `startup.conf` named its address once a port, and VPP
   exits on "duplicate configuration for PCI address", so no card on the box
-  forwarded. Its ports now stay on the kernel's driver and forward through it,
-  as a server's onboard ports do, and one reserved for management stays with
-  Linux. A ConnectX-3 with one port goes the same way: DPDK's driver for it
-  needs the kernel's, which the box takes the card from.
+  forwarded.
+  Such a card stays on the kernel's driver and forwards through it, as a
+  server's onboard ports do, and one port reserved for management stays with
+  Linux. A ConnectX-3 goes to DPDK when both its ports are the dataplane's (#765).
 
 ## 0.163.4 - A FlowSpec rate limit holds with any number of workers
 

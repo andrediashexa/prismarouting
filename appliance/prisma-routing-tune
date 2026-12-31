@@ -234,6 +234,16 @@ def is_pci_addr(name):
 #: under. A card on one of these is not one Linux can be asked about.
 DPDK_DRIVERS = ("vfio-pci", "uio_pci_generic", "igb_uio")
 
+#: The kernel drivers DPDK works THROUGH (#765): a Mellanox card stays on its
+#: own, and DPDK asks that driver for the queues. Handed to vfio-pci, as every
+#: other card is, "cannot access device, is mlx4_ib loaded?".
+KERNEL_DRIVEN = ("mlx4_core", "mlx5_core")
+
+#: What a ConnectX-3 needs from the boot: flow steering by the device. Without
+#: it no DPDK port starts, "cannot attach flow rules (code 95)", and mlx4_core
+#: is loaded from the initramfs, before any file in /etc/modprobe.d is seen.
+MLX4_STEERING = "mlx4_core.log_num_mgm_entry_size=-1"
+
 
 def dpdk_bound(root="/"):
     """
@@ -269,6 +279,14 @@ def dpdk_bound(root="/"):
             # dataplane's, and must not stop this box from being tuned.
             if cls.startswith("0x02"):
                 out.add(name)
+    # A CARD DPDK WORKS THROUGH THE KERNEL FOR (#765) is on no driver above.
+    # The binder renames its netdev, and that name is what says it is taken.
+    topo = Topology.__new__(Topology)       # sysfs paths only, no CPUs read
+    topo.root = root
+    for n in topo.pci_nics():
+        pci = topo.nic_pci(n)
+        if n.startswith("xdp-") and topo.nic_driver(pci) in KERNEL_DRIVEN:
+            out.add(pci)
     return sorted(out)
 
 
@@ -401,6 +419,28 @@ class Topology:
             except (OSError, ValueError):
                 out.append(None)
         return tuple(out)
+
+    def nic_driver(self, pci):
+        """The kernel driver a PCI address is on, or None."""
+        link = self.p("sys/bus/pci/devices", pci or "-", "driver")
+        return os.path.basename(os.path.realpath(link)) \
+            if os.path.islink(link) else None
+
+    def nic_port(self, ifname):
+        """Which port of its PCI address a netdev is: 0, or 1 on the second
+        of a ConnectX-3. DPDK counts them in the same order."""
+        try:
+            return int(read(self.p("sys/class/net", ifname, "dev_port"), "0"))
+        except ValueError:
+            return 0
+
+    def steered(self, pci):
+        """Whether this boot lets DPDK start the card at `pci`: only an mlx4
+        asks for anything (MLX4_STEERING)."""
+        if self.nic_driver(pci) != "mlx4_core":
+            return True
+        return read(self.p("sys/module/mlx4_core/parameters/"
+                           "log_num_mgm_entry_size"), "").strip() == "-1"
 
     def pci_nics(self):
         """
@@ -1077,15 +1117,24 @@ def without_dpdk(topo, names, ids, refused=()):
     address and not a port, so one stanza would not do either: it would carry
     off the port reserved for Linux with the other. The ports are counted over
     every netdev on the box, the reserved one included, and not over `names`.
+
+    UNLESS DPDK WORKS THROUGH ITS KERNEL DRIVER (#765) and every port of it is
+    the dataplane's. Then one stanza names them all, and the plugin this
+    product builds gives each port its own name. Not before the boot that
+    turned the card's flow steering on.
     """
-    ports = {}
+    ports, left = {}, set()
     for n in topo.pci_nics():
         ports[topo.nic_pci(n)] = ports.get(topo.nic_pci(n), 0) + 1
+        if n not in names:
+            left.add(topo.nic_pci(n))
     out = []
     for n in names:
         pci = topo.nic_pci(n)
         card = topo.pci_ids(pci) if pci else (None, None)
-        if (pci in refused or ports.get(pci, 0) > 1
+        whole = topo.nic_driver(pci) in KERNEL_DRIVEN and pci not in left
+        if (pci in refused or (ports.get(pci, 0) > 1 and not whole)
+                or not topo.steered(pci)
                 or (ids and None not in card and card not in ids)):
             out.append(n)
     return out
@@ -1282,6 +1331,8 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
     claimed_cards = [{"name": n,
                       "pci": topo.nic_pci(n),
                       "tx_queues": topo.nic_tx_queues(n),
+                      "driver": topo.nic_driver(topo.nic_pci(n)),
+                      "port": topo.nic_port(n),
                       "max_mtu": topo.nic_max_mtu(n)} for n in claimed]
 
     # THE RINGS (#723), checked against what each claimed card takes. A figure
@@ -1545,6 +1596,11 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
         # and the card of that kind this box is reached on, left to Linux.
         "kernel_cards": kernel_cards,
         "kernel_mgmt": kernel_mgmt,
+        # #765: a ConnectX-3 is here, and the ones this boot cannot give DPDK.
+        "mlx4": any(topo.nic_driver(topo.nic_pci(n)) == "mlx4_core"
+                    for n in topo.pci_nics()),
+        "unsteered": [n for n in kernel_cards
+                      if not topo.steered(topo.nic_pci(n))],
         "reserve": reserve,
         "host_cards": cards,
         # The address, MAC and gateway of the card this box is reached on,
@@ -1697,6 +1753,8 @@ def render_grub(p):
         return "# no core to isolate: machine too small for dedicated workers"
     iso = fmt_list(p["isolated"])
     latency = (" " + LOW_LATENCY_CMDLINE) if p["low_latency"] else ""
+    if p.get("mlx4"):
+        latency += " " + MLX4_STEERING
     return (
         "# Generated by prisma-routing-tune. Do not edit by hand.\n"
         'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT '
@@ -2147,7 +2205,18 @@ def render_vpp(p):
     def _queues(card):
         have_q = card["tx_queues"]
         return min(want_q, have_q) if have_q else want_q
+    # RX queues, and a power of two on a ConnectX-3 (#765): DPDK's mlx4 spreads
+    # the traffic over no other number.
+    # not a unit: a closure inside render_vpp, measured on the stanza it writes
+    def _rx_queues(card):
+        n = min(_queues(card), want_rx)
+        return 1 << (n.bit_length() - 1) if card["driver"] == "mlx4_core" else n
     devs = [c for c in p["cards"] if c["pci"]]
+    # ONE STANZA AN ADDRESS (#765), naming its ports in the order DPDK counts
+    # them: VPP exits on an address given twice.
+    ports = {}
+    for c in sorted(devs, key=lambda c: c["port"]):
+        ports.setdefault(c["pci"], []).append(c["name"])
     if devs:
         # NO MTU LINE IN HERE, BECAUSE THIS VPP HAS NO SUCH KNOB IN HERE.
         #
@@ -2213,8 +2282,8 @@ def render_vpp(p):
         # and so no name here: it is Linux's, under that same name.
         stanzas = "".join(
             f"  dev {c['pci']} {{\n"
-            f"    name {c['name']}\n"
-            f"    num-rx-queues {min(_queues(c), want_rx)}\n"
+            f"    name {','.join(ports[c['pci']])}\n"
+            f"    num-rx-queues {_rx_queues(c)}\n"
             f"    num-tx-queues {_queues(c)}\n"
             # THE RX RING (#714): written only when the operator set it, so a
             # box that did not is byte-identical to what it was. Measured on
@@ -2230,7 +2299,7 @@ def render_vpp(p):
             # pause frames: a ring a burst fills, not a wire out of room.
             + (f"    num-tx-desc {p['tx_desc']}\n" if p.get("tx_desc") else "")
             + (f"    workers {fmt_list(rx_wids)}\n" if rx_wids else "")
-            + "  }\n" for c in devs)
+            + "  }\n" for c in devs if c["name"] == ports[c["pci"]][0])
         # `dev default` sets defaults for the devices named above; it does NOT
         # widen the allowlist, which is what the paragraph below is about. The
         # SMALLEST count across the claimed cards, because a default larger
@@ -2697,8 +2766,11 @@ def render_report(p, vpp_base):
         out.append("# dataplane NIC PCI address: none, because this box has "
                    "no card the dataplane could claim")
     if p["kernel_cards"]:
-        out.append("# through the kernel's driver, because DPDK has "
-                   "none for them: " + " ".join(p["kernel_cards"]))
+        out.append("# through the kernel's driver, because DPDK cannot "
+                   "have them: " + " ".join(p["kernel_cards"]))
+    if p["unsteered"]:
+        out.append("# DPDK takes these after the next reboot, with the "
+                   "kernel command line this wrote: " + " ".join(p["unsteered"]))
     if p["kernel_mgmt"]:
         out.append(f"# '{p['kernel_mgmt']}' has no DPDK driver either and "
                    f"carries the default route: it stays with Linux")

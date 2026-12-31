@@ -27793,6 +27793,9 @@ class Shell:
     #: the other two are older and are recognised so a box already set up that
     #: way is not told it is wrong.
     DPDK_DRIVERS = ("vfio-pci", "uio_pci_generic", "igb_uio")
+    #: And the kernel drivers DPDK works through (#765): a Mellanox stays on
+    #: its own. The tuner has the same two, KERNEL_DRIVEN.
+    KERNEL_DRIVEN = ("mlx4_core", "mlx5_core")
 
     #: The management network the installer recorded. The tuner reads this
     #: same file to decide which card to reserve for Linux (#378), and
@@ -28068,7 +28071,7 @@ class Shell:
         if os.path.islink(link):
             driver = os.path.basename(os.path.realpath(link))
 
-        if driver in self.DPDK_DRIVERS:
+        if driver in self.DPDK_DRIVERS + self.KERNEL_DRIVEN:
             # Bound the right way, so the cause is somewhere this cannot see.
             # Said as that rather than left out: an operator who has already
             # done the binding needs to be told it is not the binding.
@@ -28181,12 +28184,16 @@ class Shell:
             if os.path.islink(link):
                 driver = os.path.basename(os.path.realpath(link))
             speed = self._sysfs(os.path.join(base, "speed"))
+            # A card DPDK works through the kernel for keeps its netdev, under
+            # the name the binder gave it (#765).
+            taken = name.startswith("xdp-") and name not in known_as \
+                and driver in self.KERNEL_DRIVEN
             out.append({
-                "name": known_as.get(name, name),
+                "name": name[4:] if taken else known_as.get(name, name),
                 "pci": addr,
                 "driver": driver,
                 "dpdk_driver": dpdk_has_driver(os.path.join(base, "device")),
-                "dpdk": driver in self.DPDK_DRIVERS,
+                "dpdk": taken or driver in self.DPDK_DRIVERS,
                 "state": (self._sysfs(os.path.join(base, "operstate"))
                           or "unknown"),
                 "mac": self._sysfs(os.path.join(base, "address")) or "-",

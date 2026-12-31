@@ -53,6 +53,7 @@ say() { echo "$@" >&2; }
 # same work, and a different sentence, because "the dataplane did not start"
 # said on a restart is false.
 MODE=${1:-failure}
+HOT_CARD=${PRISMA_HOT_CARD:-$ROOT/usr/lib/prisma-routing/prisma-hot-card}
 ADDRS=$(sed -n 's/^[[:space:]]*dev[[:space:]]\{1,\}\([0-9a-fA-F:.]\{7,\}\).*/\1/p' \
        "$VPPCONF" 2>/dev/null)
 [ -n "$ADDRS" ] || {
@@ -87,6 +88,13 @@ give_one() {  # <pci address>
     vfio-pci|uio_pci_generic|igb_uio) ;;
     "")
       say "give-back: $ADDR has no driver at all. Probing for a kernel one."
+      ;;
+    mlx4_core|mlx5_core)
+      # DPDK worked through this driver (#765), so there is none to change:
+      # what the binder took from Linux is the card's name.
+      "$HOT_CARD" linux-names "$ADDR" >&2
+      say "give-back: $ADDR never left $current; its ports have their names."
+      return 0
       ;;
     *)
       # Already back, or never left. Saying so and stopping is not a no-op
