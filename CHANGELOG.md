@@ -123,6 +123,15 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **The session expiry no longer stops every worker for 6 ms once a second**
+  ([#772](https://github.com/andrediashexa/hexarouting/issues/772)). It walked
+  every worker's table in one hold of the worker barrier, and what arrived
+  meanwhile was lost once the card's rings were full. On a DL360 Gen9 with 19
+  workers and 262,136 sessions, 128-byte packets at 6 Mpps lost 0.37%, and at
+  8 Mpps they lose none now. It is many holds of 0.15 ms instead, with the
+  workers running between them. Every box has it, and the more workers and
+  sessions the longer the stop was.
+
 - **A card with two ports on one PCI address no longer stops the dataplane**
   ([#763](https://github.com/andrediashexa/hexarouting/issues/763)). A
   ConnectX-3 is one: `startup.conf` named its address once a port, and VPP

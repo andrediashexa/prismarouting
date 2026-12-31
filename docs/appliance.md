@@ -614,8 +614,9 @@ avoided once.
 **What that measurement will have to vary is settled from the source, and is
 not the session table.** The comment above `bpa_expire_process` in
 `src/plugins/bpa/bpa_session.c` names what runs inside that one barrier
-acquisition and which cap bounds each part. The short of it: `BPA_EXPIRE_BUDGET`
-bounds the session walk and nothing else in there, and on a dynamic-mode box
+acquisition and which cap bounds each part. The short of it: the session walk
+has holds of its own, of 0.15 ms each
+([#772](https://github.com/andrediashexa/hexarouting/issues/772)), and on a dynamic-mode box
 with logging on the rest of the interval scales with the logging load and the
 pool count. The list is kept in that comment and not copied here, because it is
 a property of that function and a second copy of it is a second thing to keep

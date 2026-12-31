@@ -1438,6 +1438,15 @@ bpa_pool_drain (bpa_per_thread_t *pt, u32 pool_index, u32 *cursor,
   return *cursor >= cap;
 }
 
+/* not a unit: whether a port in the worker's list has waited out its
+ * hold-down, read under the barrier; bpa_quarantine_drain() returns it. */
+static int
+bpa_quarantine_waits (bpa_per_thread_t *pt, f64 now)
+{
+  return pt->quarantine_head < vec_len (pt->quarantine) &&
+	 vec_elt_at_index (pt->quarantine, pt->quarantine_head)->until <= now;
+}
+
 /*
  * Budgeted expiry walk. Called from the process node so a large table
  * never stalls a worker: it resumes where it stopped.
@@ -1504,12 +1513,16 @@ bpa_expire_walk (bpa_per_thread_t *pt, const bpa_timeouts_t *t, f64 now,
  * Expiry process.
  *
  * Session state is per-worker and freeing an entry races with the worker
- * reading it, so the walk runs under the worker barrier. The budget keeps the
- * WALK short: at 10k sessions that part is held for microseconds.
+ * reading it, so the walk runs under the worker barrier. IN MANY SHORT HOLDS
+ * AND NOT ONE (#772): the budget is each worker's, and one hold used to walk
+ * all of them. On a DL360 Gen9 with 19 workers and 262,136 sessions that
+ * stopped forwarding for 6.5 ms once a second, a ring of 1024 fills in less,
+ * and 0.37% of 6 Mpps was lost there; with 1,000 sessions, none.
+ * BPA_EXPIRE_HOLD bounds a hold by the clock, because what a session costs to
+ * read from the main thread is the machine's to say.
  *
- * The walk is not the whole barrier, and the sentence above used to be read as
- * though it were. Three other things run inside the same acquisition and
- * BPA_EXPIRE_BUDGET bounds none of them:
+ * What is left runs in one more hold, after the walk, and neither
+ * BPA_EXPIRE_BUDGET nor BPA_EXPIRE_HOLD bounds it:
  *
  *   - the per-pool bpa_dyn_reap() loop below, up to ARRAY_LEN(rel) releases
  *     per pool per thread, each one emitting an IPFIX record from here;
@@ -1533,6 +1546,9 @@ bpa_expire_walk (bpa_per_thread_t *pt, const bpa_timeouts_t *t, f64 now,
  */
 #define BPA_EXPIRE_INTERVAL 1.0
 #define BPA_EXPIRE_BUDGET   10000
+#define BPA_EXPIRE_HOLD	    150e-6 /* the longest hold of the walk, seconds */
+#define BPA_EXPIRE_PAUSE    5e-3   /* the workers' own time between two */
+#define BPA_EXPIRE_STEP	    256	   /* sessions between two looks at the clock */
 
 /*
  * Every session of one subscriber, ended at once (#558, phase 5): `bpa clear
@@ -1579,13 +1595,19 @@ static uword
 bpa_expire_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
 {
   bpa_main_t *bm = &bpa_main;
+  f64 began = 0;
 
   while (1)
     {
-      f64 now;
-      u32 i, freed = 0;
+      f64 now, wait = BPA_EXPIRE_INTERVAL;
+      u32 i, walked, freed = 0;
 
-      vlib_process_wait_for_event_or_clock (vm, BPA_EXPIRE_INTERVAL);
+      /* The walk's pauses are part of the second, or an expired session
+       * would be released later than it was before there were any. */
+      if (began > 0)
+	wait = clib_max (0.1, began + BPA_EXPIRE_INTERVAL - vlib_time_now (vm));
+      vlib_process_wait_for_event_or_clock (vm, wait);
+      began = vlib_time_now (vm);
       vlib_process_get_events (vm, 0);
 
       /* The logging transports' counters, into the statistics segment
@@ -1602,13 +1624,41 @@ bpa_expire_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
        * be on. One loop over a handful of interfaces, once an interval. */
       bpa_auto_mss_update ();
 
+      /* per_thread and each table are read again under every hold: a
+       * configuration may have changed them during a pause. */
+      for (i = 0, walked = 0; i < vec_len (bm->per_thread);)
+	{
+	  f64 until;
+
+	  vlib_worker_thread_barrier_sync (vm);
+	  until = vlib_time_now (vm) + BPA_EXPIRE_HOLD;
+	  while (i < vec_len (bm->per_thread) && vlib_time_now (vm) < until)
+	    {
+	      bpa_per_thread_t *pt = vec_elt_at_index (bm->per_thread, i);
+
+	      freed +=
+		bpa_expire_walk (pt, &bm->timeouts, now, BPA_EXPIRE_STEP);
+	      walked += BPA_EXPIRE_STEP;
+	      /* A worker is done when its budget is, or when its table and the
+	       * ports waiting out their hold-down are. */
+	      if (walked >= BPA_EXPIRE_BUDGET ||
+		  (walked >= vec_len (pt->sessions) &&
+		   !bpa_quarantine_waits (pt, now)))
+		{
+		  i++;
+		  walked = 0;
+		}
+	    }
+	  vlib_worker_thread_barrier_release (vm);
+	  if (i < vec_len (bm->per_thread))
+	    vlib_process_suspend (vm, BPA_EXPIRE_PAUSE);
+	}
+
       vlib_worker_thread_barrier_sync (vm);
       for (i = 0; i < vec_len (bm->per_thread); i++)
 	{
 	  bpa_per_thread_t *pt = vec_elt_at_index (bm->per_thread, i);
 	  u32 j;
-
-	  freed += bpa_expire_walk (pt, &bm->timeouts, now, BPA_EXPIRE_BUDGET);
 
 	  /* blocks whose hold-down ran out go back to the free list, and
 	   * each release is an RFC 8158 natEvent 17 */
