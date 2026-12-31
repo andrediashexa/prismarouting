@@ -3,6 +3,8 @@
 # (#765), because the packaged one drops the second port of a ConnectX-3.
 #
 #   sh tools/build-dpdk-plugin.sh <vpp version> <output file>
+#   sh tools/build-dpdk-plugin.sh <vpp version> --kept    prints the path of the
+#                                 one already built, or nothing, and builds none
 #
 # The version is the pin, `26.06-release`; the source is the tag it was cut
 # from, `v26.06`. The rest of the dataplane stays fd.io's package.
@@ -26,6 +28,10 @@ TAG=v${VPP_VERSION%-release}
 KEY=$VPP_VERSION-$(sha256sum < "$PATCH" | cut -c1-16)
 KEPT=$CACHE/$KEY/dpdk_plugin.so
 
+if [ "$OUT" = --kept ]; then
+  [ ! -s "$KEPT" ] || echo "$KEPT"
+  exit 0
+fi
 if [ -s "$KEPT" ] && (cd "$CACHE/$KEY" && sha256sum -c --quiet dpdk_plugin.so.sha256); then
   echo "==> DPDK plugin for VPP $VPP_VERSION, kept from an earlier build"
   cp "$KEPT" "$OUT"
