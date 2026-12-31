@@ -118,6 +118,13 @@ version has a chance of seeing it.
   server's onboard ports do, and one port reserved for management stays with
   Linux. A ConnectX-3 goes to DPDK when both its ports are the dataplane's (#765).
 
+- **A dataplane that restarted gets its cards on Linux's driver back**
+  ([#767](https://github.com/andrediashexa/hexarouting/issues/767)). After VPP
+  died and Docker started it again, the configuration was put back before the
+  cards were, and refused: "the dataplane does not hold this card". A DL360
+  Gen9 with every card on Linux's driver was left with no interface until
+  `prisma-routing.service` was restarted by hand. The cards go first now.
+
 ## 0.163.4 - A FlowSpec rate limit holds with any number of workers
 
 ### Added
