@@ -273,7 +273,9 @@ DC
 echo "\$@" >> "$B/prismash.calls"
 [ ! -e "$B/state/prismash-fails" ]
 PS
-  printf '#!/bin/sh\nexit 0\n' > "$B/bin/waitvpp"
+  # Both write to one file: what is held is the order (#767).
+  printf '#!/bin/sh\necho "hot-card $@" >> "%s/prismash.calls"\n[ ! -e "%s/state/attach-fails" ]\n' "$B" "$B" > "$B/bin/hotcard"
+  printf '#!/bin/sh\n[ ! -e "%s/state/vpp-silent" ]\n' "$B" > "$B/bin/waitvpp"
   printf '#!/bin/sh\necho called >> "%s/giveback.calls"\n' "$B" > "$B/bin/giveback"
   printf '#!/bin/sh\nexit 0\n' > "$B/bin/ifup"
   chmod +x "$B/bin/"*
@@ -284,6 +286,7 @@ runr() { # <box> [args]
   PRISMA_ROOT=$_b PRISMA_SYSTEMCTL=$_b/bin/systemctl PRISMA_DOCKER=$_b/bin/docker \
   PRISMA_GIVEBACK=$_b/bin/giveback PRISMA_IFUP=$_b/bin/ifup \
   PRISMA_PRISMASH=$_b/bin/prismash PRISMA_WAIT_FOR_VPP=$_b/bin/waitvpp \
+  PRISMA_HOT_CARD=$_b/bin/hotcard \
   PRISMA_CARD_STAMP=$_b/run/prisma-routing/card-given-back \
   PRISMA_EVENTS_PY=$REPO/src/prismash/events.py PRISMA_EVENTS=$_b/events.log \
   PRISMA_DOORS=$_b/no-doors.sock \
@@ -305,6 +308,9 @@ echo "running vppid1 2026-10-01T20:24:12Z" > "$B/state/prisma-routing_vpp_1"
 OUT=$(runr "$B")
 [ "$(reapplied "$B")" = 1 ] && ok "a dataplane started again (same id, new start) gets the configuration back" \
   || bad "the restarted dataplane was left unconfigured: $OUT"
+[ "$(cat "$B/prismash.calls")" = "hot-card attach-kernel
+--reapply" ] && ok "after the cards on Linux's driver are attached to it (#767)" \
+  || bad "the cards and the configuration: $(cat "$B/prismash.calls")"
 grep -q "vppid1 2026-10-01T20:24:12Z" "$B/run/prisma-routing/dataplane-applied" \
   && ok "and the record moves to the new run, so the next tick is quiet" \
   || bad "the record was not updated: $(cat "$B/run/prisma-routing/dataplane-applied")"
@@ -328,6 +334,9 @@ rm -f "$R"
 OUT=$(runr "$B")
 [ "$(reapplied "$B")" = 2 ] && ok "a routing container started again gets it back too" \
   || bad "a restarted FRR was left with the file it started from: $OUT"
+[ "$(grep -c hot-card "$B/prismash.calls")" = 1 ] \
+  && ok "and the cards are left alone: that dataplane still holds them" \
+  || bad "a routing restart attached cards: $(cat "$B/prismash.calls")"
 [ -f "$R" ] && bad "a routing restart wrote a dataplane failure report" \
   || ok "without a dataplane failure report it did not have"
 rm -rf "$B"
@@ -369,6 +378,16 @@ echo "running vppid3 2026-10-01T21:10:00Z" > "$B/state/prisma-routing_vpp_1"
 runr "$B" >/dev/null
 [ "$(reapplied "$B")" = 4 ] && ok "and the next restart is tried afresh... " \
   || bad "a later restart was not put back after an earlier one gave up"
+: > "$B/state/attach-fails"
+echo "running vppid4 2026-10-01T21:20:00Z" > "$B/state/prisma-routing_vpp_1"
+OUT=$(runr "$B")
+[ "$(reapplied "$B")" = 5 ] && ok "a card that will not attach does not cost the box the rest" \
+  || bad "one card stopped the configuration: $OUT"
+: > "$B/state/vpp-silent"; : > "$B/prismash.calls"
+echo "running vppid5 2026-10-01T21:30:00Z" > "$B/state/prisma-routing_vpp_1"
+runr "$B" >/dev/null
+[ -s "$B/prismash.calls" ] && bad "a silent dataplane was given cards: $(cat "$B/prismash.calls")" \
+  || ok "and a dataplane that does not answer is given nothing"
 rm -rf "$B"
 
 echo
