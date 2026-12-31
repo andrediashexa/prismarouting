@@ -118,6 +118,19 @@ case "$LAB" in
     LAB_CACHE="-v /var/cache/prisma/sdwan:/cache" ;;
 esac
 
+# THE DPDK PLUGIN THE PRODUCT SHIPS, not the one the development image has
+# (#765): the CGNAT's plugin calls it at offsets read from that build, and
+# lab/transceiver.sh read "dpdk_plugin.so is not the build this was made for"
+# over fd.io's. A host that has not built it runs the labs on fd.io's, said.
+_dpdk=$(sh "$REPO/tools/build-dpdk-plugin.sh" "${VPP_VERSION:-26.06-release}" --kept 2>/dev/null)
+DPDK_SO=""
+if [ -n "$_dpdk" ]; then
+  DPDK_SO="-v $_dpdk:/usr/lib/x86_64-linux-gnu/vpp_plugins/dpdk_plugin.so:ro"
+else
+  echo "lab: on fd.io's DPDK plugin, not the product's: lab/transceiver.sh" >&2
+  echo "     needs it. tools/build-images.sh builds it once." >&2
+fi
+
 # APT OVER IPv4, AND WITH A DEADLINE. Measured on 2026-09-13, mid release
 # suite: `getent hosts deb.debian.org` inside the container returns only
 # 2a04:4e42:... addresses, `curl -4` gets 200 and `curl -6` gets nothing, so
@@ -158,7 +171,7 @@ exec docker run --rm --init ${LAB_CONTAINER:+--name=$LAB_CONTAINER} \
   -e BENCH_SCHED_SECONDS="${BENCH_SCHED_SECONDS:-}" \
   -e BENCH_REBALANCE_AFTER="${BENCH_REBALANCE_AFTER:-}" \
   -e BENCH_EVEN="${BENCH_EVEN:-}" \
-  $LAB_CACHE \
+  $LAB_CACHE $DPDK_SO \
   -e PRISMA_VERSION_STAMP="$PRISMA_VERSION_STAMP" \
   -v "$REPO:/src" -v "$HOME/.ssh:/root/.ssh:ro" -w /src "$IMAGE" \
   sh -c "cat > /etc/apt/apt.conf.d/99lab <<'APTCONF'
