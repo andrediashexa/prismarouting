@@ -13,6 +13,18 @@ processors those are the two directions:
 
     0 -> 1 = lines 1 read from 0's memory + lines 0 wrote to 1's memory
 
+COMPARED WITH A KNOWN LOAD on that DL360, 2026-12-31: one thread reading or
+writing 1 GB of the other processor's memory in a loop, and what it measured
+itself. Four cases, twice each:
+
+    0 reads node 1    6.99 GB/s by the thread    7.05 here, 1 -> 0
+    0 writes node 1   5.53                       5.53,      0 -> 1
+    20 reads node 0   8.22                       8.33,      0 -> 1
+    20 writes node 0  5.72                       5.72,      1 -> 0
+
+The other direction read 0.01 or less each time, and so did both with the
+thread on its own node's memory at 11 GB/s.
+
 What it does not count is a line taken from the other processor's CACHE
 without its memory being read, and the protocol's own messages. So it is the
 data that crossed for memory, and less than what the wires carried.

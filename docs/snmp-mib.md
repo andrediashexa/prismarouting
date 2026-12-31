@@ -818,7 +818,9 @@ the link between them, QPI on a Xeon E5 and UPI on a Xeon Scalable.
 **What it counts.** On a Xeon E5 v3 or v4, the 64-byte lines each processor's
 memory gave to the other and took from it. A line taken from the other's cache
 and the link's own messages are not in it, so the wires carry more than this. A
-DL360 Gen9 does not expose the link's own counters.
+DL360 Gen9 does not expose the link's own counters. Against a thread that read
+or wrote the other processor's memory at a known rate, there, the figure was
+within 1.4%, and in the right direction.
 
 **When it is empty.** One processor, more than two, a virtual machine, or a
 model whose counters are not known. An empty table is not a link with no
