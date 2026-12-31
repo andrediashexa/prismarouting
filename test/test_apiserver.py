@@ -914,6 +914,19 @@ check(S1 == [{"name": "pg0", "counters": {"rx_bytes": 300, "tx_bytes": 60, "rx_p
                                           "tx_packets": 1, "rx_errors": 2, "tx_errors": 0,
                                           "drops": 1}}], f"one sample per interface, local0 and the taps left out: {S1}")
 check(A.interface_samples(STATS, ["other"]) == [], "only the interfaces asked for")
+with tempfile.TemporaryDirectory() as _d:
+    _hc = os.path.join(_d, "hot-cards")
+    with open(_hc, "w") as f:
+        f.write("ens2 0000:05:00.0 xdp-ens2 packet\nshort row\n")
+    _seg = ["local0", "host-xdp-ens2", "host-xdp-ens2d1", "eno1.100"]
+    check(A.card_names(_seg, _hc) == ["local0", "ens2", "host-xdp-ens2d1", "eno1.100"],
+          "#769: a card the kernel's driver reads is named as the box shows it, and no other is touched")
+    check(A.card_names(_seg, _hc + "-none") == _seg, "#769: with no list, the segment's own names")
+    _was, A.HOT_CARDS = A.HOT_CARDS, _hc
+    _one = A.interface_samples(dict(STATS, **{"/if/names": ["local0", "host-xdp-ens2", "tap4096"]}), ["ens2"])
+    A.HOT_CARDS = _was
+check([x["name"] for x in _one] == ["ens2"] and _one[0]["counters"]["rx_bytes"] == 300,
+      f"#769: asked for by the box's name, it is found and carries its counters: {_one}")
 tot, pools = A.cgnat_totals(STATS)
 check(tot == {"subscribers": 4, "ports_in_use": 700, "sessions": 40, "refusals": 2}
       and list(pools) == ["nb"], f"the CGNAT's totals, a deleted pool's index left out: {tot}")

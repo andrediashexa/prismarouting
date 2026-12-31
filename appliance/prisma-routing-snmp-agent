@@ -1786,7 +1786,23 @@ def parse_stats_dump(text, prefix="/if/"):
         c = counters.setdefault(stat, {}).setdefault(int(idx), [0, 0])
         c[0] += pk
         c[1] += by
+    if prefix == "/if/":
+        names = card_names(names)
     return names, counters
+
+
+def card_names(names, path=None):
+    """
+    `names` ({index: name}) with each card read through the kernel's driver
+    under the name the box shows (#769). VPP creates it as `host-<kernel
+    name>`, and `set interface name` changes the interface and not the
+    statistics segment. apiserver.py's card_names() is the same rule.
+    """
+    own = {}
+    for w in map(str.split, (_read(path or HOT_CARDS_FILE) or "").splitlines()):
+        if len(w) > 2:
+            own["host-" + w[2]] = w[0]
+    return {i: own.get(n, n) for i, n in names.items()}
 
 
 def parse_show_interface(text):
