@@ -49,6 +49,19 @@ bad()  { say "  [FAIL] $*"; fail=$((fail+1)); }
 # (#297).
 warn() { say "  [warn] $*"; warns=$((warns+1)); }
 
+# The ports whose Linux end has another address than their card, a line each:
+# "ens2 has <address>, its card <address>". The Linux end's is the port's:
+# linux-cp keeps the two alike. An address the saved configuration names was
+# asked for.
+wrong_macs() {  # <root> <configuration>
+  for _c in "$1"/sys/class/net/xdp-*; do
+    _n=${_c%/*}/$(basename "$_c" | sed 's/^xdp-//')
+    [ -r "$_c/address" ] && [ -r "$_n/address" ] || continue
+    _a=$(cat "$_n/address"); _b=$(cat "$_c/address")
+    [ "$_a" = "$_b" ] || grep -qi "mac-address $_a" "$2" 2>/dev/null || echo "${_n##*/} has $_a, its card $_b"
+  done
+}
+
 # say, folded to the console, continuation rows aligned under the first.
 #
 # For a LIST of values rather than one value. A single token - a PCI address,
@@ -1485,6 +1498,18 @@ else
   bad "the dataplane may claim any NIC it finds, including this box's"
   say "         management interface. /etc/vpp/startup.conf names no device"
   say "         and does not say no-pci."
+fi
+
+# --- does each port have its card's address? (#773) ---
+#
+# Only where Linux still has the card, as xdp-<name>: a card bound to
+# vfio-pci has left /sys, and its address with it.
+wrong=$(wrong_macs "$ROOT" "$ROOT/etc/prisma-routing/prisma-routing.conf")
+if [ -n "$wrong" ]; then
+  bad "a port does not have its card's MAC address:"
+  printf '%s\n' "$wrong" | while read -r l; do say "         $l"; done
+  say "         A neighbour that knows the card's address sends to nobody."
+  say "         'system dataplane restart' gives it back."
 fi
 
 # --- is any dataplane interface paired into the kernel? ---

@@ -37,7 +37,7 @@ unit_of() {  # <name> -> its definition out of appliance/selftest, nothing else
 }
 U=$WORK/units.sh
 : > "$U"
-for n in say ok bad warn say_list cpulist norm count disp; do
+for n in say ok bad warn say_list cpulist norm count disp wrong_macs; do
   unit_of "$n" >> "$U"
   grep -q "^$n() " "$U" \
     || red "$n() was not found in appliance/selftest, so its cases below run nothing"
@@ -141,6 +141,25 @@ got=$(. "$U"; disp " 8 1 3 ")
 [ "$got" = "1 3 8" ] \
   && good "disp is the same set, sorted, with the padding off for printing" \
   || red "disp gave '$got'"
+
+echo "=== wrong_macs: a port with another address than its card's (#773) ==="
+N=$WORK/root/sys/class/net
+for p in "ens2 24:8a:07:b2:9a:05" "xdp-ens2 24:8a:07:b2:9a:05" \
+         "ens2d1 1a:62:2f:2d:1e:22" "xdp-ens2d1 24:8a:07:b2:9a:06" \
+         "xdp-eno4 94:57:a5:59:4c:67"; do
+  mkdir -p "$N/${p%% *}"; echo "${p#* }" > "$N/${p%% *}/address"
+done
+got=$(. "$U"; wrong_macs "$WORK/root" "$WORK/none")
+[ "$got" = "ens2d1 has 1a:62:2f:2d:1e:22, its card 24:8a:07:b2:9a:06" ] \
+  && good "the DL360's 6th restart is said, and the port that is right is not" \
+  || red "wrong_macs gave '$got'"
+echo "  mac-address 1A:62:2F:2D:1E:22" > "$WORK/conf"
+got=$(. "$U"; wrong_macs "$WORK/root" "$WORK/conf")
+[ -z "$got" ] && good "an address the configuration asked for is not wrong" \
+  || red "wrong_macs with the address configured gave '$got'"
+got=$(. "$U"; wrong_macs "$WORK/empty" "$WORK/none")
+[ -z "$got" ] && good "a box with no such card says nothing" \
+  || red "wrong_macs on an empty root gave '$got'"
 
 if [ "$fail" -eq 0 ]; then echo; echo "ALL TESTS PASSED"; exit 0; fi
 echo; echo "$fail FAILURES"; exit 1
