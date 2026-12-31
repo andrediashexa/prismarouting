@@ -38,6 +38,7 @@ import struct
 import time
 
 import tuneadvice
+from system import is_number
 
 STATE = os.environ.get("PRISMA_CPULINK_STATE",
                        "/run/prisma-routing/state/cpu-link")
@@ -68,7 +69,7 @@ def model_of(cpuinfo):
         d.setdefault(k.strip(), v.strip())
     if d.get("vendor_id") != "GenuineIntel" or d.get("cpu family") != "6":
         return None
-    return int(d["model"]) if d.get("model", "").isdigit() else None
+    return int(d["model"]) if is_number(d.get("model", "")) else None
 
 
 def _read(path):
@@ -97,12 +98,12 @@ def counters(model, root="/"):
     out = []
     for u in units:
         kind = _read(f"{base}/{u}/type")
-        if not kind.isdigit():
+        if not is_number(kind):
             continue
         for cpu in tuneadvice.cpu_parse(_read(f"{base}/{u}/cpumask")):
             pkg = _read(f"{root.rstrip('/')}/sys/devices/system/cpu/cpu{cpu}"
                         "/topology/physical_package_id")
-            if pkg.isdigit():
+            if is_number(pkg):
                 out += [(int(pkg), cpu, int(kind), cfg, way, size, want[2])
                         for cfg, way, size in want[1]]
     return out if len({c[0] for c in out}) == 2 else []

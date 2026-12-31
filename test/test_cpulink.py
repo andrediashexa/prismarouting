@@ -140,5 +140,5 @@ check(not os.path.exists(path), "no figure: the file goes, and no old one stays"
 L.write(got, "/proc/no-such-dir/cpu-link")
 check(True, "a place that cannot be written does not stop the watcher")
 
-print(f"\n{'FAIL' if fail else 'PASS'}: {fail} failure(s)")
+print(f"\n{'ALL TESTS PASSED' if not fail else str(fail) + ' FAILURES'}")
 sys.exit(1 if fail else 0)
