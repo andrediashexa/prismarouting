@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.164.0 - A Mellanox ConnectX-3 forwards through DPDK, both ports at once
+
+### Added
+
 - **A Mellanox ConnectX-3 forwards through DPDK, with both its ports**
   ([#765](https://github.com/andrediashexa/hexarouting/issues/765)). It
   forwarded through the kernel's driver, which copies every packet. On a DL360
