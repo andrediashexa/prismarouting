@@ -132,6 +132,13 @@ version has a chance of seeing it.
   `ens2` and drew an empty graph over 2 Gbps, on a DL360 Gen9. What a client
   stored before this stays under the old name.
 
+- **A card on Linux's driver is one card on every screen**
+  ([#765](https://github.com/andrediashexa/hexarouting/issues/765)). SNMP
+  listed it twice, as `ens2` and as `xdp-ens2`, and the boot self-test warned
+  that the onboard ports of a DL360 Gen9 were not on the dataplane while they
+  forwarded. The card's optical module is read where Linux has it when DPDK
+  cannot read it.
+
 ## 0.163.4 - A FlowSpec rate limit holds with any number of workers
 
 ### Added

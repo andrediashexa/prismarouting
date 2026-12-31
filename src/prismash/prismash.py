@@ -30056,7 +30056,10 @@ class Shell:
         # through it by test/test_prismash_transceiver.py
         def linux_name(name):
             if name in hot:
-                return name
+                # attached through Linux's driver, it left Linux as xdp-<card>
+                kernel = "xdp-" + name
+                return kernel if os.path.isdir(os.path.join(
+                    self.SYS_CLASS_NET, kernel)) else name
             return name[5:] if name.startswith("host-") else None
         readings, missing = [], []
         if names:

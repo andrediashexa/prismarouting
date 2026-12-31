@@ -3132,6 +3132,21 @@ def _rb_thp(root, want, booted):
         f"holds the page. It is runtime state, so something may have set it")
 
 
+def _rb_mlx4_steering(root, want, booted):
+    """What mlx4_core was loaded with. DPDK needs -1 and a ConnectX-3 loaded
+    without it starts no port (#765)."""
+    have = read(os.path.join(
+        root, "sys/module/mlx4_core/parameters/log_num_mgm_entry_size"), None)
+    if have is None:
+        return EFFECT_UNREADABLE, (
+            "mlx4_core is not loaded, so there is no card here for it")
+    if have.strip() == want:
+        return EFFECT_TAKEN, f"mlx4_core was loaded with {want}"
+    return EFFECT_REFUSED, (
+        f"{want} was asked for and mlx4_core was loaded with {have.strip()}: "
+        f"DPDK cannot start a ConnectX-3 port that way")
+
+
 #: How each parameter the tuner can put on the kernel command line is read
 #: back off a running box. Keyed on the parameter name exactly as render_grub
 #: above emits it, so that renaming one there and not here goes red rather
@@ -3149,6 +3164,7 @@ READBACK = {
     "intel_idle.max_cstate": _rb_intel_idle,
     "processor.max_cstate": _rb_max_cstate,
     "transparent_hugepage": _rb_thp,
+    MLX4_STEERING.split("=")[0]: _rb_mlx4_steering,
 }
 
 #: The knobs that are not boot parameters, under the name install.sh gives

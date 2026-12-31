@@ -3707,6 +3707,18 @@ with tempfile.TemporaryDirectory() as root:
     _s, _d = tune._rb_thp(root, "never", {})
     check(_s == tune.EFFECT_REFUSED and "'always'" in _d,
           f"THP is always and the readback says {_s}: {_d}")
+    check(tune._rb_mlx4_steering(root, "-1", {})[0] == tune.EFFECT_UNREADABLE,
+          "#765: no mlx4_core loaded and its option was reported on")
+    _mp = f"{root}/sys/module/mlx4_core/parameters/log_num_mgm_entry_size"
+    w(_mp, "-1\n")
+    check(tune._rb_mlx4_steering(root, "-1", {})[0] == tune.EFFECT_TAKEN,
+          "#765: mlx4_core holds -1 and the readback disagrees")
+    w(_mp, "-10\n")
+    _s, _d = tune._rb_mlx4_steering(root, "-1", {})
+    check(_s == tune.EFFECT_REFUSED and "-10" in _d,
+          f"#765: mlx4_core holds -10 and the readback says {_s}: {_d}")
+    check(tune.MLX4_STEERING.split("=")[0] in tune.READBACK,
+          "#765: the option the tuner writes has no readback")
     # The sysctls, which are a file until /proc/sys agrees.
     _u = tune.sysctl_rules(root)
     check(len(_u) == 1 and _u[0][1] == tune.EFFECT_UNASKED,

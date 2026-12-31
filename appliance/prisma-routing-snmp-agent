@@ -1908,6 +1908,10 @@ def linux_cards(root=SYS_CLASS_NET, skip=()):
         d = os.path.join(root, name)
         if name in skip or not os.path.exists(os.path.join(d, "device")):
             continue
+        # The kernel's end of a card the dataplane has under its own name: a
+        # ConnectX-3 was two rows, ens2 and xdp-ens2, on a DL360 (#765).
+        if name.startswith("xdp-") and name[4:] in skip:
+            continue
         st = lambda k: int(_read(os.path.join(d, "statistics", k)) or 0)
         sp = _read(os.path.join(d, "speed"))
         out.append({
@@ -2986,11 +2990,21 @@ def xcvr_readings(T, dump_text, linux, hot, ask=door_ask):
     that did not answer (`dump_text` None) contributes nothing - no stale
     numbers - and the Linux cards still do.
     """
+    # A card the dataplane took through Linux's driver left Linux as xdp-<card>
+    # and is one port under one name (#765). Its module is read there when the
+    # dataplane's own reading has nothing.
     out = []
     dp = T.parse_dump(dump_text) if dump_text else {}
     for n in sorted(dp):
         r = dp[n]
-        if r["unread"] == "not-dpdk":
+        kernel = "xdp-" + n if "xdp-" + n in linux else None
+        if r["unread"] and kernel:
+            got = T.parse_dump(linux_dump(T.read_argv(kernel), ask)).get(kernel)
+            if got and got["unread"] != "no-device":
+                r = dict(got, name=n)
+            elif r["unread"] == "not-dpdk":
+                continue
+        elif r["unread"] == "not-dpdk":
             dev = n if n in hot else (n[5:] if n.startswith("host-") else None)
             if not dev:
                 continue
@@ -3000,7 +3014,7 @@ def xcvr_readings(T, dump_text, linux, hot, ask=door_ask):
             r = dict(got, name=n)
         out.append(r)
     for dev in linux:
-        if dev in dp:
+        if dev in dp or (dev.startswith("xdp-") and dev[4:] in dp):
             continue
         got = T.parse_dump(linux_dump(T.read_argv(dev), ask)).get(dev)
         if got and got["unread"] != "no-device":
