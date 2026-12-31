@@ -486,6 +486,17 @@ class Builder:
             bars(t("Disk used"), ["/: space used$/"], pos(16, y + 5, 8, 4),
                  unit="percent", maxv=100, th=steps(GREEN, 80, YELLOW, 90, RED),
                  transforms=renames(("^(.*): space used$", "$1"))),
+            # A processor's "received" is the other's "sent", so one line each
+            # way says it all (#771).
+            ts(t("Between the processors (QPI/UPI)"),
+               ["/^Processor .*: sent to the other processor$/"],
+               pos(0, y + 9, 24, 8), unit="bps", decimals=1,
+               transforms=renames(("^Processor 1: .*$", "0 → 1"),
+                                  ("^Processor 2: .*$", "1 → 0")),
+               desc=t("What each processor sends the other for memory. High "
+                      "with a card on one and its worker or memory on the "
+                      "other. No data: one processor, or counters the box "
+                      "does not expose.")),
         ]
         return P
 

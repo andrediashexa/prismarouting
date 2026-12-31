@@ -628,6 +628,15 @@ def build():
     pool = lambda name, col, key, **kw: item(f"Pool {{#POOLNAME}}: {name}", f"{P}.10.1.1.{col}.{{#SNMPINDEX}}",
                                              pk(key), tags=[("component", "cgnat"), ("pool", "{#POOLNAME}")], **kw)
     crit = f"last({ref(pk('util'))})>={{$PRISMA.POOL.UTIL.CRIT}}"
+    # #771: a rule finds nothing on a box with one processor, as it should.
+    lk = lambda s: f"prisma.cpulink.{s}[{{#SNMPINDEX}}]"
+    rules.append(rule("Processor link discovery", f"discovery[{{#CPULINKSENT}},{P}.25.1.1.2]",
+                      "prisma.cpulink.discovery", [
+                          item("Processor {#SNMPINDEX}: sent to the other processor", f"{P}.25.1.1.2.{{#SNMPINDEX}}",
+                               lk("sent"), "FLOAT", units="bps", pre=[CPS, X8], tags=[("component", "cpu")]),
+                          item("Processor {#SNMPINDEX}: received from the other processor", f"{P}.25.1.1.3.{{#SNMPINDEX}}",
+                               lk("received"), "FLOAT", units="bps", pre=[CPS, X8], tags=[("component", "cpu")]),
+                      ], desc="The link between two processors, QPI or UPI (index = socket + 1): the data each one's memory gave to or took from the other. Nothing on a box with one processor or one whose counters are not known."))
     rules.append(rule("CGNAT pool discovery", f"discovery[{{#POOLNAME}},{P}.10.1.1.2]",
                       "prisma.pool.discovery", [
                           pool("mode", 3, "mode", delay="1h", vmap="PRISMA-ROUTING-MIB::prPoolMode"),
