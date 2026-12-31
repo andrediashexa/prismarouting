@@ -104,6 +104,7 @@ from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
 import wan
 import pppoeclient
 import doors
+import cpulink
 import cpuview
 import tuneadvice
 import loadview
@@ -20434,8 +20435,12 @@ class Shell:
         wanst = {}
         prober = None
         fsstate = flowspec.read_state()
+        # What crosses between the processors (#771), read here because the
+        # counters are root's and stay open: snmpd's account may do neither.
+        link = cpulink.Reader(self.read_text(self.CPUINFO))
         while True:
             t0 = time.time()
+            cpulink.write(link.read())
             # The path prober (#630), a child of this watcher while the box
             # has a tunnel: started, restarted when it exits, stopped when
             # the last tunnel goes.
@@ -25055,13 +25060,33 @@ class Shell:
         reading over, a one-second window measured here otherwise.
         """
         f = self.cpu_facts()
+        link = []
         if usage is None:
+            # At the prompt only: it is a second of its own, and the API's
+            # sampler waits for nobody.
+            link = self.cpu_link_lines()
             rows = self.cpu_usage_window(f["layout"])
             ms = rows[0]["window_ms"] if rows else 0
             usage = {"rows": rows, "said": f"usage measured over "
                                            f"{ms / 1000:.1f} s"}
         return {"topology": f["topology"], "usage": usage["rows"],
-                "said": usage["said"]}
+                "said": usage["said"], "link": link}
+
+    def cpu_link_lines(self, seconds=1.0, sleep=time.sleep, reader=None):
+        """
+        What crosses between the processors (#771), over a window of its own
+        where this account may read the counters - root - and nothing where
+        it may not, or where the box has no such link.
+        """
+        r = reader or cpulink.Reader(self.read_text(self.CPUINFO))
+        try:
+            if not r.fds:
+                return []
+            a, t0 = r.read(), time.monotonic()
+            sleep(seconds)
+            return cpulink.said(a, r.read(), time.monotonic() - t0)
+        finally:
+            r.close()
 
     def show_system_cpu_cores(self, facts=None):
         """

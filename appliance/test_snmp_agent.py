@@ -563,6 +563,10 @@ for _o, _t, _v in agent.entity_rows(
         0, 0, 30000):
     if _o.startswith("1.3.6.1.4.1.99999."):
         _served[_o[len("1.3.6.1.4.1.99999."):]] = _t
+# prProcessorLink (#771) has rows on a box with two processors, and this
+# fixture's is not one.
+for _o, _t, _v in agent.box_rows("1.3.6.1.4.1.99999.1", {"link": [(0, 1, 2)]}):
+    _served[_o[len("1.3.6.1.4.1.99999."):]] = _t
 # prBng (#597) is read only when a request reaches .22 (subtree_wanted()), so
 # oid_table() has none of it: the fixture's control plane, running, with
 # both servers - every column of the table among them.
@@ -875,7 +879,7 @@ check(_bs["tuning"]["state"] == "between" and _bs["tuning"]["hugepages"] == 5
       and _bs["selftest"]["warn"] == "2" and _bs["config"]["commit_by"] == "amy",
       f"the box's state read from where the box writes it: {_bs}")
 check(agent.box_state(startup=f"{BOX}/nothing", state_dir=f"{BOX}/nothing")
-      == {"tuning": None, "selftest": None, "config": None},
+      == {"tuning": None, "selftest": None, "config": None, "link": []},
       "sources that cannot be read are None, not zeros")
 _br = {o: (t, v) for o, t, v in agent.box_rows(P, _bs, _au)}
 check(_br.get(f"{P}.16.1.0") == ("integer", 2)
@@ -905,6 +909,19 @@ check(agent.box_rows(P, {"selftest": {"forwarding": "no"}})[0][2] == 3
       and agent.box_rows(P, {"config": {}})[4][2] == "",
       "a healthy box with nothing to forward on; no window, no deadline")
 check(agent.box_rows(P, {}) == [], "nothing read is nothing served")
+# #771: what crosses between the processors, from cpulink.write()'s file.
+_lk = {"at": "1000", "cpu0": "128 64", "cpu1": "64 128"}
+check(agent.link_state(_lk, 1010) == [(0, 128, 64), (1, 64, 128)],
+      "#771: a row a processor, sent and received")
+check(agent.link_state(_lk, 1100) == [] and agent.link_state(None, 1) == []
+      and agent.link_state({"at": "1000", "cpu0": "x 1"}, 1001) == [],
+      "#771: an old file, none, or one that is not numbers is no row")
+check(agent.box_rows(P, {"link": [(0, 128, 64), (1, 64, 128)]})
+      == [(f"{P}.25.1.1.2.1", "counter64", 128),
+          (f"{P}.25.1.1.2.2", "counter64", 64),
+          (f"{P}.25.1.1.3.1", "counter64", 64),
+          (f"{P}.25.1.1.3.2", "counter64", 128)],
+      "#771: prProcessorLinkTable, the socket plus one as its index")
 _bi = next(o for o in [agent.box_rows(P, {"tuning": dict(_bs["tuning"],
                                                          hugepages=None)})])
 check(f"{P}.16.6.0" not in {o for o, _t, _v in _bi},
