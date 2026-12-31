@@ -1,0 +1,18 @@
+# udev leaves the address of a TAP alone (#773).
+#
+# The dataplane gives the Linux end of each port the card's own address, and
+# 99-default.link gives every new interface one computed from its name
+# (MACAddressPolicy=persistent). Both write once, at the same moment, and when
+# udev's landed last linux-cp copied it onto the port. Measured on a DL360
+# Gen9: the 6th restart of the dataplane left ens2d1 on 1a:62:2f:2d:1e:22,
+# where the card has 24:8a:07:b2:9a:06, and of 2,200,001 packets sent to the
+# card's address the port received 1.
+#
+# The first file that matches is the only one read, so the rest of the
+# default is repeated here.
+[Match]
+Driver=tun
+
+[Link]
+NamePolicy=keep kernel
+MACAddressPolicy=none

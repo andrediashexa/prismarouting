@@ -79,6 +79,16 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A port no longer comes back from a dataplane start with a MAC address that
+  is not its card's**
+  ([#773](https://github.com/andrediashexa/hexarouting/issues/773)). `udev`
+  gave the Linux end of a port an address of its own at the same moment the
+  dataplane gave it the card's, and when it was the last the port took it.
+  Neighbours that knew the card then sent to nobody until their ARP expired,
+  with the interface up. Any card, at any start: on a DL360 Gen9 it was the 6th
+  restart in a row. The boot self-test now fails when a port and its card
+  disagree, where Linux still sees the card.
+
 ## 0.164.0 - A Mellanox ConnectX-3 forwards through DPDK, both ports at once
 
 ### Added

@@ -2634,6 +2634,26 @@ if said 'refused to start'; then
 else
   ok "and a port that started is not reported as one that did not"
 fi
+# A PORT WITH ANOTHER ADDRESS THAN ITS CARD'S (#773), as the DL360's 6th
+# dataplane restart left it: up, answering ping, and deaf to every neighbour
+# that knew the card.
+mkdir -p "$FAKE/root/sys/class/net/xdp-ens2d1" "$FAKE/root/sys/class/net/ens2d1"
+echo 24:8a:07:b2:9a:06 > "$FAKE/root/sys/class/net/xdp-ens2d1/address"
+echo 1a:62:2f:2d:1e:22 > "$FAKE/root/sys/class/net/ens2d1/address"
+run
+if said_across "\[FAIL\] a port does not have its card's MAC address:.*ens2d1 has 1a:62:2f:2d:1e:22, its card 24:8a:07:b2:9a:06"; then
+  ok "a port with another address than its card's is a FAILED check, with both"
+else
+  bad "a port on an address udev made up was reported by nothing"
+fi
+echo 24:8a:07:b2:9a:06 > "$FAKE/root/sys/class/net/ens2d1/address"
+run
+if said "its card's MAC address"; then
+  bad "a port with its card's address was reported as one without"
+else
+  ok "and with the card's address it says nothing"
+fi
+rm -rf "$FAKE/root/sys/class/net/xdp-ens2d1" "$FAKE/root/sys/class/net/ens2d1"
 # Back to the one-card box the cases below were written against.
 cat > "$FAKE/show_interface" <<'IFACE'
               Name               Idx    State  MTU (L3/IP4/IP6/MPLS)     Counter          Count
