@@ -190,6 +190,7 @@ docs/architecture.md   design decisions, sharding, mapping algorithm
 docs/routing.md        FRR integration, VTY, punt pitfalls
 docs/logging.md        BPA log export over IPFIX (RFC 8158)
 docs/appliance.md      boot tuning, systemd, install, ISO
+docs/benchmarks/       what a box carried, by profile, and how it was measured
 docs/roadmap.md        what a CGNAT still needs, and why each item matters
 docs/ha.md             high availability: what is built and measured, and what is still a plan
 docs/bng.md            BNG: PPPoE subscribers on the box (phase 1 shipped) and the study behind it
