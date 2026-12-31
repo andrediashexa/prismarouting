@@ -141,5 +141,6 @@ TRex 3.08, with DNS, web, QUIC-like and video flows. TRex has no driver for this
 - **Short trials**: 5 seconds one way and 4 both ways, not the 60 of RFC 2544. Three of 60 seconds are in the comparison, and lost slightly more.
 - **Loss at the 0.1% line comes and goes.** Near it the same load passes once and fails the next time, so a difference between two profiles smaller than their spread means nothing.
 - **One pass** for the sizes one way, except the profile as shipped, which has three. Both ways, three of every profile.
+- **The generator sends in bursts of 32 packets, and part of the loss past the ceiling is theirs.** At 3 million packets a second each way, three trials lost 0.78% to 0.91% with bursts of 32 and 0.33% to 0.54% with bursts of 4. At 2.5 million there was no difference, and 3 million did not pass with either.
 - **From 256 to 1024 bytes, flooded one way, 8% to 57% is lost before the dataplane sees it**, with four workers or more. The card is where it is dropped; why was not found.
 - **These are not the figures of another card.** A card with its own DPDK driver was not tested.
