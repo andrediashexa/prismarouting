@@ -3264,9 +3264,34 @@ def sum_combined(per_thread, idx, field):
     return total
 
 
+#: The cards read through the kernel's driver, one a line: the name, the PCI
+#: address, the kernel's name. Written by appliance/prisma-hot-card.
+HOT_CARDS = os.environ.get("PRISMA_HOT_CARDS", "/run/prisma-routing/hot-cards")
+
+
+def card_names(names, path=None):
+    """
+    `names`, the statistics segment's, with each kernel-driver card under the
+    name the box shows (#769). VPP creates such a card as `host-<kernel name>`
+    and prisma-hot-card renames it, but `set interface name` does not touch
+    the segment: vnet_rename_interface (26.06) changes the interface and its
+    nodes only. prisma-web asked for `ens2`, was sent `host-xdp-ens2`, and
+    drew an empty graph over 2 Gbps.
+    """
+    own = {}
+    try:
+        with open(path or HOT_CARDS) as f:
+            for w in map(str.split, f):
+                if len(w) > 2:
+                    own["host-" + w[2]] = w[0]
+    except OSError:
+        pass
+    return [own.get(n, n) for n in names]
+
+
 def interface_samples(stats, only=()):
     """One sample of every interface's counters out of a statistics reader."""
-    names = list(stats["/if/names"])
+    names = card_names(stats["/if/names"])
     rx, tx = stats["/if/rx"], stats["/if/tx"]
     rxe, txe, drops = stats["/if/rx-error"], stats["/if/tx-error"], stats["/if/drops"]
     out = []

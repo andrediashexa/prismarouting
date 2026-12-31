@@ -1254,6 +1254,18 @@ DUMP = """[0]: local0 /if/names
 [1 @ 1]: 9 packets, 900 bytes /if/tx
 """
 names, counters = agent.parse_stats_dump(DUMP)
+with tempfile.TemporaryDirectory() as _d:
+    _hc = os.path.join(_d, "hot-cards")
+    with open(_hc, "w") as f:
+        f.write("ens2 0000:05:00.0 xdp-ens2 packet\n")
+    _raw = {0: "local0", 5: "host-xdp-ens2", 6: "eno1.100"}
+    check(agent.card_names(_raw, _hc) == {0: "local0", 5: "ens2", 6: "eno1.100"}
+          and agent.card_names(_raw, _hc + "-none") == _raw,
+          "#769: a card the kernel's driver reads is named as the box shows it, and only with the list")
+    _was, agent.HOT_CARDS_FILE = agent.HOT_CARDS_FILE, _hc
+    _got = agent.parse_stats_dump("[5]: host-xdp-ens2 /if/names\n[5 @ 0]: 7 packets, 700 bytes /if/rx\n")
+    agent.HOT_CARDS_FILE = _was
+check(_got == ({5: "ens2"}, {"rx": {5: [7, 700]}}), f"#769: and so are the counters read out of a dump: {_got}")
 check(names == {0: "local0", 1: "ens19", 2: "ens19.100", 3: "tap4096"},
       f"/if/names read as {names}")
 check(counters["rx"][1] == [1332100, 2016741112],

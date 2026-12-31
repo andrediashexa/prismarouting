@@ -125,6 +125,13 @@ version has a chance of seeing it.
   Gen9 with every card on Linux's driver was left with no interface until
   `prisma-routing.service` was restarted by hand. The cards go first now.
 
+- **A card read through the kernel's driver has its own name in the API's
+  counters and in SNMP** ([#769](https://github.com/andrediashexa/hexarouting/issues/769)).
+  They called it `host-xdp-ens2`, the name VPP created it with: renaming an
+  interface does not rename it in VPP's statistics. prisma-web asked for
+  `ens2` and drew an empty graph over 2 Gbps, on a DL360 Gen9. What a client
+  stored before this stays under the old name.
+
 ## 0.163.4 - A FlowSpec rate limit holds with any number of workers
 
 ### Added
