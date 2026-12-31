@@ -1,0 +1,66 @@
+--- a/src/plugins/dpdk/device/init.c
++++ b/src/plugins/dpdk/device/init.c
+@@ -282,6 +282,40 @@
+   vec_free (xstats_names);
+ }
+ 
++/* How many ports before this one are on the same device. A ConnectX-3 has two
++ * ports on one PCI address, and one `dev` stanza speaks for both. */
++static u32
++dpdk_port_index_on_device (u16 port_id, struct rte_device *device)
++{
++  struct rte_eth_dev_info di;
++  u32 n = 0;
++  u16 p;
++
++  RTE_ETH_FOREACH_DEV (p)
++    if (p < port_id && rte_eth_dev_info_get (p, &di) == 0 && di.device == device)
++      n++;
++  return n;
++}
++
++/* The nth name of `name a,b`, or 0 when the list has no such entry. */
++static u8 *
++dpdk_nth_name (u8 *names, u32 nth)
++{
++  u8 *r = 0, *c;
++
++  vec_foreach (c, names)
++    {
++      if (*c == ',')
++	{
++	  if (nth-- == 0)
++	    break;
++	}
++      else if (nth == 0)
++	vec_add1 (r, *c);
++    }
++  return r;
++}
++
+ static clib_error_t *
+ dpdk_lib_init (dpdk_main_t * dm)
+ {
+@@ -384,9 +418,12 @@
+       else
+ 	dpdk_log_warn ("[%u] unknown driver '%s'", port_id, di.driver_name);
+ 
++      u32 nth = dpdk_port_index_on_device (port_id, di.device);
+       if (devconf->name)
+ 	{
+-	  xd->name = devconf->name;
++	  xd->name = dpdk_nth_name (devconf->name, nth);
++	  if (xd->name == 0)
++	    xd->name = format (0, "%v/%u", devconf->name, nth);
+ 	}
+       else
+ 	{
+@@ -441,6 +478,8 @@
+ 	      xd->name = format (xd->name, "/%d", di.switch_info.port_id);
+ 	      dpdk_device_flag_set (xd, DPDK_DEVICE_FLAG_REPRESENTOR, 1);
+ 	    }
++	  else if (nth && !(dr && dr->interface_number_from_port_id))
++	    xd->name = format (xd->name, "/%u", nth);
+ 	}
+ 
+       /* Check for interface name collision */
