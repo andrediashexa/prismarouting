@@ -378,9 +378,6 @@ install -D -m 0755 "$REPO/appliance/prisma-hot-card" "$DESTDIR/usr/lib/prisma-ro
 install -D -m 0644 "$REPO/appliance/dpdk-pci-ids" "$DESTDIR/usr/share/prisma-routing/dpdk-pci-ids"
 install -D -m 0644 "$REPO/appliance/udev/90-prisma-hot-card.rules" \
   "$DESTDIR/lib/udev/rules.d/90-prisma-hot-card.rules"
-# udev leaves the address of the dataplane's Linux ends alone (#773).
-install -D -m 0644 "$REPO/appliance/udev/10-prisma-tap.link" \
-  "$DESTDIR/lib/systemd/network/10-prisma-tap.link"
 install -D -m 0755 "$REPO/appliance/selftest"         "$DESTDIR/usr/lib/prisma-routing/selftest"
 # The power button, and a hypervisor's Shutdown, which is the same event
 # (#478): nothing else on this box turns it into a shutdown.
@@ -845,8 +842,7 @@ if [ -z "$DESTDIR" ] && systemctl --version >/dev/null 2>&1 \
   LIVE_BOX=1
   say "enabling services"
   systemctl daemon-reload
-  # The hot-card rule (#453) and the TAPs' .link (#773) are read by a udev
-  # that is already running.
+  # The hot-card rule (#453) is read by a udev that is already running.
   udevadm control --reload >/dev/null 2>&1 || true
   systemctl enable prisma-routing-tune.service prisma-routing.service \
     prisma-routing-selftest.service prisma-routing-installer.service \

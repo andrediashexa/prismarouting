@@ -371,6 +371,14 @@ esac
   || bad "snmpd.conf is $(stat -c %a "$BOX/etc/snmp/snmpd.conf") now"
 
 echo
+# Seen to fail by taking the step out of appliance/upgrade.
+echo "=== udev is told to leave the TAPs' address alone (#773) ==="
+cmp -s "$BOX/lib/systemd/network/10-prisma-tap.link" \
+       "$ART/appliance/udev/10-prisma-tap.link" \
+  && ok "the upgraded box has the .link file" \
+  || bad "the upgrade did not install 10-prisma-tap.link"
+
+echo
 echo "=== an upgrade from before 0.152.1 pins mtu 9000, once (#592) ==="
 # Through the artifact's own entry point, on a box whose stamp is 0.151.17 and
 # whose saved configuration names a VLAN and a loopback with no mtu - which
