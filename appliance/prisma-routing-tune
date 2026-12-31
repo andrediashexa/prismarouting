@@ -1070,12 +1070,23 @@ def without_dpdk(topo, names, ids, refused=()):
     the same - a card neither side could use. A card whose ids cannot be read
     is not said to be one of them. `refused` are the addresses of the ones it
     has a driver for and could not start (#757), which are the same to a box.
+
+    AND A CARD WITH TWO PORTS ON ONE PCI ADDRESS (#763), a ConnectX-3. A
+    `dev` stanza a port named the address twice, and VPP 26.06 exits on that:
+    "duplicate configuration for PCI address 0000:05:00.0". DPDK takes an
+    address and not a port, so one stanza would not do either: it would carry
+    off the port reserved for Linux with the other. The ports are counted over
+    every netdev on the box, the reserved one included, and not over `names`.
     """
+    ports = {}
+    for n in topo.pci_nics():
+        ports[topo.nic_pci(n)] = ports.get(topo.nic_pci(n), 0) + 1
     out = []
     for n in names:
         pci = topo.nic_pci(n)
         card = topo.pci_ids(pci) if pci else (None, None)
-        if pci in refused or (ids and None not in card and card not in ids):
+        if (pci in refused or ports.get(pci, 0) > 1
+                or (ids and None not in card and card not in ids)):
             out.append(n)
     return out
 

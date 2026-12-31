@@ -1381,6 +1381,34 @@ with tempfile.TemporaryDirectory() as root:
     check("dev 0000:02:00.1" in out and "dev 0000:04:00.0" in out,
           "and with no list the claim is what it was before there was one")
 
+print("\n=== two ports on one PCI address go to the kernel's driver (#763) ===")
+# A ConnectX-3: ens2 and ens2d1 on 0000:05:00.0. VPP exits on an address named
+# twice, and DPDK would take a reserved port along with the other. An id that
+# IS in the list, so what is held is the sharing and not the list.
+with tempfile.TemporaryDirectory() as root:
+    build(root, sockets=1, cores_per_socket=4, threads=1, nic_node=0,
+          nic_pci="0000:04:00.0", hugepages_gb=8, isolated="1-3")
+    card_ids(root, "0000:04:00.0", "0x8086", "0x10fb")
+    add_nic(root, "ens2", "0000:05:00.0")
+    add_nic(root, "ens2d1", "0000:05:00.0")
+    card_ids(root, "0000:05:00.0", "0x8086", "0x10fb")
+    for ids in (("--dpdk-ids", _IDS), ("--dpdk-ids", root + "/none")):
+        out = run(root, *ids)
+        check("dev 0000:05:00.0" not in out and "dev 0000:04:00.0" in out,
+              "the shared address is not named, and the card beside it is")
+        out = run(root, *ids, "--kernel-cards")
+        check(out.split() == ["ens2", "ens2d1"],
+              f"and both ports go to the kernel's driver: {out!r}")
+    reserve(root, "ens2")
+    out = run(root, "--dpdk-ids", _IDS)
+    check("dev 0000:05:00.0" not in out,
+          "with one port reserved, the other does not take it from Linux")
+    out = run(root, "--dpdk-ids", _IDS, "--kernel-cards")
+    check(out.split() == ["ens2d1"], f"and only the other is attached: {out!r}")
+    card_ids(root, "0000:05:00.0", "0x15b3", "0x1003")
+    out = run(root, "--dpdk-ids", _IDS)
+    check("dev 0000:05:00.0" not in out, "the ConnectX-3's own id, the same")
+
 print("\n=== the memory given to the CGNAT sizes the pool and the heap (#454) ===")
 # The maintainer's figure, in place of the estimate from the subscriber count:
 # the pool is heap + buffers + 1, so on a box given its request the heap is

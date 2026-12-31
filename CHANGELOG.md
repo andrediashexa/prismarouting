@@ -96,6 +96,15 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A card with two ports on one PCI address no longer stops the dataplane**
+  ([#763](https://github.com/andrediashexa/hexarouting/issues/763)). A
+  ConnectX-3 is one: `startup.conf` named its address once a port, and VPP
+  exits on "duplicate configuration for PCI address", so no card on the box
+  forwarded. Its ports now stay on the kernel's driver and forward through it,
+  as a server's onboard ports do, and one reserved for management stays with
+  Linux. A ConnectX-3 with one port goes the same way: DPDK's driver for it
+  needs the kernel's, which the box takes the card from.
+
 ## 0.163.4 - A FlowSpec rate limit holds with any number of workers
 
 ### Added

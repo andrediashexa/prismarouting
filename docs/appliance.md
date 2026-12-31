@@ -1570,7 +1570,7 @@ takes and leaves, and `appliance/test_tune.py` the `--would-claim` rule.
 
 ### A card DPDK has no driver for
 
-The dataplane this product ships has DPDK drivers for 781 PCI ids, and a
+The dataplane this product ships has DPDK drivers for 778 PCI ids, and a
 server's onboard ports are often not among them: a DL360 Gen9's are a Broadcom
 BCM5719, which `tg3` drives in Linux and nothing in DPDK. The box used to take
 such a card from Linux and bind it to `vfio-pci`, where it worked for nobody
@@ -1590,6 +1590,12 @@ such a card from Linux and bind it to `vfio-pci`, where it worked for nobody
 - **The kernel's own copy of each packet is dropped** at the ingress hook, and
   GRO is off. Both are undone when the card goes back to Linux.
 - **The card the box is reached on stays with Linux.**
+- **A card with more than one port on one PCI address is treated the same**
+  ([#763](https://github.com/andrediashexa/hexarouting/issues/763)): a
+  ConnectX-3. DPDK takes an address, not a port, and VPP exits when
+  `startup.conf` names one twice. The ConnectX-3 ids (`15b3:1003`, `1004`,
+  `1007`) are also left out of the list, because their DPDK driver works only
+  through the kernel's.
 
 - **A card in the list that DPDK cannot start is treated the same**
   ([#757](https://github.com/andrediashexa/hexarouting/issues/757)).
