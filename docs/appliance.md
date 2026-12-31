@@ -1628,6 +1628,8 @@ two-port ConnectX-3:
   the initramfs, which has its own copy of that directory. So a box that gets
   such a card, or is upgraded with one, forwards through the kernel until the
   next reboot, and the tuner's report says so.
+- **The module is read where Linux has it.** DPDK's driver for a ConnectX-3
+  answers "operation not supported" with a cable in the cage.
 - **A port kept for Linux keeps the card with Linux.** DPDK takes an address.
 - **Measured there**, 1518-byte packets one way through the BPA CGNAT, 16
   queues and 19 workers: 78,777,249 sent in 25 s (38.7 Gbps), 0.114% not

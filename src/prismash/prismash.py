@@ -30055,11 +30055,12 @@ class Shell:
         # not a unit: a closure of transceiver_facts over `hot`, measured
         # through it by test/test_prismash_transceiver.py
         def linux_name(name):
+            # A card on Linux's driver left Linux as xdp-<card> (#765).
+            kernel = "xdp-" + name
+            if os.path.isdir(os.path.join(self.SYS_CLASS_NET, kernel)):
+                return kernel
             if name in hot:
-                # attached through Linux's driver, it left Linux as xdp-<card>
-                kernel = "xdp-" + name
-                return kernel if os.path.isdir(os.path.join(
-                    self.SYS_CLASS_NET, kernel)) else name
+                return name
             return name[5:] if name.startswith("host-") else None
         readings, missing = [], []
         if names:
@@ -30067,7 +30068,9 @@ class Shell:
                 hit = next((n for n in dp if n.lower() == want.lower()), None)
                 if hit is not None:
                     r = dp[hit]
-                    if r["unread"] == "not-dpdk" and linux_name(hit):
+                    # DPDK's driver for a ConnectX-3 reads no module: it
+                    # answers -95 with a cable in the cage.
+                    if r["unread"] and linux_name(hit):
                         r = self.linux_transceiver(linux_name(hit), hit)
                     readings.append(r)
                     continue
@@ -30081,9 +30084,9 @@ class Shell:
         else:
             for n in sorted(dp):
                 r = dp[n]
-                if r["unread"] == "not-dpdk":
-                    if not linux_name(n):
-                        continue        # a TAP, a loopback: no cage
+                if r["unread"] == "not-dpdk" and not linux_name(n):
+                    continue            # a TAP, a loopback: no cage
+                if r["unread"] and linux_name(n):
                     r = self.linux_transceiver(linux_name(n), n, local)
                 readings.append(r)
             seen = {r.get("device") for r in readings} | set(dp)

@@ -152,6 +152,24 @@ check(one.startswith("  enp1s0: SFP") and "enp2s0" not in one,
 check(say(sh, "show interface transceiver enp1s0") == one,
       "`transceiver <name>` is the same screen")
 check(doors == [], "a DPDK port is not asked of the host")
+# A ConnectX-3 on DPDK: its driver reads no module, and Linux has the card as
+# xdp-<card> (#765).
+import tempfile
+_net = tempfile.mkdtemp()
+os.mkdir(os.path.join(_net, "xdp-ens2"))
+sh, asked, doors = shell(linux={"xdp-ens2": ETH5.replace("eth5", "xdp-ens2")})
+sh.SYS_CLASS_NET = _net
+sh.dp.run = lambda cmd: (0, "interface ens2 unread no-module -95\n"
+                            "interface ens3 unread no-module -95\n")
+f = sh.transceiver_facts()
+check([(m["name"], m["source"]) for m in f["modules"]]
+      == [("ens2", "linux"), ("ens3", "")],
+      f"#765: read where Linux has it, and only a card Linux has: "
+      f"{[(m['name'], m['source']) for m in f['modules']]}")
+check("ens2: SFP" in say(sh, "show interface ens2 transceiver")
+      and all(d[-1] == "xdp-ens2" for d in doors),
+      f"#765: and by its name: {doors}")
+os.rmdir(os.path.join(_net, "xdp-ens2")); os.rmdir(_net)
 sh, asked, doors = shell(hot={"enp9s0": "0000:09:00.0"},
                          linux={"enp9s0": ETH5.replace("eth5", "enp9s0")})
 sh.dp.run = (lambda run: (lambda cmd: (0, "interface enp9s0 unread not-dpdk "
