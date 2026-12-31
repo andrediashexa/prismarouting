@@ -108,6 +108,7 @@ python3 test/test_prefixsets.py
 python3 test/test_prefix_sets_kept.py
 python3 test/test_schedule.py
 python3 test/test_busy_window.py
+python3 test/test_cpulink.py
 python3 test/test_cpuview.py
 python3 test/test_wgkeys.py
 python3 test/test_ipsec.py

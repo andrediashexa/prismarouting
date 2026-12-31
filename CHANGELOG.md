@@ -77,6 +77,14 @@ version has a chance of seeing it.
 
 ### Added
 
+- **How much crosses the link between two processors, over SNMP**
+  ([#771](https://github.com/andrediashexa/hexarouting/issues/771)).
+  `prProcessorLinkTable` has the bytes each processor sent the other, QPI on a
+  Xeon E5 and UPI on a Xeon Scalable. `show system cpu cores` ends with the
+  same, and the Zabbix template and the Grafana dashboard have it. A box with
+  one processor, or that does not expose the counters, has no row. The
+  Scalable's have been compared with no known load: there is no such box here.
+
 ### Fixed
 
 - **A port no longer comes back from a dataplane start with a MAC address that

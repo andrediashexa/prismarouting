@@ -286,10 +286,36 @@ U3 = sh.cpu_usage_window(dict(layout, workers=[]), 1.0, sleep=slept.append,
 check([u["cpu"] for u in U3 if u["polling"]] == [1],
       "  with no workers, the main thread polls the cards itself")
 given = sh.cpu_cores_facts({"rows": U, "said": "given"})
-check(given == {"topology": F, "usage": U, "said": "given"},
+check(given == {"topology": F, "usage": U, "said": "given", "link": []},
       "cpu_cores_facts: the API's usage, handed over, is not measured again")
 stats = iter([proc_stat(10), proc_stat(11)])
 rts = iter([runtime(10.0, active=0.4), runtime(11.0, active=0.4)])
+
+
+class Link:
+    """cpulink.Reader's shape: 1 GB from 0 to 1 between two readings."""
+    fds = [1]
+    n = 0
+    closed = False
+
+    def read(self):
+        self.n += 10**9
+        return {0: {"sent": self.n, "received": 0},
+                1: {"sent": 0, "received": self.n}}
+
+    def close(self):
+        self.closed = True
+
+
+link = Link()
+lines = sh.cpu_link_lines(sleep=lambda s: None, reader=link)
+check(len(lines) == 4 and lines[2].startswith("  0 to 1: ") and link.closed,
+      f"cpu_link_lines: each way between the processors (#771): {lines}")
+check(V.render({"link": lines})[-4:] == lines
+      and V.render({"link": []})[-1].endswith("VPP"),
+      "  and it ends the screen; a box without the link says nothing of it")
+link.fds = []
+check(sh.cpu_link_lines(reader=link) == [], "  no counters, no lines")
 sh.cpu_usage_window = lambda lay: U
 own = sh.cpu_cores_facts()
 check(own["usage"] == U and own["said"] == "usage measured over 1.0 s",

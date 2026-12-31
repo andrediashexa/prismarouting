@@ -74,5 +74,7 @@
   "in": "entrada",
   "out": "saída",
   "received": "recebidos",
-  "sent": "enviados"
+  "sent": "enviados",
+  "Between the processors (QPI/UPI)": "Entre os processadores (QPI/UPI)",
+  "What each processor sends the other for memory. High with a card on one and its worker or memory on the other. No data: one processor, or counters the box does not expose.": "O que cada processador envia ao outro por causa da memória. Alto quando a placa está em um e o worker ou a memória dela no outro. Sem dados: um processador só, ou contadores que a máquina não expõe."
 }

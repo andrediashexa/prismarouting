@@ -1226,7 +1226,29 @@ def box_state(startup=None, grub=None, sysfs=None, state_dir=None):
             "selftest": parse_state_file(_read_or_none(
                 os.path.join(state_dir, "selftest"))),
             "config": parse_state_file(_read_or_none(
-                os.path.join(state_dir, "config")))}
+                os.path.join(state_dir, "config"))),
+            "link": link_state(parse_state_file(_read_or_none(
+                os.path.join(state_dir, "cpu-link"))), time.time())}
+
+
+#: The watcher writes the link's file every 10 s: one older than this is a
+#: watcher that stopped, and a counter that stands still would read as no
+#: traffic between the processors.
+LINK_STALE = 45
+
+
+def link_state(d, now):
+    """[(processor, bytes sent, bytes received)] from the file cpulink.write()
+    leaves (#771), or [] when there is none, or an old one."""
+    if not d or now - _int(d, "at") > LINK_STALE:
+        return []
+    out = []
+    for k, v in d.items():
+        m = re.fullmatch(r"cpu(\d+)", k)
+        n = v.split()
+        if m and len(n) == 2 and all(x.isdigit() for x in n):
+            out.append((int(m.group(1)), int(n[0]), int(n[1])))
+    return sorted(out)
 
 
 def _int(d, k):
@@ -1239,11 +1261,14 @@ def box_rows(base, box, trail=None):
     """
     PRISMA-ROUTING-MIB's #524 rows under `base` for `box` (box_state()) and
     `trail` (parse_audit_verify()): prTuning (.16), prSelfTest (.17),
-    prConfig (.18), prAudit (.19). A group whose source was not read is
-    left out whole.
+    prConfig (.18), prAudit (.19), prProcessorLink (.25). A group whose
+    source was not read is left out whole.
     """
     truth = {True: 1, False: 2}
     out = []
+    for col, i in ((2, 1), (3, 2)):
+        for r in box.get("link") or []:
+            out.append((f"{base}.25.1.1.{col}.{r[0] + 1}", "counter64", r[i]))
     t = box.get("tuning")
     if t:
         out += [(f"{base}.16.1.0", "integer", TUNING_STATES[t["state"]]),
