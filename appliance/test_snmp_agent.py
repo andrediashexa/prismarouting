@@ -1254,6 +1254,18 @@ DUMP = """[0]: local0 /if/names
 [1 @ 1]: 9 packets, 900 bytes /if/tx
 """
 names, counters = agent.parse_stats_dump(DUMP)
+with tempfile.TemporaryDirectory() as _d:
+    _hc = os.path.join(_d, "hot-cards")
+    with open(_hc, "w") as f:
+        f.write("ens2 0000:05:00.0 xdp-ens2 packet\n")
+    _raw = {0: "local0", 5: "host-xdp-ens2", 6: "eno1.100"}
+    check(agent.card_names(_raw, _hc) == {0: "local0", 5: "ens2", 6: "eno1.100"}
+          and agent.card_names(_raw, _hc + "-none") == _raw,
+          "#769: a card the kernel's driver reads is named as the box shows it, and only with the list")
+    _was, agent.HOT_CARDS_FILE = agent.HOT_CARDS_FILE, _hc
+    _got = agent.parse_stats_dump("[5]: host-xdp-ens2 /if/names\n[5 @ 0]: 7 packets, 700 bytes /if/rx\n")
+    agent.HOT_CARDS_FILE = _was
+check(_got == ({5: "ens2"}, {"rx": {5: [7, 700]}}), f"#769: and so are the counters read out of a dump: {_got}")
 check(names == {0: "local0", 1: "ens19", 2: "ens19.100", 3: "tap4096"},
       f"/if/names read as {names}")
 check(counters["rx"][1] == [1332100, 2016741112],
@@ -1372,6 +1384,11 @@ check(lc[0]["in_octets"] == 1000 and lc[0]["in_ucast"] == 7
       and lc[0]["speed"] == 10 ** 9 and lc[0]["admin"] == "up"
       and lc[0]["alias"] == "management",
       f"the Linux card's record: {lc[0]}")
+os.rename(os.path.join(net, "ens18"), os.path.join(net, "xdp-ens18"))
+check(agent.linux_cards(net, skip={"ens18"}) == []
+      and [c["name"] for c in agent.linux_cards(net)] == ["xdp-ens18"],
+      "#765: the kernel's end of a card the dataplane has is not a second row")
+os.rename(os.path.join(net, "xdp-ens18"), os.path.join(net, "ens18"))
 check(agent.linux_cards(net, skip={"ens18"}) == [],
       "a card the dataplane has is not served twice")
 
@@ -1663,6 +1680,14 @@ check([r["name"] for r in agent.xcvr_readings(
           XT, "interface enp9s0 unread not-dpdk x\n", [], {"enp9s0"},
           lambda a: (0, _eth5.replace("eth5", "enp9s0")))] == ["enp9s0"],
       "#590: a hot card is read from Linux under its own name")
+_two = agent.xcvr_readings(
+    XT, "interface ens2 unread unavailable x\ninterface eno1 unread not-dpdk x\n",
+    ["xdp-ens2", "xdp-eno1"], {"eno1"},
+    lambda a: (0, _eth5.replace("eth5", a[-1])))
+check([(r["name"], bool(r["unread"])) for r in _two]
+      == [("eno1", False), ("ens2", False)],
+      f"#765: a card on Linux's driver is one port, read where Linux has it: "
+      f"{[(r['name'], r['unread']) for r in _two]}")
 mods = [XT.decode(r) for r in reads]
 idx = {"enp1s0": 1, "enp2s0": 2, "host-eth5": 3, "hu0": 4}
 rows = agent.xcvr_rows("1.3.6.1.4.1.67033.1", mods, idx, XT.mw_to_dbm)

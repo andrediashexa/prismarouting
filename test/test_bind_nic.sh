@@ -890,6 +890,49 @@ for verb in "up -d" "down -t 30"; do
 done
 
 
+echo
+echo "=== a card DPDK works through the kernel for is not taken from it (#765) ==="
+R=$(mkbox 0000:05:00.0 eth9 iommu vfio-pci); on_driver "$R" mlx4_core 0000:05:00.0
+mkdir -p "$R/sys/bus/pci/devices/0000:04:00.0"; on_driver "$R" ixgbe 0000:04:00.0
+printf 'dpdk {\n  dev 0000:05:00.0 {\n    name a,b\n  }\n}\n' > "$R/etc/vpp/startup.conf"
+printf '#!/bin/sh\necho "hot $*" >> "%s/calls"\n[ ! -e "%s/hotfails" ]\n' "$R" "$R" > "$R/hot"
+printf '#!/bin/sh\necho "modprobe $*" >> "%s/calls"\n[ ! -e "%s/nomod" ]\n' "$R" "$R" > "$R/mod"
+chmod +x "$R/hot" "$R/mod"
+runmlx() { OUT=$(PRISMA_ROOT=$R PRISMA_HOT_CARD=$R/hot PRISMA_MODPROBE=$R/mod sh "$BIN" "$@" 2>&1); RC=$?
+           printf '%s\n' "$OUT" | say_box; }
+runmlx
+[ "$RC" = 0 ] && [ ! -e "$R/sys/bus/pci/devices/0000:05:00.0/driver_override" ] \
+  && said "stays on its kernel driver" \
+  && grep -q "modprobe -a mlx4_ib ib_uverbs" "$R/calls" && grep -q "hot dpdk-names 0000:05:00.0" "$R/calls" \
+  && ok "it stays, its verbs modules are loaded and its netdevs are made ready" \
+  || bad "a Mellanox was treated as another card (rc=$RC): $OUT $(cat "$R/calls")"
+: > "$R/hotfails"; : > "$R/nomod"; runmlx
+[ "$RC" = 1 ] && said "could not be made ready" && said "did not load" \
+  && ok "and what did not work is said, with a status the boot reads" \
+  || bad "a card that was not made ready passed (rc=$RC): $OUT"
+rm -f "$R/hotfails" "$R/nomod"
+runmlx --compose-devices
+[ "$RC" = 0 ] && said "has no /dev/infiniband" && printf '%s\n' "$OUT" | grep -q "devices: \[\]" \
+  && ok "with no verbs device the container starts all the same, and it is said" \
+  || bad "compose with no /dev/infiniband (rc=$RC): $OUT"
+mkdir -p "$R/dev/infiniband"; runmlx --compose-devices
+printf '%s\n' "$OUT" | grep -q -- "- /dev/infiniband$" && ! said "not on vfio-pci" \
+  && ok "and with one, the container is handed it" || bad "no verbs node: $OUT"
+printf 'dpdk {\n  dev 0000:05:00.0 {\n  }\n  dev 0000:04:00.0 {\n  }\n}\n' > "$R/etc/vpp/startup.conf"
+runmlx
+[ -e "$R/sys/bus/pci/devices/0000:04:00.0/driver_override" ] \
+  && [ ! -e "$R/sys/bus/pci/devices/0000:05:00.0/driver_override" ] \
+  && ok "the card beside it is bound as ever" || bad "the other card was not bound: $OUT"
+rm "$R/sys/bus/pci/devices/0000:05:00.0/driver"; on_driver "$R" mlx5_core 0000:05:00.0; : > "$R/calls"; runmlx
+grep -q "modprobe -a mlx5_ib ib_uverbs" "$R/calls" \
+  && ok "and a ConnectX-4 or newer gets its own module" || bad "mlx5: $(cat "$R/calls")"
+GB=$(PRISMA_ROOT=$R PRISMA_HOT_CARD=$R/hot sh "$REPO/appliance/give-the-card-back" 2>&1); RC=$?
+[ "$RC" = 0 ] && grep -q "hot linux-names 0000:05:00.0" "$R/calls" \
+  && printf '%s\n' "$GB" | grep -q "never left mlx5_core" \
+  && ok "a dataplane that did not start gives it its Linux names back" \
+  || bad "give-back (rc=$RC): $GB"
+rm -rf "$R"
+
 # WHAT THE WIDTH READER MAY STILL FIND, and it may only go down.
 #
 # 2 rows here carry a driver name the kernel handed back, with the words of

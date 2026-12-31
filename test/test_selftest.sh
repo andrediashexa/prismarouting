@@ -2776,7 +2776,29 @@ if said '\[warn\] NOT LOADED BY DPDK, which has no driver for it: eno1' \
 else
   bad "a card DPDK has no driver for: $(printf '%s\n' "$OUTPUT" | grep -i -A3 'DPDK\|no dataplane' || echo '<nothing>')"
 fi
+# And it is on the dataplane, so it does not wait for a restart (#765).
+nicconf 'dpdk {
+  dev 0000:03:00.0
+}'
+mkdir -p "$FAKE/root/sys/devices/pci0000:00/0000:02:00.0" \
+         "$FAKE/root/sys/class/net/xdp-eno1"
+ln -sfn "../../../devices/pci0000:00/0000:02:00.0" \
+        "$FAKE/root/sys/class/net/xdp-eno1/device"
+mkdir -p "$FAKE/root/run/prisma-routing"
+echo "eno1 0000:02:00.0 xdp-eno1 kernel" > "$FAKE/root/run/prisma-routing/hot-cards"
+run
+if said 'NOT LOADED BY DPDK' && ! said_across 'xdp-eno1'; then
+  ok "a card on Linux's driver is not also said to be off the dataplane"
+else
+  bad "#765: $(printf '%s\n' "$OUTPUT" | grep -A2 'card this box has')"
+fi
+rm -rf "$FAKE/root/sys/class/net/xdp-eno1"
+nicconf 'dpdk {
+  # no card on this box has a DPDK driver. The dataplane starts
+  no-pci
+}'
 # One DPDK could not start, and a card nothing drives (#757).
+mkdir -p "$FAKE/root/run/prisma-routing"
 echo "eno1 0000:02:00.0 xdp-eno1 kernel refused" > "$FAKE/root/run/prisma-routing/hot-cards"
 mkdir -p "$FAKE/root/sys/bus/pci/devices/0000:05:00.0"
 echo 0x020000 > "$FAKE/root/sys/bus/pci/devices/0000:05:00.0/class"

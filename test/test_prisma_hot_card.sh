@@ -511,6 +511,39 @@ grep -q 'ACTION=="add|move"' "$REPO/appliance/udev/90-prisma-hot-card.rules" \
   && ok "the udev rule answers the move a renamed card ends with" \
   || bad "the rule answers add only, and systemd acts on the move"
 
+echo "=== a card with two ports that DPDK works through the kernel for (#765) ==="
+fresh; rm -rf "$R/sys/class/net/eth9"; mkdir -p "$R/sys/devices/pci0000:00/0000:05:00.0"
+for n in ens2 ens2d1; do
+  mkdir -p "$R/sys/class/net/$n"
+  ln -s ../../../devices/pci0000:00/0000:05:00.0 "$R/sys/class/net/$n/device"
+done
+printf 'dpdk {\n  dev 0000:05:00.0 {\n    name ens2,ens2d1\n  }\n}\n' > "$R/etc/vpp/startup.conf"
+: > "$S/names"; echo ens2 > "$S/alts"
+OUT=$(HC dpdk-names 0000:05:00.0); RC=$?
+[ $RC = 0 ] && [ -e "$R/sys/class/net/xdp-ens2/device" ] && [ -e "$R/sys/class/net/xdp-ens2d1/device" ] \
+  && ok "each port is renamed out of the way of its Linux end" \
+  || bad "dpdk-names (rc=$RC): $OUT $(ls "$R/sys/class/net")"
+called "^ip link property del dev xdp-ens2 altname ens2$" \
+  && called "^ip addr flush dev xdp-ens2d1$" && called "^ip link set dev xdp-ens2 up$" \
+  && called "^tc qdisc del dev xdp-ens2 clsact$" \
+  && ok "its altname, its addresses and the old drop filter go, and it is up" \
+  || bad "not made ready: $(cat "$S/calls")"
+OUT=$(HC dpdk-names 0000:05:00.0); RC=$?
+[ $RC = 0 ] && ok "asked again it changes nothing and says yes" || bad "a second run failed: $OUT"
+echo ens2 > "$S/vpp"; echo ens2d1 >> "$S/vpp"
+OUT=$(HC check-dpdk)
+[ ! -e "$R/var/lib/prisma-routing/dpdk-refused" ] \
+  && ok "the dataplane is asked for each port by its own name" \
+  || bad "a card that started was called refused: $OUT"
+OUT=$(HC linux-names 0000:05:00.0); RC=$?
+[ $RC = 0 ] && [ -e "$R/sys/class/net/ens2/device" ] && [ -e "$R/sys/class/net/ens2d1/device" ] \
+  && ok "and Linux has both back under the names the operator knows" \
+  || bad "linux-names (rc=$RC): $OUT $(ls "$R/sys/class/net")"
+rm -rf "$R/sys/class/net/ens2d1"
+OUT=$(HC dpdk-names 0000:05:00.0); RC=$?
+[ $RC = 1 ] && said "no netdev of 0000:05:00.0 has that name" \
+  && ok "a port that is not there is said, and is not a success" || bad "missing port (rc=$RC): $OUT"
+
 echo
 [ "$fail" = 0 ] && echo "ALL TESTS PASSED" || echo "$fail FAILURES"
 [ "$fail" = 0 ]

@@ -1381,6 +1381,100 @@ with tempfile.TemporaryDirectory() as root:
     check("dev 0000:02:00.1" in out and "dev 0000:04:00.0" in out,
           "and with no list the claim is what it was before there was one")
 
+print("\n=== two ports on one PCI address go to the kernel's driver (#763) ===")
+# A ConnectX-3: ens2 and ens2d1 on 0000:05:00.0. VPP exits on an address named
+# twice, and DPDK would take a reserved port along with the other. An id that
+# IS in the list, so what is held is the sharing and not the list.
+with tempfile.TemporaryDirectory() as root:
+    build(root, sockets=1, cores_per_socket=4, threads=1, nic_node=0,
+          nic_pci="0000:04:00.0", hugepages_gb=8, isolated="1-3")
+    card_ids(root, "0000:04:00.0", "0x8086", "0x10fb")
+    add_nic(root, "ens2", "0000:05:00.0")
+    add_nic(root, "ens2d1", "0000:05:00.0")
+    card_ids(root, "0000:05:00.0", "0x8086", "0x10fb")
+    for ids in (("--dpdk-ids", _IDS), ("--dpdk-ids", root + "/none")):
+        out = run(root, *ids)
+        check("dev 0000:05:00.0" not in out and "dev 0000:04:00.0" in out,
+              "the shared address is not named, and the card beside it is")
+        out = run(root, *ids, "--kernel-cards")
+        check(out.split() == ["ens2", "ens2d1"],
+              f"and both ports go to the kernel's driver: {out!r}")
+    reserve(root, "ens2")
+    out = run(root, "--dpdk-ids", _IDS)
+    check("dev 0000:05:00.0" not in out,
+          "with one port reserved, the other does not take it from Linux")
+    out = run(root, "--dpdk-ids", _IDS, "--kernel-cards")
+    check(out.split() == ["ens2d1"], f"and only the other is attached: {out!r}")
+    card_ids(root, "0000:05:00.0", "0x15b3", "0x1003")
+    out = run(root, "--dpdk-ids", _IDS)
+    check("dev 0000:05:00.0" not in out, "the ConnectX-3's own id, the same")
+
+print("\n=== a ConnectX-3 goes to DPDK whole, through its kernel driver (#765) ===")
+with tempfile.TemporaryDirectory() as root:
+    build(root, sockets=1, cores_per_socket=8, threads=1, nic_node=0,
+          nic_pci="0000:04:00.0", hugepages_gb=8, isolated="1-7", tx_queues=16)
+    card_ids(root, "0000:04:00.0", "0x8086", "0x10fb")
+    # Made in the other order than the ports, and named against it: what puts
+    # them in order is dev_port, which is how DPDK counts.
+    add_nic(root, "aport1", "0000:05:00.0", tx_queues=16)
+    add_nic(root, "bport0", "0000:05:00.0", tx_queues=16)
+    w(f"{root}/sys/class/net/aport1/dev_port", "1")
+    w(f"{root}/sys/class/net/bport0/dev_port", "0")
+    card_ids(root, "0000:05:00.0", "0x15b3", "0x1003")
+    os.makedirs(f"{root}/sys/bus/pci/drivers/mlx4_core")
+    os.symlink("../../drivers/mlx4_core",
+               f"{root}/sys/bus/pci/devices/0000:05:00.0/driver")
+    PARAM = f"{root}/sys/module/mlx4_core/parameters/log_num_mgm_entry_size"
+    w(PARAM, "-10")
+    out = run(root, "--dpdk-ids", _IDS)
+    check("dev 0000:05:00.0" not in out
+          and "after the next reboot" in out and "bport0" in out
+          and "mlx4_core.log_num_mgm_entry_size=-1" in out,
+          "on a boot without flow steering it stays with the kernel's driver, "
+          "the command line asks for it, and the report says a reboot is due")
+    check(run(root, "--dpdk-ids", _IDS, "--kernel-cards").split()
+          == ["aport1", "bport0"], "and both ports are attached that way")
+    w(PARAM, "-1")
+    out = run(root, "--dpdk-ids", _IDS)
+    check(out.count("dev 0000:05:00.0 {") == 1
+          and "    name bport0,aport1\n" in out,
+          "with it, one stanza names both ports, in the order DPDK counts them")
+    _st = out.split("dev 0000:05:00.0 {")[1].split("}")[0]
+    _st4 = out.split("dev 0000:04:00.0 {")[1].split("}")[0]
+    check("num-rx-queues 4\n" in _st and "num-rx-queues 7\n" in _st4,
+          f"seven workers give it four queues, a power of two, and the card "
+          f"beside it seven: {_st!r} {_st4!r}")
+    check(run(root, "--dpdk-ids", _IDS, "--kernel-cards").split() == [],
+          "and nothing is attached through the kernel")
+    _w = os.path.join(root, "var/lib/prisma-routing/dpdk-refused")
+    w(os.path.join(root, "usr/share/prisma-routing/VERSION"), "9.9.9 (x)")
+    w(_w, "0000:05:00.0 9.9.9")
+    check("dev 0000:05:00.0" not in run(root, "--dpdk-ids", _IDS),
+          "a card DPDK could not start stays with the kernel's driver (#757)")
+    os.unlink(_w)
+    reserve(root, "aport1")
+    out = run(root, "--dpdk-ids", _IDS)
+    check("dev 0000:05:00.0" not in out,
+          "and with one port kept for Linux, DPDK takes neither")
+    _tu = load_tune()
+    _topo = _tu.Topology(root)
+    check(_topo.nic_driver("0000:05:00.0") == "mlx4_core"
+          and _topo.nic_driver("0000:04:00.0") is None
+          and _topo.nic_driver(None) is None, "nic_driver reads the link")
+    check(_topo.nic_port("aport1") == 1 and _topo.nic_port("eth0") == 0,
+          "nic_port reads dev_port, and is 0 where there is none")
+    w(f"{root}/sys/class/net/bport0/dev_port", "x")
+    check(_topo.nic_port("bport0") == 0, "and 0 for a figure that is not one")
+    check(_topo.steered("0000:05:00.0") and _topo.steered("0000:04:00.0"),
+          "steered: an mlx4 with the option, and any other card")
+    os.unlink(PARAM)
+    check(not _topo.steered("0000:05:00.0"), "and not where it cannot be read")
+    # The netdev the binder renamed is what says the dataplane has the card.
+    _bound = _tu.dpdk_bound(root)
+    os.rename(f"{root}/sys/class/net/bport0", f"{root}/sys/class/net/xdp-bport0")
+    check(_bound == [] and _tu.dpdk_bound(root) == ["0000:05:00.0"],
+          "a card DPDK works through the kernel for counts as held")
+
 print("\n=== the memory given to the CGNAT sizes the pool and the heap (#454) ===")
 # The maintainer's figure, in place of the estimate from the subscriber count:
 # the pool is heap + buffers + 1, so on a box given its request the heap is
@@ -3613,6 +3707,18 @@ with tempfile.TemporaryDirectory() as root:
     _s, _d = tune._rb_thp(root, "never", {})
     check(_s == tune.EFFECT_REFUSED and "'always'" in _d,
           f"THP is always and the readback says {_s}: {_d}")
+    check(tune._rb_mlx4_steering(root, "-1", {})[0] == tune.EFFECT_UNREADABLE,
+          "#765: no mlx4_core loaded and its option was reported on")
+    _mp = f"{root}/sys/module/mlx4_core/parameters/log_num_mgm_entry_size"
+    w(_mp, "-1\n")
+    check(tune._rb_mlx4_steering(root, "-1", {})[0] == tune.EFFECT_TAKEN,
+          "#765: mlx4_core holds -1 and the readback disagrees")
+    w(_mp, "-10\n")
+    _s, _d = tune._rb_mlx4_steering(root, "-1", {})
+    check(_s == tune.EFFECT_REFUSED and "-10" in _d,
+          f"#765: mlx4_core holds -10 and the readback says {_s}: {_d}")
+    check(tune.MLX4_STEERING.split("=")[0] in tune.READBACK,
+          "#765: the option the tuner writes has no readback")
     # The sysctls, which are a file until /proc/sys agrees.
     _u = tune.sysctl_rules(root)
     check(len(_u) == 1 and _u[0][1] == tune.EFFECT_UNASKED,

@@ -6683,6 +6683,12 @@ check(any("bound to vfio-pci, which DPDK can use" in s for s in said)
       and any("journalctl -u vpp.service" in s for s in said),
       f"bound right: the cause is elsewhere and the journal is named: "
       f"{said!r}")
+os.makedirs(os.path.join(devs, "0000:05:00.0"))
+os.symlink(os.path.join(drvs, "mlx4_core"),
+           os.path.join(devs, "0000:05:00.0", "driver"))
+said = sh.why_named_nic_absent("dpdk { dev 0000:05:00.0 }")
+check(any("bound to mlx4_core, which DPDK can use" in s for s in said),
+      f"a Mellanox is right on its kernel driver (#765): {said!r}")
 check(sh.why_named_nic_absent("dpdk { }") == [],
       "no dev named, nothing to explain")
 ok("three states that read the same on the screen, told apart")

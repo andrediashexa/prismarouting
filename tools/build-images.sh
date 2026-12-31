@@ -67,6 +67,17 @@ CTX=$(mktemp -d)
 trap 'rm -rf "$CTX"' EXIT
 mkdir -p "$CTX/vpp_plugins" "$CTX/vpp_api" "$CTX/appliance/systemd"
 cp "$PLUGIN_SO" "$CTX/vpp_plugins/"
+# VPP's DPDK plugin with this repository's patch, over the packaged one (#765).
+sh "$REPO/tools/build-dpdk-plugin.sh" "$VPP_VERSION" "$CTX/vpp_plugins/dpdk_plugin.so"
+# The CGNAT's plugin calls into it at the offsets of ONE build (#590).
+_id=$(readelf -n "$CTX/vpp_plugins/dpdk_plugin.so" | awk '/Build ID/ {print $3}')
+if ! grep -q "BUILD_ID \"$_id\"" "$REPO/src/plugins/bpa/bpa_dpdk_syms.h"; then
+  echo "error: src/plugins/bpa/bpa_dpdk_syms.h was not read from this DPDK" >&2
+  echo "       plugin ($_id), so no transceiver" >&2
+  echo "       would be read. Run tools/dpdk-symbols.sh, build the plugin" >&2
+  echo "       again and commit the header." >&2
+  exit 1
+fi
 # The plugin's API definitions, built with it (#527): what the management
 # image's vpp_papi reads to reach the plugin at all.
 API_JSON=$REPO/.build-vpp/src/plugins/bpa/bpa.api.json

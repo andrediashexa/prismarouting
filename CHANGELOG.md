@@ -77,6 +77,19 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A Mellanox ConnectX-3 forwards through DPDK, with both its ports**
+  ([#765](https://github.com/andrediashexa/hexarouting/issues/765)). It
+  forwarded through the kernel's driver, which copies every packet. On a DL360
+  Gen9, 1518-byte packets one way through the BPA CGNAT: 38.7 Gbps sent and
+  99.87% delivered, where the kernel's path delivered 13% of a like flood. The
+  card stays on `mlx4_core`; the tuner, the binder and the container give DPDK
+  what it needs, and the image carries VPP's DPDK plugin built from its source
+  with one patch, because the packaged one drops the second port. **After the
+  upgrade such a box needs one more reboot**: the card asks for a kernel
+  command line option, and forwards through the kernel until then. A ConnectX-4
+  or newer takes the same path, and none has been run here. A card with one
+  port kept for Linux stays with Linux whole.
+
 - **The Zabbix template for Zabbix 6.0 and 7.0, and a Grafana dashboard, ready
   to import from the repository** ([#761](https://github.com/andrediashexa/hexarouting/issues/761)).
   `monitoring/` holds them, with the product's enterprise number filled in, for
@@ -95,6 +108,36 @@ version has a chance of seeing it.
   has. `monitoring/` ships in neither the medium nor the upgrade artifact.
 
 ### Fixed
+
+- **A card with two ports on one PCI address no longer stops the dataplane**
+  ([#763](https://github.com/andrediashexa/hexarouting/issues/763)). A
+  ConnectX-3 is one: `startup.conf` named its address once a port, and VPP
+  exits on "duplicate configuration for PCI address", so no card on the box
+  forwarded.
+  Such a card stays on the kernel's driver and forwards through it, as a
+  server's onboard ports do, and one port reserved for management stays with
+  Linux. A ConnectX-3 goes to DPDK when both its ports are the dataplane's (#765).
+
+- **A dataplane that restarted gets its cards on Linux's driver back**
+  ([#767](https://github.com/andrediashexa/hexarouting/issues/767)). After VPP
+  died and Docker started it again, the configuration was put back before the
+  cards were, and refused: "the dataplane does not hold this card". A DL360
+  Gen9 with every card on Linux's driver was left with no interface until
+  `prisma-routing.service` was restarted by hand. The cards go first now.
+
+- **A card read through the kernel's driver has its own name in the API's
+  counters and in SNMP** ([#769](https://github.com/andrediashexa/hexarouting/issues/769)).
+  They called it `host-xdp-ens2`, the name VPP created it with: renaming an
+  interface does not rename it in VPP's statistics. prisma-web asked for
+  `ens2` and drew an empty graph over 2 Gbps, on a DL360 Gen9. What a client
+  stored before this stays under the old name.
+
+- **A card on Linux's driver is one card on every screen**
+  ([#765](https://github.com/andrediashexa/hexarouting/issues/765)). SNMP
+  listed it twice, as `ens2` and as `xdp-ens2`, and the boot self-test warned
+  that the onboard ports of a DL360 Gen9 were not on the dataplane while they
+  forwarded. The card's optical module is read where Linux has it when DPDK
+  cannot read it.
 
 ## 0.163.4 - A FlowSpec rate limit holds with any number of workers
 

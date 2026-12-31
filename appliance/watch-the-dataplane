@@ -101,6 +101,7 @@ WAITVPP=${PRISMA_WAIT_FOR_VPP:-$ROOT/usr/lib/prisma-routing/wait-for-vpp}
 # trying and says so: a configuration the new dataplane refuses would be
 # refused again every tick otherwise.
 REAPPLY_TRIES=${PRISMA_REAPPLY_TRIES:-3}
+HOT_CARD=${PRISMA_HOT_CARD:-$ROOT/usr/lib/prisma-routing/prisma-hot-card}
 CLEAN_EXIT_RESTARTS=${PRISMA_CLEAN_EXIT_RESTARTS:-5}
 CLEAN_EXITS=${PRISMA_CLEAN_EXIT_STAMP:-$ROOT/run/prisma-routing/clean-exit-restarts}
 # The box's record of events (#588 phase 2): the dataplane given up on is
@@ -188,7 +189,18 @@ reapply_if_restarted() {
     say "the routing container started again: the configuration in effect"
     say "goes back on it (#548)."
   fi
-  if "$WAITVPP" 60 && "$PRISMASH" --reapply; then
+  _up=1
+  "$WAITVPP" 60 || _up=0
+  # THE CARDS ON THE KERNEL'S DRIVER GO FIRST (#767). The new dataplane holds
+  # none of them, and attach-kernel ran only at the boot's load, so the file
+  # was refused three times, "interface eno4: the dataplane does not hold this
+  # card", and a DL360 Gen9 was left with 0 interfaces. Every attempt, because
+  # one that failed may have been the card. A card that will not attach does
+  # not stop the rest, as at boot.
+  if [ "$_up" = 1 ] && [ "$_vpp_now" != "$(sed -n 1p "$APPLIED")" ]; then
+    "$HOT_CARD" attach-kernel || say "not every card on Linux's driver was attached."
+  fi
+  if [ "$_up" = 1 ] && "$PRISMASH" --reapply; then
     write_applied
     say "the configuration is back on the dataplane."
     return 0

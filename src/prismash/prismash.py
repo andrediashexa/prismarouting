@@ -27793,6 +27793,9 @@ class Shell:
     #: the other two are older and are recognised so a box already set up that
     #: way is not told it is wrong.
     DPDK_DRIVERS = ("vfio-pci", "uio_pci_generic", "igb_uio")
+    #: And the kernel drivers DPDK works through (#765): a Mellanox stays on
+    #: its own. The tuner has the same two, KERNEL_DRIVEN.
+    KERNEL_DRIVEN = ("mlx4_core", "mlx5_core")
 
     #: The management network the installer recorded. The tuner reads this
     #: same file to decide which card to reserve for Linux (#378), and
@@ -28068,7 +28071,7 @@ class Shell:
         if os.path.islink(link):
             driver = os.path.basename(os.path.realpath(link))
 
-        if driver in self.DPDK_DRIVERS:
+        if driver in self.DPDK_DRIVERS + self.KERNEL_DRIVEN:
             # Bound the right way, so the cause is somewhere this cannot see.
             # Said as that rather than left out: an operator who has already
             # done the binding needs to be told it is not the binding.
@@ -28181,12 +28184,16 @@ class Shell:
             if os.path.islink(link):
                 driver = os.path.basename(os.path.realpath(link))
             speed = self._sysfs(os.path.join(base, "speed"))
+            # A card DPDK works through the kernel for keeps its netdev, under
+            # the name the binder gave it (#765).
+            taken = name.startswith("xdp-") and name not in known_as \
+                and driver in self.KERNEL_DRIVEN
             out.append({
-                "name": known_as.get(name, name),
+                "name": name[4:] if taken else known_as.get(name, name),
                 "pci": addr,
                 "driver": driver,
                 "dpdk_driver": dpdk_has_driver(os.path.join(base, "device")),
-                "dpdk": driver in self.DPDK_DRIVERS,
+                "dpdk": taken or driver in self.DPDK_DRIVERS,
                 "state": (self._sysfs(os.path.join(base, "operstate"))
                           or "unknown"),
                 "mac": self._sysfs(os.path.join(base, "address")) or "-",
@@ -30048,6 +30055,10 @@ class Shell:
         # not a unit: a closure of transceiver_facts over `hot`, measured
         # through it by test/test_prismash_transceiver.py
         def linux_name(name):
+            # A card on Linux's driver left Linux as xdp-<card> (#765).
+            kernel = "xdp-" + name
+            if os.path.isdir(os.path.join(self.SYS_CLASS_NET, kernel)):
+                return kernel
             if name in hot:
                 return name
             return name[5:] if name.startswith("host-") else None
@@ -30057,7 +30068,9 @@ class Shell:
                 hit = next((n for n in dp if n.lower() == want.lower()), None)
                 if hit is not None:
                     r = dp[hit]
-                    if r["unread"] == "not-dpdk" and linux_name(hit):
+                    # DPDK's driver for a ConnectX-3 reads no module: it
+                    # answers -95 with a cable in the cage.
+                    if r["unread"] and linux_name(hit):
                         r = self.linux_transceiver(linux_name(hit), hit)
                     readings.append(r)
                     continue
@@ -30071,9 +30084,9 @@ class Shell:
         else:
             for n in sorted(dp):
                 r = dp[n]
-                if r["unread"] == "not-dpdk":
-                    if not linux_name(n):
-                        continue        # a TAP, a loopback: no cage
+                if r["unread"] == "not-dpdk" and not linux_name(n):
+                    continue            # a TAP, a loopback: no cage
+                if r["unread"] and linux_name(n):
                     r = self.linux_transceiver(linux_name(n), n, local)
                 readings.append(r)
             seen = {r.get("device") for r in readings} | set(dp)

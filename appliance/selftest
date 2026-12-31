@@ -1380,6 +1380,12 @@ elif grep -q "dev 0000:" "$STARTUP" 2>/dev/null; then
       case " $NICPCI " in
         *" $_pci "*) continue ;;
       esac
+      # A card the dataplane took through Linux's driver is on it, under the
+      # name it left behind (xdp-eno1), and no stanza names it. Measured on a
+      # DL360 Gen9: this said its four onboard ports were waiting, four rows
+      # under the warning that says how they forward.
+      awk -v n="$_ni" '$3 == n {f = 1} END {exit !f}' \
+        "$ROOT/run/prisma-routing/hot-cards" 2>/dev/null && continue
       _waiting="$_waiting $_ni"
     done
     if [ -n "$_waiting" ]; then
@@ -1450,6 +1456,9 @@ elif grep -q "dev 0000:" "$STARTUP" 2>/dev/null; then
     NICDRV=$(basename "$(readlink -f "/sys/bus/pci/devices/$NICPCI/driver" \
                          2>/dev/null)" 2>/dev/null)
     case "$NICDRV" in
+      mlx4_core|mlx5_core)
+        say "         it is on $NICDRV, which DPDK works through, so the"
+        say "         driver is not the problem. The VPP journal says why." ;;
       vfio-pci|uio_pci_generic|igb_uio)
         say "         it is bound to $NICDRV, which DPDK can use, so the"
         say "         binding is not the problem. The VPP journal says why." ;;
@@ -1464,7 +1473,7 @@ elif grep -q "dev 0000:" "$STARTUP" 2>/dev/null; then
     done
     if [ -n "${HAVEDRV:-}" ]; then
       case "$NICDRV" in
-        vfio-pci|uio_pci_generic|igb_uio) : ;;
+        vfio-pci|uio_pci_generic|igb_uio|mlx4_core|mlx5_core) : ;;
         *) say "         $HAVEDRV is loaded, and nothing has bound the device to it." ;;
       esac
     else
