@@ -272,6 +272,18 @@ fi
 env DESTDIR="$DESTDIR" PRISMA_VERSION_STAMP="$STAMP" \
     sh "$ART/appliance/install.sh" || exit $?
 
+# udev LEAVES THE ADDRESS OF THE DATAPLANE'S LINUX ENDS ALONE (#773): the
+# .link file is what says so, and the reload makes it true from the next
+# dataplane start, with no reboot.
+#
+# HERE AND NOT IN install.sh, which is the medium's too and a patch may not
+# change.
+install -D -m 0644 "$ART/appliance/udev/10-prisma-tap.link" \
+  "$DESTDIR/lib/systemd/network/10-prisma-tap.link"
+if [ -z "$DESTDIR" ]; then
+  udevadm control --reload >/dev/null 2>&1 || true
+fi
+
 # SNMP (#608): the product's subtree is ONE registration now. The release
 # before registered prTransceiver (.20) and prSensorThresholdTable (.21) on
 # lines of their own, nested under it, and net-snmp 5.9.3 sends a GET under a
