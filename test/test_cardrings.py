@@ -143,6 +143,20 @@ tune = importlib.util.module_from_spec(spec)
 loader.exec_module(tune)
 check(tune.RING_FAMILIES == C.FAMILIES,
       "the tuner's families are cardrings.FAMILIES")
+check((tune.MLX4_RX_DESC, tune.MLX4_TX_DESC)
+      == (C.MLX4["rx-ring"], C.MLX4["tx-ring"]),
+      "#29: the ConnectX-3's rings the tuner writes are the ones the VTY says")
+_cx3, _x520 = ({"vendor": 0x15b3, "device": 0x1003},
+               {"vendor": 0x8086, "device": 0x10fb})
+check(C.unset("rx-ring", [_cx3]).startswith("the box's 4096")
+      and C.unset("tx-ring", [_cx3, _cx3]).startswith("the box's 2048"),
+      "#29: a ring nobody set on a ConnectX-3 is the box's figure")
+check({C.unset("rx-ring", c) for c in (
+          [], [_cx3, _x520], [_x520], [{"vendor": None, "device": None}])}
+      == {"the driver's 1024"},
+      "#29: and the driver's on any other, on both kinds together, on none")
+check(len("  RX ring              " + C.unset("rx-ring", [_cx3])) <= 79,
+      "#29: in 79 columns")
 check(tune.RING_IDS == C.IDS,
       "and its PCI IDs are cardrings.IDS: edit one, edit the other")
 for fam, lim in C.FAMILIES.items():

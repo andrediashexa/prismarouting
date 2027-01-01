@@ -98,7 +98,7 @@ def hugepages_reserved_for(root, kb=1048576, node=None):
     """Pages of size `kb` actually reserved RIGHT NOW.
 
     `node` asks the pool of ONE NUMA node rather than the box's total, and
-    the node's is the number that decides whether VPP starts. A boot-time
+    the node's is the number that decides whether VPP starts. A plain
     `hugepages=N` is spread across the nodes by the kernel, VPP allocates
     its heap on the node its main thread runs on, and this file pins that
     thread to the node the card is on. So on a two-socket box the total can
@@ -155,6 +155,38 @@ def hugepage_choice(root, node=None):
             per_gb = 1048576 // kb
             return kb, hugepages_reserved_for(root, kb, node) // per_gb
     return HUGEPAGE_KB[0], 0
+
+
+#: Linux takes `hugepages=<node>:<count>` from 5.16 on. An older kernel reads
+#: nothing it understands there and reserves no page.
+NODE_PAGES_SINCE = (5, 16)
+
+
+def takes_pages_by_node(root):
+    """Does the kernel running now take `hugepages=<node>:<count>`? A release
+    that cannot be read is answered no: the plain count is what every kernel
+    takes (#775)."""
+    m = re.match(r"(\d+)\.(\d+)",
+                 read(os.path.join(root, "proc/sys/kernel/osrelease"), "") or "")
+    return bool(m) and (int(m.group(1)), int(m.group(2))) >= NODE_PAGES_SINCE
+
+
+def parse_page_request(value):
+    """(node or None, pages) of a `hugepages=` value: `14` or `0:14`. None for
+    any other shape, a list of several nodes included: this tuner asks for
+    one."""
+    m = re.fullmatch(r"(?:(\d+):)?(\d+)", value or "")
+    if not m:
+        return None
+    return (int(m.group(1)) if m.group(1) else None), int(m.group(2))
+
+
+def node_ram_gb(root, node):
+    """The RAM of one NUMA node in whole GB, or None when it does not say."""
+    txt = read(os.path.join(root, "sys/devices/system/node", f"node{node}",
+                            "meminfo"), "")
+    m = re.search(r"MemTotal:\s+(\d+) kB", txt or "")
+    return int(m.group(1)) // 1048576 if m else None
 
 
 def total_ram_gb(root):
@@ -243,6 +275,14 @@ KERNEL_DRIVEN = ("mlx4_core", "mlx5_core")
 #: it no DPDK port starts, "cannot attach flow rules (code 95)", and mlx4_core
 #: is loaded from the initramfs, before any file in /etc/modprobe.d is seen.
 MLX4_STEERING = "mlx4_core.log_num_mgm_entry_size=-1"
+#: What a ConnectX-3 alone in a box is given (#29): this many workers, one
+#: transmit queue a port that they share, and these rings. The card loses
+#: packets by the QUEUES it serves, of both kinds. Measured on a DL360 Gen9 at
+#: 30 Gbps of an ISP's evening, ten minutes, no flow control: 19 workers with
+#: 8 receive queues lost 0.357% of the downloads, 8 and 8 lost 0.190%, and
+#: this lost 0.090% to 0.164% in five runs. Four workers took 8 million small packets a
+#: second and lost none; two ended at 7.1.
+MLX4_WORKERS, MLX4_TX_QUEUES, MLX4_RX_DESC, MLX4_TX_DESC = 4, 1, 4096, 2048
 
 
 def dpdk_bound(root="/"):
@@ -1447,6 +1487,28 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
     if max_workers:
         worker_cores = worker_cores[:max_workers]
 
+    # A CONNECTX-3 ALONE GETS FOUR WORKERS (#29): see MLX4_WORKERS for what
+    # was measured. And with one queue a worker the card can deliver each
+    # packet to the worker that owns its subscriber: see bpa_rsskey.h. A box
+    # with fewer workers keeps them all - a third core is worth more than the
+    # alignment - and is aligned when their number is a power of two. An
+    # operator who sets the number of workers is obeyed.
+    _pci_cards = [c for c in claimed_cards if c["pci"]]
+    only_mlx4 = bool(_pci_cards) and all(c["driver"] == "mlx4_core"
+                                         for c in _pci_cards)
+    if only_mlx4 and not max_workers and not cgnat_workers \
+            and len(worker_cores) > MLX4_WORKERS:
+        cpu_notes.append(f"{MLX4_WORKERS} workers of the {len(worker_cores)} "
+                         f"there is room for: a ConnectX-3 loses less with "
+                         f"fewer queues; 'workers' in the VTY sets another "
+                         f"number")
+        worker_cores = worker_cores[:MLX4_WORKERS]
+    # Its rings and its one transmit queue, where nothing was asked for and
+    # the workers are as few as what was measured.
+    mlx4_few = only_mlx4 and 1 < len(worker_cores) <= MLX4_WORKERS
+    if mlx4_few:
+        rx_desc, tx_desc = rx_desc or MLX4_RX_DESC, tx_desc or MLX4_TX_DESC
+
     workers = [lead for lead, _ in worker_cores]
 
     # RX AND CGNAT WORKERS (#466): the last `cgnat_workers` of them own
@@ -1513,6 +1575,16 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
     else:
         for_os = None
         cap_gb = want_gb          # unknown RAM: do not silently shrink
+    # AND BY THE RAM OF THE PROCESSOR THE PAGES COME FROM (#775): on a box
+    # with several, all of them are asked of the one the dataplane runs on,
+    # and that one has its share of the RAM and not all of it. A gigabyte or
+    # two of it stay with the kernel, which is never all on one node.
+    pages_node = (node if len(topo.nodes) > 1
+                  and takes_pages_by_node(topo.root) else None)
+    node_gb = (node_ram_gb(topo.root, node) if pages_node is not None
+               else None)
+    if node_gb:
+        cap_gb = min(cap_gb, max(0, node_gb - 2))
     hugepages_gb = min(want_gb, cap_gb)
 
     # Below two pages there is no room for buffers and a heap both. Asking for
@@ -1625,6 +1697,9 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
         "hugepage_kb": hugepage_kb,
         "hugepage_name": "1G" if hugepage_kb == 1048576 else "2M",
         "hugepage_count": p_gb_to_pages(hugepages_gb, hugepage_kb),
+        # The node the pages are asked of, or None for a plain count (#775).
+        "hugepage_node": pages_node,
+        "node_ram_gb": node_gb,
         "isolated_active": isolated_active,
         "node": node,
         # How many NUMA nodes this box has. Carried only so the report can
@@ -1638,6 +1713,9 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
         # then runs on the control plane's first core, as it always did.
         "main_cpus": main_cpus,
         "cpu_notes": cpu_notes,
+        "tx_queues": MLX4_TX_QUEUES if mlx4_few else None,
+        "rss_align": (only_mlx4 and not cgnat_wids
+                      and len(workers) in (2, 4, 8)),
         "ring_notes": ring_notes,
         # The memory by role (#466): what the control plane keeps, and the
         # packet buffers when the operator set them; None is the computed
@@ -1755,12 +1833,20 @@ def render_grub(p):
     latency = (" " + LOW_LATENCY_CMDLINE) if p["low_latency"] else ""
     if p.get("mlx4"):
         latency += " " + MLX4_STEERING
+    # OF ONE NODE, where the box has several (#775). The kernel splits a plain
+    # count evenly, and the dataplane takes its heap from its own node only.
+    # Measured on a DL360 Gen9 with two processors, 6.1.195, `memory 8` given
+    # to the CGNAT: `hugepages=14` left 7 and 7, and a heap of 1 GB;
+    # `hugepages=0:14` left 14 and 0, and a heap of 8 GB.
+    pages = (f"{p['hugepage_node']}:{p['hugepage_count']}"
+             if p.get("hugepage_node") is not None
+             else f"{p['hugepage_count']}")
     return (
         "# Generated by prisma-routing-tune. Do not edit by hand.\n"
         'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT '
         f"isolcpus={iso} nohz_full={iso} rcu_nocbs={iso} "
         f"default_hugepagesz={p['hugepage_name']} "
-        f"hugepagesz={p['hugepage_name']} hugepages={p['hugepage_count']} "
+        f"hugepagesz={p['hugepage_name']} hugepages={pages} "
         f'intel_iommu=on iommu=pt{latency}"\n'
         # os-prober scans every block device looking for other systems. On
         # an appliance there is nothing to find, and the scan can take
@@ -2205,12 +2291,16 @@ def render_vpp(p):
     def _queues(card):
         have_q = card["tx_queues"]
         return min(want_q, have_q) if have_q else want_q
-    # RX queues, and a power of two on a ConnectX-3 (#765): DPDK's mlx4 spreads
-    # the traffic over no other number.
+    # RX queues, and on a ConnectX-3 a power of two (#765) - DPDK's mlx4 spreads
+    # the traffic over no other number - and at most 8 (#774): with 16 on each
+    # port the card dropped 50% of 2 Mpps of downloads before VPP saw them, and
+    # 0.03% with 8.
     # not a unit: a closure inside render_vpp, measured on the stanza it writes
     def _rx_queues(card):
         n = min(_queues(card), want_rx)
-        return 1 << (n.bit_length() - 1) if card["driver"] == "mlx4_core" else n
+        if card["driver"] == "mlx4_core":
+            return min(8, 1 << (n.bit_length() - 1))
+        return n
     devs = [c for c in p["cards"] if c["pci"]]
     # ONE STANZA AN ADDRESS (#765), naming its ports in the order DPDK counts
     # them: VPP exits on an address given twice.
@@ -2284,7 +2374,7 @@ def render_vpp(p):
             f"  dev {c['pci']} {{\n"
             f"    name {','.join(ports[c['pci']])}\n"
             f"    num-rx-queues {_rx_queues(c)}\n"
-            f"    num-tx-queues {_queues(c)}\n"
+            f"    num-tx-queues {p.get('tx_queues') or _queues(c)}\n"
             # THE RX RING (#714): written only when the operator set it, so a
             # box that did not is byte-identical to what it was. Measured on
             # the first production box at 1024 descriptors: 0.09% of the
@@ -2416,6 +2506,7 @@ def render_vpp(p):
         + ("\n" + statseg if statseg else "")
         + (f"\nbpa {{\n  cgnat-workers {fmt_list(p['cgnat_wids'])}\n}}\n"
            if p.get("cgnat_wids") else "")
+        + ("\nbpa {\n  rss-align on\n}\n" if p.get("rss_align") else "")
     )
 
 
@@ -2589,7 +2680,7 @@ def render_report(p, vpp_base):
           f"{p['hugepages_reserved']} reserved right now")
     if p.get("nodes", 1) > 1:
         # WHICH NODE the count came from, and only on a box that has more
-        # than one. The kernel spreads a boot-time `hugepages=N` across the
+        # than one. The kernel spreads a plain `hugepages=N` across the
         # nodes and VPP's heap comes from the node its main thread sits on,
         # so on a two-socket box the box-wide total is roughly twice what the
         # dataplane can reach - and that total is what this line used to
@@ -2609,7 +2700,9 @@ def render_report(p, vpp_base):
                 else f"{p['subscribers']} subscribers")
         out.append(f"# WARNING: {p['hugepages_wanted']} GB of hugepages were needed "
               f"for {_for}, but this machine has "
-              f"{p['total_gb']} GB of RAM.")
+              f"{p['total_gb']} GB of RAM"
+              + (f", {p['node_ram_gb']} of them on node {p['node']}."
+                 if p.get("node_ram_gb") else "."))
         if p["hugepages_gb"] == 0:
             # NOT "runs but does not perform", which is what this said. The
             # conservative profile disables the DPDK plugin, so the
@@ -3008,18 +3101,21 @@ def _rb_hugepages(root, want, booted):
     """
     size = booted.get("hugepagesz") or booted.get("default_hugepagesz") or "1G"
     kb = _hugepage_kb(size)
-    if not want.isdigit():
+    asked = parse_page_request(want)
+    if asked is None:
         return EFFECT_UNREADABLE, f"'{want}' is not a page count this reads"
+    node, count = asked
     if kb is None or not hugepage_supported(root, kb):
         return EFFECT_REFUSED, (
-            f"{want} page(s) of {size} were asked for and this kernel has no "
+            f"{count} page(s) of {size} were asked for and this kernel has no "
             f"{size} pool to put them in")
-    have = hugepages_reserved_for(root, kb)
-    if have >= int(want):
-        return EFFECT_TAKEN, f"{have} page(s) of {size} reserved"
+    have = hugepages_reserved_for(root, kb, node)
+    where = f" on node {node}" if node is not None else ""
+    if have >= count:
+        return EFFECT_TAKEN, f"{have} page(s) of {size} reserved{where}"
     return EFFECT_REFUSED, (
-        f"{want} page(s) of {size} were asked for and the kernel reserved "
-        f"{have}: without them the dataplane stays on the first-boot profile")
+        f"{count} page(s) of {size} were asked for{where} and the kernel "
+        f"reserved {have}: without them the dataplane stays on the first-boot profile")
 
 
 def _rb_intel_iommu(root, want, booted):

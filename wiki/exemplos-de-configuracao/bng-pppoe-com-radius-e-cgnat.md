@@ -1,20 +1,61 @@
 # BNG PPPoE com RADIUS e CGNAT
 
-O Prisma Routing no lugar do concentrador PPPoE: o assinante disca na VLAN 100, é autenticado no seu RADIUS, recebe o plano de banda e sai pela internet traduzido pelo CGNAT.
+Este exemplo põe o Prisma Routing no lugar do concentrador PPPoE. O assinante disca na VLAN 100, é autenticado no seu RADIUS, recebe o plano de banda e sai para a internet traduzido pelo CGNAT.
 
-## O que você vai montar
+
+:::info
+**Em poucas palavras:** a caixa vira **BNG** (o equipamento que termina as conexões dos assinantes). Ela pergunta ao RADIUS se cada usuário vale, entrega um endereço interno e aplica o plano; o CGNAT traduz esse endereço na saída.
+
+:::
+
+# O cenário
+
+* **PPPoE** é a "discagem" do CPE: ele abre uma sessão com usuário e senha.
+* **RADIUS** é o servidor que guarda usuários, senhas e planos; ele também recebe o **Accounting** (o registro de início e fim de cada sessão).
+
+Observe que a porta de acesso não tem endereço IP: cada sessão PPPoE vira uma interface própria e entra no CGNAT sozinha.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "primaryColor": "#FFFFFF", "primaryBorderColor": "#B9C8BE", "primaryTextColor": "#14211A", "lineColor": "#6F8277", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F8F6", "clusterBorder": "#D5E0D8", "actorBkg": "#FFFFFF", "actorBorder": "#B9C8BE", "noteBkgColor": "#FFF6DF", "noteBorderColor": "#E5B84A", "signalColor": "#4F6157", "signalTextColor": "#14211A", "sequenceNumberColor": "#FFFFFF"}, "flowchart": {"curve": "basis", "padding": 14, "nodeSpacing": 36, "rankSpacing": 70}}}%%
 flowchart LR
-    C["CPE do assinante<br/>disca PPPoE"] -->|"enp1s0.100 · acesso<br/>VLAN 100"| B["Prisma Routing<br/>BNG + CGNAT<br/>pool 203.0.113.0/28"]
-    B -->|"enp2s0 · outside<br/>198.51.100.2/30"| U["Upstream<br/>198.51.100.1"]
-    B -.->|"Access-Request<br/>Accounting"| R[("RADIUS<br/>192.0.2.10 e .11")]
-    U --> I["Internet"]
+    subgraph rede["Sua rede de acesso"]
+        C["CPE do assinante<br/><small>disca PPPoE na VLAN 100</small>"]
+    end
+    P(["<b>Prisma</b><br/><small>BNG + CGNAT<br/>pool 203.0.113.0/28</small>"])
+    R[("RADIUS<br/><small>192.0.2.10 e .11</small>")]
+    subgraph inet["Internet"]
+        U["Upstream<br/><small>198.51.100.1</small>"]
+    end
+    C -- "sessão PPPoE (enp1s0.100)" --> P
+    P -. "Access-Request e Accounting" .-> R
+    P -- "tráfego traduzido (enp2s0)" --> U
+    classDef prisma fill:#2FB52F,stroke:#1E8F1E,color:#FFFFFF
+    classDef ext fill:#FFF6DF,stroke:#E5B84A,color:#3A2A05
+    class P prisma
+    class R ext
 ```
 
-A porta de acesso não leva endereço IP nem `cgnat inside`: cada sessão PPPoE vira uma interface e é ligada ao CGNAT sozinha, pelo pool cujo `prefix-inside` contém o endereço que ela recebeu.
+E esta é a conversa de uma discagem, do pedido à navegação:
 
-## A configuração completa
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "primaryColor": "#FFFFFF", "primaryBorderColor": "#B9C8BE", "primaryTextColor": "#14211A", "lineColor": "#6F8277", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F8F6", "clusterBorder": "#D5E0D8", "actorBkg": "#FFFFFF", "actorBorder": "#B9C8BE", "noteBkgColor": "#FFF6DF", "noteBorderColor": "#E5B84A", "signalColor": "#4F6157", "signalTextColor": "#14211A", "sequenceNumberColor": "#FFFFFF"}, "flowchart": {"curve": "basis", "padding": 14, "nodeSpacing": 36, "rankSpacing": 70}}}%%
+sequenceDiagram
+    autonumber
+    participant A as CPE do assinante
+    participant P as Prisma
+    participant R as RADIUS
+    A->>P: Quero conectar (PPPoE)
+    P->>R: Este usuário e senha valem?
+    R-->>P: Sim, e use este plano (e talvez este endereço)
+    P-->>A: Conectado, este é seu endereço interno
+    P->>R: Accounting-Start: a sessão começou
+    A->>P: Navega na internet
+    Note over P: O CGNAT traduz pelo pool que contém o endereço da sessão
+```
+
+A sessão é ligada ao pool cujo `prefix-inside` contém o endereço que ela recebeu.
+
+# A configuração completa
 
 ```
 interface enp1s0
@@ -68,15 +109,26 @@ router static
 
 O pool público ainda precisa chegar à internet: anuncie `203.0.113.0/28` em BGP como no [exemplo determinístico](/s/wiki/doc/cgnat-deterministico-com-um-upstream-em-bgp-RmNBNKJmXq), ou peça ao upstream uma rota estática para ele.
 
-## O que trocar para o seu caso
+# O que cada bloco faz
+
+| Bloco | O que faz |
+|-------|-----------|
+| `interface enp1s0` e `enp1s0.100` | A placa virada para a OLT e a subinterface da VLAN 100. Sem endereço IP e sem `cgnat inside` |
+| `interface enp2s0` | O lado de fora, para o upstream (`cgnat outside`) |
+| `nat` > `cgnat` > `pool assinantes-pppoe` | O pool determinístico que traduz os endereços entregues às sessões |
+| `aaa` > `radius` | Os dois servidores RADIUS com o segredo e a ordem (`priority`); `mode failover` usa o segundo só se o primeiro falhar; `nas-identifier` é o nome com que a caixa se apresenta |
+| `pppoe` | Onde ouvir (`interface enp1s0.100`), o gateway das sessões, a faixa de endereços, os DNS, o MSS e o plano padrão (`rate-limit default 20M/10M`) |
+| `router static` | A saída pelo upstream e a rota `blackhole` do pool, que dá algo para anunciar |
+
+# O que trocar para o seu caso
 
 | No exemplo | Troque por | Cuidado |
 |------------|------------|---------|
-| `enp1s0`, `vlan 100` | a placa virada para a OLT e a tag que os CPEs mandam | todas as interfaces de acesso ficam na **mesma** placa; sem tag, use a própria `enp1s0` em `pppoe` |
-| `100.64.0.1` e a faixa `address-pool` | um endereço da caixa e a faixa para quem o RADIUS não manda `Framed-IP-Address` | tudo isso tem de estar dentro de um `prefix-inside`, ou o `commit` recusa |
-| `192.0.2.10`, `.11` e o segredo | os seus servidores RADIUS e o segredo de verdade | a caixa tem de estar cadastrada no RADIUS como cliente (NAS) com o mesmo segredo |
-| `20M/10M`  | o plano de quem o RADIUS não manda plano | o plano de cada um vem do RADIUS, em `Prisma-Rate-Limit-Down` e `-Up`, em kbit/s |
-| `dns`      | os seus resolvedores | até dois |
+| `enp1s0`, `vlan 100` | A placa virada para a OLT e a tag que os CPEs mandam | Todas as interfaces de acesso ficam na **mesma** placa; sem tag, use a própria `enp1s0` em `pppoe` |
+| `100.64.0.1` e a faixa `address-pool` | Um endereço da caixa e a faixa para quem o RADIUS não manda `Framed-IP-Address` | Tudo isso tem de estar dentro de um `prefix-inside`, ou o `commit` recusa |
+| `192.0.2.10`, `.11` e o segredo | Os seus servidores RADIUS e o segredo de verdade | A caixa tem de estar cadastrada no RADIUS como cliente (NAS) com o mesmo segredo |
+| `20M/10M`  | O plano de quem o RADIUS não manda plano | O plano de cada um vem do RADIUS, em `Prisma-Rate-Limit-Down` e `-Up`, em kbit/s |
+| `dns`      | Os seus resolvedores | Até dois |
 
 
 :::warning
@@ -90,14 +142,14 @@ O pool público ainda precisa chegar à internet: anuncie `203.0.113.0/28` em BG
 
 :::
 
-## Como aplicar
+# Como aplicar
 
 
-1. `configure` e cole o bloco inteiro. Só uma conta `prisma-admin` (ou `root`) altera `pppoe` e `aaa`.
-2. `commit check` diz o que o `commit` recusaria, antes de aplicar qualquer coisa; depois `commit`.
-3. `save` grava em disco.
+1. Entre em `configure` e cole o bloco inteiro. Só uma conta `prisma-admin` (ou `root`) altera `pppoe` e `aaa`.
+2. Rode `commit check`: ele diz o que o `commit` recusaria, antes de aplicar qualquer coisa. Depois rode `commit`.
+3. Rode `save` para gravar em disco.
 
-# Como conferir
+# Como saber se deu certo
 
 ```
 prisma> show pppoe summary

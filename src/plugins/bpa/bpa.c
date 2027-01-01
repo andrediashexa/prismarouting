@@ -14,6 +14,7 @@
 #include "bpa_stats.h"
 #include "bpa_radius.h"
 #include "bpa_mss.h"
+#include "bpa_rss.h"
 
 bpa_main_t bpa_main;
 
@@ -1122,6 +1123,7 @@ bpa_interface_feature_enable_disable (u32 sw_if_index, int is_inside,
 
   if (enable)
     bpa_rx_align (sw_if_index);
+  bpa_rss_interface_update (sw_if_index, is_inside, enable);
 
   /* The set of interfaces the CGNAT runs on has just changed, and that set is
    * what "tcp-mss auto" is the minimum over. Left alone, the clamp keeps
@@ -1828,6 +1830,8 @@ bpa_pool_add (bpa_pool_t *cfg, u32 *pool_index)
     bpa_stats_pool_add (p - bm->pools, p->name);
   }
   bpa_outside_window_update ();
+  bpa_sessions_reserve (p->is_nat64);
+  bpa_rss_refresh ();
 
   /*
    * One allocator per worker, in both modes that have blocks to hand out.
@@ -2241,6 +2245,7 @@ bpa_pool_del (u8 *name)
   /* After every slice: a slice being freed still holds a pointer into it. */
   bpa_dyn_share_free (p);
   pool_put (bm->pools, p);
+  bpa_rss_refresh ();
   bpa_outside_window_update ();
   vlib_worker_thread_barrier_release (vm);
   /* The last NAT64 pool gone: the inside interfaces drop their IPv6 half. */
@@ -2753,6 +2758,8 @@ bpa_config (vlib_main_t *vm, unformat_input_t *input)
     {
       if (unformat (input, "cgnat-workers %U", unformat_bitmap_list, &bitmap))
 	;
+      else if (unformat (input, "rss-align on"))
+	bpa_rss_on = 1;
       /* For lab/mgmt-vrf.sh's `unrepaired` run only (#594): an IPv6 table
        * move as VPP 26.06 makes it, without bpa_ip6_bind.c. */
       else if (unformat (input, "ip6-mcast-follow off"))

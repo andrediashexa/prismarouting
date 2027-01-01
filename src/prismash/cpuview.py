@@ -175,4 +175,4 @@ def render(facts):
                    f"{_dash(r['core']):>4} {_dash(r['numa_node']):>4}  "
                    f"{sib:<10} {_plane(r):<13} {busy[0]:>6} {busy[1]:>6}"
                    f"  {vpp}".rstrip())
-    return out
+    return out + list(facts.get("link") or [])

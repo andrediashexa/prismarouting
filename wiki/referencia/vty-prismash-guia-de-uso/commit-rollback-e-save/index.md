@@ -1,88 +1,70 @@
 # commit, rollback e save
 
-O modelo é o do Juniper: você edita uma **configuração candidata**, revisa, e só então aplica. Nada do que você digita chega ao equipamento antes do `commit`.
-
-```mermaid
-flowchart LR
-    E["editar"] --> C["candidata"]
-    C -->|"show configuration compare"| C
-    C -->|"commit check"| C
-    C -->|commit| R["em vigor<br/><i>vale agora</i>"]
-    R -->|save| D["em disco<br/><i>sobrevive ao boot</i>"]
-    R -->|"rollback N"| C
-    R -.->|"commit confirmed:<br/>sem confirmação, volta sozinho"| C
-```
-
-O `commit` tem duas páginas próprias:
-
-| Página | O que traz |
-|--------|------------|
-| [commit e suas variantes](/s/wiki/doc/commit-e-suas-variantes-U227wMdBkM) | as formas do `commit` e o que cada uma faz |
-| [O que o commit recusa, e o que fazer](/s/wiki/doc/o-que-o-commit-recusa-e-o-que-fazer-TphElCCkRE) | as recusas e a saída para cada uma |
-
-## `rollback`
-
-```
-rollback <0-19>
-```
-
-Carrega uma revisão commitada na candidata. **Ela não é aplicada** — vira a sua candidata, que você revisa e aplica com `commit`, como qualquer outra edição.
-
-| Comando | O que faz |
-|---------|-----------|
-| `rollback 0`, ou `rollback` sem número | descarta o que você editou e volta a candidata ao que está em vigor agora (`candidate reset to the running configuration`) |
-| `rollback 1` | a revisão do commit anterior ao último — é a volta de um commit que deu errado |
-| `rollback <2-19>` | revisões mais antigas, uma por commit |
-| `show rollback` | as revisões guardadas: número, data e hora do commit em UTC, quantos commits atrás, e o `comment` quando houve um |
-
-Depois de carregar uma revisão a caixa responde `load complete (revision <n>)` e sugere o próximo passo: `show configuration compare` para revisar, `commit` para aplicar. Um número que não tem revisão é recusado com `revision <n> does not exist`.
-
-São mantidas as **20 revisões** mais recentes, em `/etc/prisma-routing/rollback/`; cada `commit` que aplica alguma coisa grava uma e empurra as outras uma posição para trás.
-
-Funciona no modo operacional — e ali ele já **entra no modo de configuração**, com a revisão como candidata — e em qualquer nível do modo de configuração, menos dentro de um pool, de uma conta (`user`) ou de um usuário SNMP (`snmp-user`): nesses três, dê `exit` antes.
-
-## `save` — o segundo passo que as pessoas esquecem
-
-`commit` faz a configuração passar a valer. `save` grava em `/etc/prisma-routing/prisma-routing.conf` para que ela sobreviva ao reboot, e responde `configuration saved to /etc/prisma-routing/prisma-routing.conf`.
-
-`save` grava a configuração **em vigor**, não a candidata, e vale no prompt `prisma>` **e em qualquer nível do modo de configuração**: não é preciso sair do bloco em que você está. O `?` e o TAB o oferecem em todo nível, junto com `commit` e `rollback`, e `save ?` responde `<Enter>`.
-
-Se a candidata tem mudanças que ainda não foram commitadas, o `save` **avisa e grava só o que está em vigor**, sem elas: `the candidate holds changes that are not committed: what is saved is what is in effect, without them; 'commit' first to include them`. Ele não recusa, para não deixar de gravar o que já vale, e não grava a candidata, para não salvar por engano algo que ainda não está valendo. Dentro de um pool, de uma conta ou de um usuário SNMP o `rollback` não é oferecido, porque ele troca a candidata que o bloco está editando.
-
-**São coisas diferentes e nenhuma implica a outra.** Uma configuração commitada e não salva desaparece no próximo boot. Uma configuração salva mas com a candidata ainda modificada não é o que está valendo.
-
-A separação é proposital: *"passe a valer agora"* e *"continue valendo depois de reiniciar"* são duas decisões, e o `commit confirmed` só faz sentido se a segunda não for automática.
+Esta página explica como uma mudança passa a valer na caixa: você edita um rascunho, confere, aplica e grava. É para todo mundo que configura pela VTY.
 
 
-:::warning
-`save` dentro de uma janela de `commit confirmed` grava no disco uma mudança que ainda não foi confirmada. O desfazer devolve o que está **valendo** e não reescreve o arquivo — então a caixa desfaria agora e traria a mudança de volta no próximo boot. Por isso o `save` avisa:
-
-```
-warning: what you just saved has NOT been confirmed
-    this box rolls the running configuration back at 2026-02-11T14:32:07Z, and
-    does not touch the file you just wrote - so a reboot after that would bring
-    the unconfirmed change back. Type 'commit' to confirm, then 'save' again
-```
-
-Confirme primeiro, salve depois.
+:::info
+**Em poucas palavras:** nada do que você digita chega ao equipamento antes do `commit`. `commit` faz valer agora; `save` faz continuar valendo depois do reboot. São dois passos, e esquecer o segundo é o erro mais comum.
 
 :::
 
-## Inspecionando antes de aplicar
+# O modelo: candidata, em vigor e salvo
+
+O modelo é o do Juniper. Você edita uma **configuração candidata** (um rascunho), revisa, e só então aplica.
+
+Observe no desenho que o `commit` e o `save` são setas diferentes: uma muda o que vale agora, a outra o que está no disco.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "primaryColor": "#FFFFFF", "primaryBorderColor": "#B9C8BE", "primaryTextColor": "#14211A", "lineColor": "#6F8277", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F8F6", "clusterBorder": "#D5E0D8", "actorBkg": "#FFFFFF", "actorBorder": "#B9C8BE", "noteBkgColor": "#FFF6DF", "noteBorderColor": "#E5B84A", "signalColor": "#4F6157", "signalTextColor": "#14211A", "sequenceNumberColor": "#FFFFFF"}, "flowchart": {"curve": "basis", "padding": 14, "nodeSpacing": 36, "rankSpacing": 70}}}%%
+flowchart LR
+    E["Você digita<br/><small>no modo configure</small>"]
+    C["Candidata<br/><small>rascunho, ainda não vale</small>"]
+    R(["<b>Em vigor</b><br/><small>o que a caixa faz agora</small>"])
+    D[("Arquivo salvo<br/><small>prisma-routing.conf</small>")]
+    V["Configuração anterior<br/><small>volta a valer</small>"]
+    E -- "cada linha entra<br/>no rascunho" --> C
+    C -- "commit:<br/>passa a valer" --> R
+    R -- "save:<br/>grava no disco" --> D
+    R -- "rollback N: uma revisão<br/>volta a ser rascunho" --> C
+    R -. "commit confirmed<br/>sem confirmação" .-> V
+    classDef prisma fill:#2FB52F,stroke:#1E8F1E,color:#FFFFFF
+    class R prisma
+```
+
+# Exemplo completo
+
+O fim do exemplo de [Pool: remover um ajuste e o exemplo completo](/s/wiki/doc/pool-remover-um-ajuste-e-o-exemplo-completo-IOvTBrSpZc), depois de digitadas as linhas do pool dentro de `configure`:
 
 ```
-show configuration            a candidata inteira
-show configuration compare    só o que muda em relação ao que está valendo
-commit check                  valida sem tocar no equipamento
+ show configuration compare
+ commit check
+ commit comment "pool residencial inicial"
+ exit
+save
 ```
 
-`show configuration compare` responde `no differences` quando a candidata é igual ao que está valendo — é o jeito de saber, antes de sair, se há alguma coisa por aplicar.
 
-Quem seria re-mapeado sai do `commit check` e, com os mesmos números, da recusa do `commit` comum que pede `commit remap`.
+1. Até aqui, as linhas digitadas mudaram só a candidata. Nada mudou na caixa ainda.
+2. `show configuration compare` mostra só o que vai mudar em relação ao que está valendo.
+3. `commit check` valida sem tocar no equipamento.
+4. `commit comment` aplica — a mudança passa a valer — e deixa uma nota na revisão.
+5. `exit` volta ao modo operacional.
+6. `save` grava no disco, para sobreviver ao reboot.
 
-Uma troca em muitas linhas pode ser vista antes de entrar na candidata: `replace pattern <regex> with <substituto> | compare` mostra a diferença e diz se o resultado passaria, sem guardar nada. `replace pattern` e `rename` mudam só a candidata, então tudo o que está nesta página — `show configuration compare`, `commit check`, `commit confirmed`, `rollback 0` — vale para o resultado como vale para linhas digitadas. As duas estão em [VTY prismash — guia de uso](/s/wiki/doc/vty-prismash-guia-de-uso-h6sDAK8Dsh).
+# Conferir antes de aplicar
 
-## Sair sem aplicar
+| Comando | O que mostra |
+|---------|--------------|
+| `show configuration` | a candidata inteira |
+| `show configuration compare` | só o que muda em relação ao que está valendo |
+| `commit check` | valida sem tocar no equipamento |
+
+* `show configuration compare` responde `no differences` quando a candidata é igual ao que está valendo. É o jeito de saber, antes de sair, se há alguma coisa por aplicar.
+* Quem seria remapeado sai do `commit check` e, com os mesmos números, da recusa do `commit` comum que pede `commit remap`.
+* Uma troca em muitas linhas pode ser vista antes de entrar na candidata: `replace pattern <regex> with <substituto> | compare` mostra a diferença e diz se o resultado passaria, sem guardar nada.
+* `replace pattern` e `rename` mudam só a candidata. Então tudo nesta página — `show configuration compare`, `commit check`, `commit confirmed`, `rollback 0` — vale para o resultado como vale para linhas digitadas. As duas estão em [VTY prismash — guia de uso](/s/wiki/doc/vty-prismash-guia-de-uso-h6sDAK8Dsh).
+
+# Sair sem aplicar
 
 `exit` no topo do modo de configuração volta ao modo operacional e **descarta** a candidata. Se ela tinha alguma coisa que não foi aplicada, a caixa avisa na saída — e o que foi descartado não volta:
 
@@ -92,29 +74,15 @@ warning: uncommitted changes were discarded (use 'commit' to apply them)
 
 Depois de um `commit` que aplicou tudo, esse aviso não aparece.
 
-## No boot
+# Páginas deste assunto
 
-A `prisma-routing.service` roda `prismash --load /etc/prisma-routing/prisma-routing.conf` depois que o VPP aceita comandos.
-
-O `--load` **recusa o arquivo inteiro** se houver uma linha que a VTY não consiga interpretar, em vez de aplicar o resto. Isso é deliberado: rodando sem ninguém olhando, aplicar um arquivo *menos uma linha* deixaria a configuração em disco e a em execução diferentes, e alguém descobriria isso lendo as duas muito depois.
-
-O que o `--load` **não** recusa, e por quê:
-
-* **Uma placa que a caixa não tem.** O que depende dela fica esperando, o resto sobe, e `show configuration pending` lista o que ficou de fora — veja `this box has no interface <nome>`, acima.
-* **O** `**block-stride**` **de um pool** `**deterministic**`, que nunca teve efeito ali. O pool sobe como já rodava, o log do boot diz `note: block-stride <n> dropped from pool <nome>`, e até o próximo `save` o arquivo em disco e a configuração em execução diferem por essa linha. A recusa `block-stride applies to bpa pools only`, acima, explica por quê.
-* **Palavras antigas que mudaram de nome.** `mode dynamic` é lido como `mode bpa`, com a nota `note: 'mode dynamic' is now 'mode bpa' in pool <nome>`, e `radius` dentro de `pppoe` é lido como `aaa` > `radius`; o arquivo é regravado com a forma nova. Um pool NAT64 escrito dentro de `cgnat`, ao contrário, é recusado: ele vai em `nat` > `nat64`, e a mudança não é automática.
-
-A recusa é lida no boot, num console de 80 colunas, então ela é quebrada em partes que cabem: o caminho do arquivo e a linha recusada saem **inteiros**, cada um na sua própria linha, para você conseguir copiar e procurar; o motivo vem em texto corrido embaixo.
-
-```
-error: refusing to load this file, these lines are not understood:
-    /etc/prisma-routing/prisma-routing.conf
-    line 2: password 6$Xq7kPz2r$4Pv3cJ9sQm2WdT1hRfLb8XkY6nAeUoZgC5iMt...
-        (password: expected a crypt hash such as $y$... or $6$... (openssl
-        passwd -6), not a plaintext password)
-```
-
-O mesmo vale quando o desfazer automático de um `commit confirmed` encontra uma linha assim no que ia voltar, e quando `rollback` não consegue ler uma revisão: o caminho e a linha ficam inteiros, o motivo é quebrado.
+| Página | O que responde |
+|--------|----------------|
+| [commit e suas variantes](/s/wiki/doc/commit-e-suas-variantes-U227wMdBkM) | As formas do `commit` (`check`, `confirmed`, `remap`, `at`...) e o que cada uma faz |
+| [O que o commit recusa, e o que fazer](/s/wiki/doc/o-que-o-commit-recusa-e-o-que-fazer-TphElCCkRE) | Cada recusa do `commit` e a saída para ela |
+| [rollback: voltar a uma configuração anterior](/s/wiki/doc/rollback-voltar-a-uma-configuracao-anterior-83hi35UUwy) | Como carregar uma revisão antiga e aplicá-la |
+| [save: gravar para sobreviver ao reboot](/s/wiki/doc/save-gravar-para-sobreviver-ao-reboot-pHipMPPeDb) | O que o `save` grava, onde, e o cuidado com `commit confirmed` |
+| [O que acontece no boot](/s/wiki/doc/o-que-acontece-no-boot-DdngLhbvAg) | Como a caixa carrega o arquivo salvo e o que ela recusa ou tolera |
 
 # Ver também
 

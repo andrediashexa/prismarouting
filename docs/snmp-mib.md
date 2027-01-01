@@ -804,6 +804,60 @@ dataplane carries the session, which is what `show pppoe client` says. A
 state(3) other than up(1) for two readings running is the alarm: the WAN's
 default route is gone and the next one carries the box's traffic.
 
+### Between the processors - `.1.25` (#771)
+
+`prProcessorLinkTable`, `.1.25.1.1.<column>.<processor>`: a row for each of the
+two processors, the index being the socket plus one. It is the data that crossed
+the link between them, QPI on a Xeon E5 and UPI on a Xeon Scalable.
+
+| Column | Object | Type | What it is | From |
+|---|---|---|---|---|
+| 2 | `prProcessorLinkSent` | Counter64 | bytes this processor sent the other | `/run/prisma-routing/state/cpu-link`, written every ten seconds by the box's watcher |
+| 3 | `prProcessorLinkReceived` | Counter64 | bytes it received from the other | the same |
+
+**What it counts.** On a Xeon E5 v3 or v4, the 64-byte lines each processor's
+memory gave to the other and took from it. A line taken from the other's cache
+and the link's own messages are not in it, so the wires carry more than this. A
+DL360 Gen9 does not expose the link's own counters. Against a thread that read
+or wrote the other processor's memory at a known rate, there, the figure was
+within 1.4%, and in the right direction.
+
+**When it is empty.** One processor, more than two, a virtual machine, or a
+model whose counters are not known. An empty table is not a link with no
+traffic. The Xeon Scalable's counters are read by Intel's description of them
+and MUST NOT be trusted before somebody compares them with a known load: this
+project has no such box.
+
+**What it is for.** A card on one processor with its worker or its memory on the
+other makes every packet cross. The rated speed of the link is not served: the
+box does not know it.
+
+### Packets of each interface - `.1.26` (#778)
+
+`prInterfaceTable`, `.1.26.1.1.<column>.<ifIndex>`: a row for each interface
+IF-MIB lists, under the same `ifIndex`. Packets, and not bits, are what fill a
+card or a worker: a flood of 64-byte packets is a few Gbps.
+
+| Column | Object | Type | What it is | From |
+|---|---|---|---|---|
+| 2 | `prInterfaceName` | DisplayString | the name, as `ifName` | the dataplane |
+| 3 | `prInterfacePacketsIn` | Counter64 | packets received, every kind | the statistics segment, `/if/rx` |
+| 4 | `prInterfacePacketsOut` | Counter64 | packets sent, every kind | the same, `/if/tx` |
+| 5 | `prInterfacePpsIn` | Gauge32 | packets received a second | column 3, between two readings |
+| 6 | `prInterfacePpsOut` | Gauge32 | packets sent a second | column 4, likewise |
+
+**Which to poll.** An NMS that keeps the last value, Zabbix among them, SHOULD
+take the counters and make the rate itself: the template does. The gauges are
+for one that cannot, and for `snmpget` at a prompt. They are the mean since the
+agent's previous reading, ten seconds or more before, so two pollers shorten
+each other's.
+
+**When a gauge is absent.** On the first reading after `snmpd` starts, and on
+the first after the dataplane does. An absent gauge is not zero packets.
+
+**What it does not count.** What the card dropped before the dataplane took it
+is in `ifInDiscards`. Reading it stops no worker.
+
 ## Notifications (#507)
 
 The box tells the NMS when something changes, rather than waiting for the
@@ -956,6 +1010,8 @@ last one seen.
 | LACP bundles: members in the bundle | PRISMA-ROUTING-MIB | served (#505) |
 | identity sources: entries, last read, RADIUS | PRISMA-ROUTING-MIB | served (#505) |
 | HA: whether the peer agrees on the mapping | `show cgnat ha` | not over SNMP: the check reads the peer's configuration off the box's own files, which the agent does not |
+| packets a second of each interface | PRISMA-ROUTING-MIB `prInterface` | served (#778) |
+| what crosses between two processors (QPI, UPI) | PRISMA-ROUTING-MIB `prProcessorLink` | served (#771) |
 | the tuning in effect, the boot self-test, commits and the confirm window, the configuration trail | PRISMA-ROUTING-MIB | served (#524) |
 | static forwards | `show cgnat forward` | not over SNMP |
 | notifications | traps or informs, per destination | served (#507) |

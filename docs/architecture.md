@@ -626,6 +626,41 @@ handoff's queue overflowing at that rate (`packets dropped by congestion`,
 2150 in one run). That is [#29](https://github.com/andrediashexa/hexarouting/issues/29)'s
 subject on a real NIC too: RSS by a hash the box does not choose.
 
+### A card that delivers to the owner
+
+On a ConnectX-3 the box does choose it
+([#29](https://github.com/andrediashexa/hexarouting/issues/29)). The owner is
+`sub_idx % n_workers`, and with 2, 4, 8 or 16 workers that is the low bits of
+an address in both directions: the subscriber's own on the way out, and the
+**public** address on the way in, because an interleaved pool numbers a block
+`blk * addresses + pub_idx`. A Toeplitz key with one bit set, in the right
+place, leaves exactly those bits in the low end of the hash, whatever the
+ports. `bpa_rsskey.h` has the arithmetic, `bpa_rss.c` gives each port its key
+and each queue to its worker, and `vppctl show bpa rss` says, for each card,
+that it is aligned or why it is not.
+
+| DL360 Gen9, 8 workers, 8 queues | Driver's key | Aligned |
+|---|---|---|
+| Packets handed to another worker | 87% | 0 of 2,927 million |
+| Most 64-byte packets with 2 workers and 2 queues, two runs | 5.5 and 5.7 Mpps | 6.2 and 6.0 Mpps |
+
+It is asked for by `bpa { rss-align on }` in startup.conf, which the tuner
+writes when every card DPDK drives is a ConnectX-3: that is the only card it
+was measured on. It needs all of these, and a card that lacks one keeps the
+driver's key:
+
+* as many queues on the card as workers, and a power of two of them;
+* subscribers and the Internet on different ports, since a port has one key;
+* pool ranges that start on the same boundary and, for the Internet's port
+  alone, `interleaved` pools with a multiple of the workers in public
+  addresses;
+* a card DPDK drives directly: a bundle's (LACP) members are not reached.
+
+**The handoff nodes stay on the path and MUST stay.** They are what makes the
+translation correct; the key only leaves them nothing to do. A borrowed block
+still takes them. IPv6 uses key bits no IPv4 packet reaches, and those are not
+zero: with zeros, a whole provider's IPv6 would arrive on one queue.
+
 **The index space is the part that is not symmetric.** A block's name in a
 worker's slice is arithmetic - `block_idx = local × n_workers + worker` - so
 every index in a slice is congruent to that worker's id, and a borrowed block
@@ -1111,10 +1146,28 @@ why a generator on this machine is not a NIC.
 sessions offered, VPP was gone within ten seconds, in `_vec_realloc_internal`
 from `bpa_session_bind`. `bpa_session_room()` now asks for the pool's next
 growth before it happens, without aborting, and a session that would not fit
-is refused and counted as `no memory for a new session`. The same lab holds
-466,606 sessions, refuses 1,533,394, and stays up (`lab/heap-full.sh`). The heap
-is read only at those growth moments: reading its free space walks every
-chunk, measured at 86 ms with two million sessions.
+is refused and counted as `no memory for a new session`.
+
+**The session table has its room before the first packet**
+([#776](https://github.com/andrediashexa/hexarouting/issues/776)). A table
+that is full moves to a block half as large again, and the worker copies it in
+the middle of a packet: on a DL360 Gen9 climbing to 6 million sessions, 1.67%
+of 2.5 Mpps was lost in the queues of the workers that had stopped. So the
+first CGNAT pool reserves an eighth of the heap for the session records,
+shared by the workers that own subscribers: 12 million sessions in 8 GB. A
+worker that gets more than its room still moves, and `vppctl bpa
+session-table` counts it.
+
+**A table that does not grow still asks the heap**, every 4,096 new sessions.
+The hashes, the subscriber records and the routes take from the same heap, and
+the hashes double almost at once, so it asks for half the table's worth. That
+is what it costs on a box with one worker: 1 GB holds 1,298,432 sessions, and
+held 1,574,800 when only a move asked. With four workers, each asking for its
+own table, 2,287,804 against 2,305,926. A
+guard that asked only when the table moved would never ask again once the room
+is reserved, and `lab/heap-full.sh` shows the abort that follows. The heap's
+free space itself is not read: that walks every chunk, measured at 86 ms with
+two million sessions.
 
 **The statistics segment is the other memory that aborts**, and it is sized by
 interfaces, not by sessions. Every interface VPP holds puts 17 counters in it,

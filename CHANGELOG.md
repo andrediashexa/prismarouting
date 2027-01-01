@@ -77,7 +77,72 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Packets a second of each interface, over SNMP**
+  ([#778](https://github.com/andrediashexa/hexarouting/issues/778)).
+  `prInterfaceTable` has every packet in and out as counters, and the rate each
+  way as a gauge. The Zabbix template and the Grafana dashboard have it. An
+  attack of small packets is few bits, and was invisible on both.
+
+- **A ConnectX-3 delivers each packet to the worker that owns its subscriber**
+  ([#29](https://github.com/andrediashexa/hexarouting/issues/29)). The card
+  spread packets by a hash that knows nothing of owners, and with 8 workers
+  87% of them were handed to another one. It is now given a key of its own on
+  each port, and none are: 2,927 million packets in ten minutes at 30 Gbps.
+  A dataplane with its processors full carries about 10% more. `vppctl show
+  bpa rss` says which cards are aligned and why another is not.
+
+- **A ConnectX-3 loses less than half of what it lost at 30 Gbps**
+  ([#29](https://github.com/andrediashexa/hexarouting/issues/29)). The card
+  loses packets by the number of queues it serves. Where every DPDK card is a
+  ConnectX-3, the tuner now gives the box 4 workers, a receive queue for each,
+  one transmit queue a port that they share, and rings of 4096 and 2048. On a
+  DL360 Gen9 with an ISP's evening and no flow control, five runs of ten
+  minutes at 30 Gbps lost 0.090% to 0.164% of the downloads, where 19 workers
+  lost 0.357%; at 28 Gbps, 40 seconds lost 0.015%. The number of workers and the rings set in the VTY still
+  decide when they are set. It takes effect at the next reboot.
+
+- **How much crosses the link between two processors, over SNMP**
+  ([#771](https://github.com/andrediashexa/hexarouting/issues/771)).
+  `prProcessorLinkTable` has the bytes each processor sent the other, QPI on a
+  Xeon E5 and UPI on a Xeon Scalable. `show system cpu cores` ends with the
+  same, and the Zabbix template and the Grafana dashboard have it. A box with
+  one processor, or that does not expose the counters, has no row. The
+  Scalable's have been compared with no known load: there is no such box here.
+
 ### Fixed
+
+- **Reading the box's memory and its pools lost packets**
+  ([#777](https://github.com/andrediashexa/hexarouting/issues/777)).
+  `show cgnat memory` and the SNMP agent ran a command that stops every worker
+  for about 10 ms, and so did `show cgnat pool`: at 30 Gbps on a ConnectX-3
+  each run lost some 4,000 packets. The memory now comes from the statistics
+  segment, and the pool's subscribers are counted in holds of 0.1 ms.
+
+- **A ConnectX-3 no longer loses up to half of two-way traffic**
+  ([#774](https://github.com/andrediashexa/hexarouting/issues/774)). It had 16
+  receive queues a port, and above about 1.5 Mpps each way the card dropped
+  packets the dataplane never saw. It has 8 at the most now. On a DL360 Gen9, small packets
+  up and full frames down at 2 Mpps each way: 49.7% of the downloads lost
+  before, 0.03% after. One way at 64 bytes it carries less: 7.5 Mpps, was 9.2.
+- **The CGNAT gets the memory it was given on a box with two processors**
+  ([#775](https://github.com/andrediashexa/hexarouting/issues/775)). Linux
+  split the reserved pages between the processors and the dataplane uses only
+  its own: with `memory 8` the box booted with a heap of 1 GB, and refused new
+  sessions past 2.49 million. The pages are now asked of the processor the
+  dataplane runs on, and the same box boots with 8 GB. It takes one reboot
+  after the upgrade. `show cgnat memory` says when a boot already asked for the
+  figure and the dataplane got less, instead of promising the next one, and
+  the SNMP agent reads the new form. A box with one processor asks for what it
+  asked before.
+- **Packets are no longer lost while the number of sessions climbs**
+  ([#776](https://github.com/andrediashexa/hexarouting/issues/776)). A worker
+  whose session table was full stopped to move it to a larger block, and lost
+  what arrived meanwhile: 1.67% of 2.5 Mpps on a DL360 Gen9 climbing to 6
+  million sessions, after a start or at a new peak. The room is now reserved
+  when the CGNAT is configured, and the memory is still checked as the
+  sessions come, so a full heap refuses new sessions as before. A box with one
+  worker and 1 GB for the CGNAT stops earlier, at 1.3 million sessions where
+  it held 1.57; with four workers the two are the same.
 
 ## 0.164.1 - A port keeps its card's MAC address across a dataplane start
 

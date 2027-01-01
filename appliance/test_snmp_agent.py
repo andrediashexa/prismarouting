@@ -56,7 +56,6 @@ case "$*" in
   "show clock") echo "Time now 539.710725, Thu, 01 Oct 2026 06:43:15 GMT" ;;
   "bpa timeouts") cat "$D/timeouts" ;;
   "show plugins") cat "$D/plugins" ;;
-  "show memory main-heap") cat "$D/heap" ;;
   "show vrrp vr") cat "$D/vrrp" ;;
   "show bond") cat "$D/bond" ;;
   "show bpa identity") cat "$D/identity" ;;
@@ -112,6 +111,9 @@ STATS = """[0]: p1 /bpa/pool/names
 w(f"{BOX}/stats", STATS)
 w(f"{BOX}/vpp_get_stats", f"""#!/bin/sh
 [ -e "{BOX}/down" ] && exit 1
+case "$*" in
+  *"/mem/main heap/free"*) echo "[0 @ 0]: 288148685 packets /mem/main heap/free"; exit 0 ;;
+esac
 cat "{BOX}/stats"
 """)
 os.chmod(f"{BOX}/vpp_get_stats", 0o755)
@@ -121,8 +123,6 @@ w(f"{BOX}/plugins", " Plugin path is: /usr/lib/x86_64-linux-gnu/vpp_plugins\n"
                     "  1. bpa_plugin.so           0.142.1 (4ccb50d)  Bulk port allocation CGNAT\n")
 w(f"{BOX}/VERSION", "0.142.1\n")
 # #505's screens, as a lab printed them (vppctl's CR+LF kept, as it arrives).
-w(f"{BOX}/heap", "  base 0x7f19, size 512m, locked, unmap-on-destroy, name 'main heap'\n"
-                 "    total: 512.00M, used: 237.20M, free: 274.80M, trimmable: 273.33M\n")
 VRRP = ("[0] sw_if_index 1 VR ID 10 IPv4\r\n"
         "   state Master flags: preempt yes accept no unicast no\r\n"
         "   priority: configured 120 adjusted 110\r\n"
@@ -563,6 +563,16 @@ for _o, _t, _v in agent.entity_rows(
         0, 0, 30000):
     if _o.startswith("1.3.6.1.4.1.99999."):
         _served[_o[len("1.3.6.1.4.1.99999."):]] = _t
+# prProcessorLink (#771) has rows on a box with two processors, and this
+# fixture's is not one.
+for _o, _t, _v in agent.box_rows("1.3.6.1.4.1.99999.1", {"link": [(0, 1, 2)]}):
+    _served[_o[len("1.3.6.1.4.1.99999."):]] = _t
+# prInterface (#778) is read when a request reaches .26: one interface, with
+# a rate.
+for _o, _t, _v in agent.packet_rows("1.3.6.1.4.1.99999.1", [
+        {"name": "ens19", "in_packets": 1, "out_packets": 2}], {"ens19": 3},
+        {"ens19": (4, 5)}):
+    _served[_o[len("1.3.6.1.4.1.99999."):]] = _t
 # prBng (#597) is read only when a request reaches .22 (subtree_wanted()), so
 # oid_table() has none of it: the fixture's control plane, running, with
 # both servers - every column of the table among them.
@@ -605,9 +615,10 @@ check(agent.SESSION_BYTES == _pm.SESSION_BYTES,
       f"the agent sizes a session at {agent.SESSION_BYTES} bytes and "
       f"show cgnat memory at {_pm.SESSION_BYTES}: the two would disagree "
       f"about what fits")
-check(agent.heap_free(open(f"{BOX}/heap").read()) == int(274.80 * (1 << 20))
-      and agent.heap_free("nothing") is None,
-      "the free heap is read off 'free: 274.80M'")
+_mem = ("[0 @ 0]: 31850624 packets /mem/main heap/used\n"
+        "[0 @ 0]: 288148685 packets /mem/main heap/free\n")
+check(agent.heap_free(_mem) == 288148685 and agent.heap_free("nothing") is None,
+      "the free heap is read off the statistics segment (#777)")
 _th = agent.parse_stats_threads(STATS, "/bpa/pool/")
 check(_th["subscribers"][0] == {0: 1, 1: 2},
       f"per thread, pool 0's subscribers are 1 and 2: {_th.get('subscribers')}")
@@ -841,6 +852,9 @@ check(agent.parse_startup_state("# FIRST BOOT MODE. The kernel\ncpu {\n}\n")
 check(agent.parse_grub_request(open(f"{BOX}/grub.cfg").read())
       == ("2-7", 1048576, 6) and agent.parse_grub_request("") is None,
       "the tuner's request: isolcpus past its flags, 1G pages, six of them")
+check(agent.parse_grub_request("isolcpus=2-7 hugepagesz=1G hugepages=0:14")
+      == ("2-7", 1048576, 14),
+      "pages asked of one node (#775) are their count, not the node's number")
 check(agent.hugepages_reserved(1048576, f"{BOX}/sys") == 5
       and agent.hugepages_reserved(2048, f"{BOX}/sys") is None
       and agent.hugepages_reserved(0, f"{BOX}/sys") is None,
@@ -875,7 +889,7 @@ check(_bs["tuning"]["state"] == "between" and _bs["tuning"]["hugepages"] == 5
       and _bs["selftest"]["warn"] == "2" and _bs["config"]["commit_by"] == "amy",
       f"the box's state read from where the box writes it: {_bs}")
 check(agent.box_state(startup=f"{BOX}/nothing", state_dir=f"{BOX}/nothing")
-      == {"tuning": None, "selftest": None, "config": None},
+      == {"tuning": None, "selftest": None, "config": None, "link": []},
       "sources that cannot be read are None, not zeros")
 _br = {o: (t, v) for o, t, v in agent.box_rows(P, _bs, _au)}
 check(_br.get(f"{P}.16.1.0") == ("integer", 2)
@@ -905,6 +919,19 @@ check(agent.box_rows(P, {"selftest": {"forwarding": "no"}})[0][2] == 3
       and agent.box_rows(P, {"config": {}})[4][2] == "",
       "a healthy box with nothing to forward on; no window, no deadline")
 check(agent.box_rows(P, {}) == [], "nothing read is nothing served")
+# #771: what crosses between the processors, from cpulink.write()'s file.
+_lk = {"at": "1000", "cpu0": "128 64", "cpu1": "64 128"}
+check(agent.link_state(_lk, 1010) == [(0, 128, 64), (1, 64, 128)],
+      "#771: a row a processor, sent and received")
+check(agent.link_state(_lk, 1100) == [] and agent.link_state(None, 1) == []
+      and agent.link_state({"at": "1000", "cpu0": "x 1"}, 1001) == [],
+      "#771: an old file, none, or one that is not numbers is no row")
+check(agent.box_rows(P, {"link": [(0, 128, 64), (1, 64, 128)]})
+      == [(f"{P}.25.1.1.2.1", "counter64", 128),
+          (f"{P}.25.1.1.2.2", "counter64", 64),
+          (f"{P}.25.1.1.3.1", "counter64", 64),
+          (f"{P}.25.1.1.3.2", "counter64", 128)],
+      "#771: prProcessorLinkTable, the socket plus one as its index")
 _bi = next(o for o in [agent.box_rows(P, {"tuning": dict(_bs["tuning"],
                                                          hugepages=None)})])
 check(f"{P}.16.6.0" not in {o for o, _t, _v in _bi},
@@ -1337,11 +1364,13 @@ check(agent.api_speed_bps(0) == 0 and agent.api_speed_bps(None) == 0
       and agent.api_speed_bps("x") == 0 and agent.api_speed_bps(100000) == 10 ** 8
       and agent.api_speed_bps(0xFFFFFFFF) == 0,
       "api_speed_bps: kbps scaled to bits, unknown and garbage are 0")
-check("show hardware-interfaces" not in
-      "".join(l for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                           "prisma-routing-snmp-agent"))
-              if "vppctl(" in l),
-      "the agent runs no vppctl call that stops the workers (#728)")
+_calls = "".join(l for l in open(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "prisma-routing-snmp-agent"))
+    if "vppctl(" in l)
+for _slow in ("show hardware-interfaces", "show memory"):
+    check(_slow not in _calls,
+          f"the agent asks for `{_slow}`, which stops the workers long enough "
+          f"to lose packets (#728, #777)")
 
 cards = agent.vpp_cards(names, counters, attrs, hw, {"ens19": "uplink"})
 check([r["name"] for r in cards] == ["ens19", "ens19.100"],
@@ -1360,6 +1389,25 @@ check(e["out_ucast"] == 9 and cards[1]["in_ucast"] == 7,
       f"out {e['out_ucast']}, sub-interface in {cards[1]['in_ucast']}")
 check(cards[1]["oper"] == "down" and cards[1]["speed"] == 10 ** 10,
       f"a sub-interface admin down is oper down, on its card's speed: {cards[1]}")
+
+# #778: packets of every kind, and the rate between two readings.
+check((e["in_packets"], e["out_packets"]) == (counters["rx"][1][0], 9),
+      f"#778: all of ens19's packets, not its unicast alone: {e}")
+_two = [{"name": "a", "in_packets": 3000, "out_packets": 500},
+        {"name": "b", "in_packets": 5, "out_packets": 5},
+        {"name": "c", "in_packets": 9, "out_packets": 9}]
+_rt = agent.packet_rates({"a": (1000, 500), "b": (6, 0)}, 100.0, _two, 110.0)
+check(_rt == {"a": (200, 0)},
+      f"#778: a rate for the one read twice, none for the one whose counters "
+      f"went back or the one just made: {_rt}")
+check(agent.packet_rates({"a": (1000, 500)}, 110.0, _two, 110.0) == {},
+      "#778: and none between two readings at the same moment")
+_pr = agent.packet_rows("B", _two[:2], {"a": 7, "b": 8}, _rt)
+check(_pr == [("B.26.1.1.2.7", "string", "a"), ("B.26.1.1.3.7", "counter64", 3000),
+              ("B.26.1.1.4.7", "counter64", 500), ("B.26.1.1.5.7", "gauge", 200),
+              ("B.26.1.1.6.7", "gauge", 0), ("B.26.1.1.2.8", "string", "b"),
+              ("B.26.1.1.3.8", "counter64", 5), ("B.26.1.1.4.8", "counter64", 5)],
+      f"#778: the rows, with no gauge where there is no rate: {_pr}")
 
 # The Linux side: a physical card the dataplane has not got, and a tap that
 # is only the inside of a pair.
@@ -2206,9 +2254,9 @@ check(not agent.subtree_wanted("GET", _k("1.3.6.1.4.1.67033.1.22.1.0"), None, No
       "#597: no enterprise number, no prBng")
 # #608: prTransceiver and prSensorThresholdTable are read the same way, in
 # OID order so a GETNEXT that runs out of one reaches the next.
-check([a for a, _f in agent.LAZY] == [agent.XCVR, agent.SENSOR_TH, agent.BNG]
-      == ["20", "21", "22"],
-      "#608: .20, .21 and .22 served by the enterprise process, in order")
+check([a for a, _f in agent.LAZY] == [agent.XCVR, agent.SENSOR_TH, agent.BNG, agent.PPS]
+      == ["20", "21", "22", "26"],
+      "#608, #778: .20, .21, .22 and .26 served by the enterprise process, in order")
 check(agent.subtree_wanted("GET", _k("1.3.6.1.4.1.67033.1.20.1.1.2.1"), None,
                            _k("1.3.6.1.4.1.67033.1.20"))
       and agent.subtree_wanted("GETNEXT", _k("1.3.6.1.4.1.67033.1.20.2.1.3.1.1"),

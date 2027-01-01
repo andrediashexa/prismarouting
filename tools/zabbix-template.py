@@ -582,6 +582,11 @@ def build():
              k("in"), "FLOAT", units="bps", pre=[CPS, X8], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
         item("Interface {#IFNAME}({#IFALIAS}): bits sent", "1.3.6.1.2.1.31.1.1.1.10.{#SNMPINDEX}",
              k("out"), "FLOAT", units="bps", pre=[CPS, X8], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
+        # #778: every kind of packet together, which IF-MIB has in three.
+        item("Interface {#IFNAME}({#IFALIAS}): packets received", f"{P}.26.1.1.3.{{#SNMPINDEX}}",
+             k("in.packets"), "FLOAT", units="pps", pre=[CPS], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
+        item("Interface {#IFNAME}({#IFALIAS}): packets sent", f"{P}.26.1.1.4.{{#SNMPINDEX}}",
+             k("out.packets"), "FLOAT", units="pps", pre=[CPS], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
         item("Interface {#IFNAME}({#IFALIAS}): inbound errors", "1.3.6.1.2.1.2.2.1.14.{#SNMPINDEX}",
              k("in.errors"), "FLOAT", pre=[CPS], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
         item("Interface {#IFNAME}({#IFALIAS}): outbound errors", "1.3.6.1.2.1.2.2.1.20.{#SNMPINDEX}",
@@ -628,6 +633,15 @@ def build():
     pool = lambda name, col, key, **kw: item(f"Pool {{#POOLNAME}}: {name}", f"{P}.10.1.1.{col}.{{#SNMPINDEX}}",
                                              pk(key), tags=[("component", "cgnat"), ("pool", "{#POOLNAME}")], **kw)
     crit = f"last({ref(pk('util'))})>={{$PRISMA.POOL.UTIL.CRIT}}"
+    # #771: a rule finds nothing on a box with one processor, as it should.
+    lk = lambda s: f"prisma.cpulink.{s}[{{#SNMPINDEX}}]"
+    rules.append(rule("Processor link discovery", f"discovery[{{#CPULINKSENT}},{P}.25.1.1.2]",
+                      "prisma.cpulink.discovery", [
+                          item("Processor {#SNMPINDEX}: sent to the other processor", f"{P}.25.1.1.2.{{#SNMPINDEX}}",
+                               lk("sent"), "FLOAT", units="bps", pre=[CPS, X8], tags=[("component", "cpu")]),
+                          item("Processor {#SNMPINDEX}: received from the other processor", f"{P}.25.1.1.3.{{#SNMPINDEX}}",
+                               lk("received"), "FLOAT", units="bps", pre=[CPS, X8], tags=[("component", "cpu")]),
+                      ], desc="The link between two processors, QPI or UPI (index = socket + 1): the data each one's memory gave to or took from the other. Nothing on a box with one processor or one whose counters are not known."))
     rules.append(rule("CGNAT pool discovery", f"discovery[{{#POOLNAME}},{P}.10.1.1.2]",
                       "prisma.pool.discovery", [
                           pool("mode", 3, "mode", delay="1h", vmap="PRISMA-ROUTING-MIB::prPoolMode"),

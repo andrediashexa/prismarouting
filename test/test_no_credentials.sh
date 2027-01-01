@@ -102,6 +102,15 @@ printf 'disk = /dev/vda\npassword = hunter2\nyes = 1\n' \
   > "$R/run/live/medium/prisma-routing.answers"
 run 1 "the default path the medium is read from" "$R"
 
+# A page whose title has the word is a page; the same name over real answers
+# is not.
+R=$(clean_root)
+mkdir -p "$R/usr/share/doc"
+printf '# Which command answers each question\n' > "$R/usr/share/doc/which-command-answers.md"
+run 0 "a Markdown page with 'answers' in its title" "$R"
+printf 'disk = /dev/vda\npassword = hunter2\nyes = 1\n' > "$R/usr/share/doc/which-command-answers.md"
+run 1 "and real answers under that same name are still refused" "$R"
+
 # The one that matters most: a real answer file, in the format the installer
 # actually parses, under a name nothing would think to look for.
 R=$(clean_root)

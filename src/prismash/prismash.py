@@ -104,6 +104,7 @@ from config import (probe_host_ok, probe_source_ok, PROBE_COUNT_MAX,
 import wan
 import pppoeclient
 import doors
+import cpulink
 import cpuview
 import tuneadvice
 import loadview
@@ -471,6 +472,29 @@ def heap_figures(text):
     if not m:
         return None
     return tuple(size_bytes(g) for g in m.groups())
+
+
+def heap_stats(run=None):
+    """
+    (total, used, free) in bytes from the statistics segment, or None. VPP
+    writes them there every 10 s; `show memory main-heap` stops every worker
+    to say the same (#777).
+    """
+    try:
+        text = (run or (lambda: subprocess.run(
+            [os.environ.get("PRISMA_VPP_GET_STATS", "/usr/bin/vpp_get_stats"),
+             "socket-name", os.environ.get("PRISMA_STATS_SOCKET",
+                                           "/run/vpp/stats.sock"),
+             "dump", "^/mem/main heap/"],
+            capture_output=True, text=True, timeout=10).stdout))()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    got = dict((k, int(v)) for v, k in re.findall(
+        r"\]: (\d+) packets /mem/main heap/(total|used|free)$", text or "",
+        re.M))
+    # Before the first round of 10 s the three are there and zero.
+    return ((got["total"], got["used"], got["free"])
+            if len(got) == 3 and got["total"] else None)
 
 
 def sessions_now(text):
@@ -20434,8 +20458,12 @@ class Shell:
         wanst = {}
         prober = None
         fsstate = flowspec.read_state()
+        # What crosses between the processors (#771), read here because the
+        # counters are root's and stay open: snmpd's account may do neither.
+        link = cpulink.Reader(self.read_text(self.CPUINFO))
         while True:
             t0 = time.time()
+            cpulink.write(link.read())
             # The path prober (#630), a child of this watcher while the box
             # has a tunnel: started, restarted when it exits, stopped when
             # the last tunnel goes.
@@ -25055,13 +25083,33 @@ class Shell:
         reading over, a one-second window measured here otherwise.
         """
         f = self.cpu_facts()
+        link = []
         if usage is None:
+            # At the prompt only: it is a second of its own, and the API's
+            # sampler waits for nobody.
+            link = self.cpu_link_lines()
             rows = self.cpu_usage_window(f["layout"])
             ms = rows[0]["window_ms"] if rows else 0
             usage = {"rows": rows, "said": f"usage measured over "
                                            f"{ms / 1000:.1f} s"}
         return {"topology": f["topology"], "usage": usage["rows"],
-                "said": usage["said"]}
+                "said": usage["said"], "link": link}
+
+    def cpu_link_lines(self, seconds=1.0, sleep=time.sleep, reader=None):
+        """
+        What crosses between the processors (#771), over a window of its own
+        where this account may read the counters - root - and nothing where
+        it may not, or where the box has no such link.
+        """
+        r = reader or cpulink.Reader(self.read_text(self.CPUINFO))
+        try:
+            if not r.fds:
+                return []
+            a, t0 = r.read(), time.monotonic()
+            sleep(seconds)
+            return cpulink.said(a, r.read(), time.monotonic() - t0)
+        finally:
+            r.close()
 
     def show_system_cpu_cores(self, facts=None):
         """
@@ -26140,7 +26188,7 @@ class Shell:
             _v = self.read_tune_key(HARDWARE_KEYS[_k])
             print(f"  {_name:<21}"
                   + (f"set to {_v}" if _v
-                     else f"the driver's {cardrings.DEFAULT}"))
+                     else cardrings.unset(_k, _cards)))
             # A figure written into tune.env by hand that these cards do not
             # take is not read back as a setting, so it is said here, where an
             # operator looks for it.
@@ -26344,8 +26392,10 @@ class Shell:
         be read. The screen and OperationalService.GetCgnatMemory are both
         this, so they cannot disagree.
         """
-        rc, out = self.dp.run("show memory main-heap")
-        fig = heap_figures(out) if rc == 0 else None
+        fig = heap_stats()
+        if fig is None:
+            rc, out = self.dp.run("show memory main-heap")
+            fig = heap_figures(out) if rc == 0 else None
         if fig is None:
             return None
         total, used, free = fig
@@ -26355,11 +26405,29 @@ class Shell:
         refused = refused_for_memory(out) if rc == 0 else 0
         given = self.read_tune_key("PRISMA_CGNAT_MEMORY_GB")
         given = int(given) if given and is_number(given) else None
+        in_effect = given is not None and abs(total / (1 << 30) - given) < 0.5
         return {"heap_bytes": total, "heap_used_bytes": used,
                 "sessions": now, "sessions_fit": free // SESSION_BYTES,
                 "refused_no_memory": refused, "given_gb": given,
-                "given_in_effect": given is not None
-                and abs(total / (1 << 30) - given) < 0.5}
+                "given_in_effect": in_effect,
+                "given_short": given is not None and not in_effect
+                and total < given << 30 and self.booted_with_its_pages()}
+
+    def booted_with_its_pages(self, root=None):
+        """
+        Did this boot already ask the kernel for the pages the tuner wants
+        (#775)? Then another reboot changes nothing, and a heap smaller than
+        the figure given is an answer and not a thing to wait for. False when
+        either side cannot be read.
+        """
+        tune = tuneadvice.load_tuner()
+        if tune is None:
+            return False
+        root = root or os.path.dirname(os.path.dirname(
+            self.SYS_DEVICES.rstrip("/"))) or "/"
+        want = tune.requested_params(root).get("hugepages")
+        return bool(want) and want == tune.cmdline_params(
+            self.read_text(self.PROC_CMDLINE)).get("hugepages")
 
     def show_cgnat_memory(self, facts=False):
         """
@@ -26396,7 +26464,15 @@ class Shell:
                         "dataplane started; the ones already open go on")
         if f["given_gb"] is not None:
             print(f"  {'given GB':<22}{f['given_gb']}")
+            # A REBOOT IS NOT PROMISED TWICE (#775): a box that already
+            # booted asking for it and got less was told to reboot, for ever.
             print_prose("in effect" if f["given_in_effect"]
+                        else "NOT in effect, and another reboot does not "
+                             "change it: this boot already asked for the "
+                             "memory and the dataplane got less. 'show "
+                             "system tuning advice' says how much was "
+                             "reserved"
+                        if f.get("given_short")
                         else "from the next reboot: the dataplane has what "
                              "it booted with until then")
         else:
@@ -28839,11 +28915,16 @@ class Shell:
         if sfp_changed:
             print(f"hardware: unsupported SFP+ modules on ixgbe cards {sfp}")
         # One figure a row, and last on it.
+        try:
+            with open(self.STARTUP_CONF) as f:
+                cards = cardrings.installed(self.PCI_DEVICES, f.read())
+        except OSError:
+            cards = []
         for k, name in ring_changed:
             v = hardware.get(k)
             print(f"hardware: {name} "
                   + (f"set to {v}" if v
-                     else f"the driver's {cardrings.DEFAULT}"))
+                     else cardrings.unset(k, cards)))
         if ring_changed:
             print_prose("the rings are in effect from the next reboot: the "
                         "dataplane reads them when it starts. 'show system "

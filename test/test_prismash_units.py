@@ -2115,6 +2115,15 @@ check(prismash.heap_figures(_heap) == (4 << 30, int(848.18 * (1 << 20)),
                                        int(3.17 * (1 << 30))),
       f"the heap's three figures: {prismash.heap_figures(_heap)}")
 check(prismash.heap_figures("unknown input") is None, "and none from nothing")
+_mem = ("[0 @ 0]: 31850624 packets /mem/main heap/used\n"
+        "[0 @ 0]: 1073741824 packets /mem/main heap/total\n"
+        "[0 @ 0]: 1041891200 packets /mem/main heap/free\n"
+        "[0 @ 0]: 556176 packets /mem/stat segment/used\n")
+check(prismash.heap_stats(lambda: _mem) == (1073741824, 31850624, 1041891200),
+      "#777: the same three off the statistics segment, which stops no worker")
+check(prismash.heap_stats(lambda: "") is None
+      and prismash.heap_stats(lambda: _mem.replace("1073741824", "0")) is None,
+      "and none when VPP has not written them yet")
 _ses = "thread 0: 2000000 sessions, 4001 active subscribers\ntotal: 2000000 sessions\n"
 check(prismash.sessions_now(_ses) == 2000000, "the session total")
 check(prismash.sessions_now("") is None, "and no answer from nothing")
@@ -2151,10 +2160,32 @@ try:
                   "sessions": 2000000,
                   "sessions_fit": int(3.17 * (1 << 30)) // prismash.SESSION_BYTES,
                   "refused_no_memory": 1533401, "given_gb": 8,
-                  "given_in_effect": False},
+                  "given_in_effect": False, "given_short": False},
           f"cgnat_memory_facts: the screen's numbers, exact: {_mf}")
     rv, text2 = driven(lambda: sh.show_cgnat_memory(_mf))
     check(text2 == text, "and the screen drawn from that reading is the same screen")
+    # #775: the boot that already asked for the pages, and got less. Measured
+    # on two processors: `memory 8`, rebooted, a heap of 1 GB, and this screen
+    # still said "from the next reboot".
+    _mr = os.path.join(_root, "mem775")
+    os.makedirs(os.path.join(_mr, "etc/default/grub.d"), exist_ok=True)
+    _saved_pc = prismash.Shell.PROC_CMDLINE
+    try:
+        for _asked, _booted, _short in (("14", "14", True), ("0:14", "0:14", True),
+                                        ("0:14", "14", False), ("14", None, False)):
+            with open(os.path.join(_mr, "etc/default/grub.d/prisma-routing.cfg"), "w") as _f:
+                _f.write(f'GRUB_CMDLINE_LINUX_DEFAULT="$X hugepagesz=1G hugepages={_asked} a=b"\n')
+            with open(os.path.join(_mr, "cmdline"), "w") as _f:
+                _f.write("ro quiet" + (f" hugepages={_booted}" if _booted else "") + "\n")
+            prismash.Shell.PROC_CMDLINE = os.path.join(_mr, "cmdline")
+            check(sh.booted_with_its_pages(_mr) is _short,
+                  f"asked {_asked}, booted with {_booted}: booted_with_its_pages is {_short}")
+    finally:
+        prismash.Shell.PROC_CMDLINE = _saved_pc
+    rv, text2 = driven(lambda: sh.show_cgnat_memory(dict(_mf, given_short=True)))
+    check("NOT in effect, and another reboot" in text2
+          and "from the next reboot" not in text2,
+          f"a figure the last boot did not get is not promised for the next: {text2!r}")
     sh = shell(dp=RecDp({"show memory main-heap": (1, "unknown input")}))
     rv, text = driven(lambda: sh.show_cgnat_memory())
     check("show cgnat memory: the dataplane's heap could not be read" in text,

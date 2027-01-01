@@ -1,24 +1,47 @@
 # Par ativo/standby com VRRP
 
-Duas caixas sustentando o mesmo endereço de serviço: a caixa A fica com os assinantes e o upstream, a B espera. Se a A morre, ou perde o upstream, a B assume o endereço em cerca de três segundos e meio.
+Este exemplo monta duas caixas sustentando o mesmo endereço de serviço. A caixa A fica com os assinantes e o upstream; a B espera. Se a A morre, ou perde o upstream, a B assume o endereço em cerca de três segundos e meio.
 
-## O que você vai montar
+
+:::info
+**Em poucas palavras:** as duas caixas têm **o mesmo pool**, campo a campo, e um roteador virtual **VRRP** em cada porta. Só mudam o endereço próprio de cada porta e a prioridade. O par preserva **endereço**, não conexão.
+
+:::
+
+# O cenário
+
+**VRRP** é o protocolo em que duas caixas combinam qual delas responde por um endereço de gateway. Esse endereço "de serviço" (ou virtual) passa de uma caixa para a outra; cada caixa mantém também o próprio endereço na porta.
+
+Observe que assinantes e upstream só conhecem os endereços de serviço (`100.64.3.254` dentro, `198.51.100.1` fora). Eles se movem entre as caixas.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "primaryColor": "#FFFFFF", "primaryBorderColor": "#B9C8BE", "primaryTextColor": "#14211A", "lineColor": "#6F8277", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F8F6", "clusterBorder": "#D5E0D8", "actorBkg": "#FFFFFF", "actorBorder": "#B9C8BE", "noteBkgColor": "#FFF6DF", "noteBorderColor": "#E5B84A", "signalColor": "#4F6157", "signalTextColor": "#14211A", "sequenceNumberColor": "#FFFFFF"}, "flowchart": {"curve": "basis", "padding": 14, "nodeSpacing": 36, "rankSpacing": 70}}}%%
 flowchart LR
-    S["Assinantes<br/>gateway 100.64.3.254"] --> A["Caixa A · prioridade 200<br/>enp1s0 100.64.3.252<br/>enp2s0 198.51.100.2"]
-    S --> B["Caixa B · prioridade 100<br/>enp1s0 100.64.3.253<br/>enp2s0 198.51.100.3"]
-    A --> U["Upstream<br/>gateway 198.51.100.1"]
-    B --> U
+    subgraph rede["Sua rede"]
+        S["Assinantes<br/><small>gateway 100.64.3.254</small>"]
+    end
+    subgraph par["Par ativo/standby"]
+        A(["<b>Caixa A · prioridade 200</b><br/><small>enp1s0 100.64.3.252<br/>enp2s0 198.51.100.2</small>"])
+        B["Caixa B · prioridade 100<br/><small>enp1s0 100.64.3.253<br/>enp2s0 198.51.100.3</small>"]
+    end
+    subgraph inet["Internet"]
+        U["Upstream<br/><small>manda o pool para 198.51.100.1</small>"]
+    end
+    S -- "usa o gateway de serviço" --> A
+    A -- "tráfego traduzido" --> U
+    S -. "se A cair, B assume<br/>o mesmo gateway" .-> B
+    B -. "e o endereço de serviço<br/>do lado de fora" .-> U
+    classDef prisma fill:#2FB52F,stroke:#1E8F1E,color:#FFFFFF
+    class A prisma
 ```
 
-Os endereços `100.64.3.254` (dentro) e `198.51.100.1` (fora) são os de serviço, e se movem entre as caixas; cada caixa mantém o próprio endereço na porta. O par preserva **endereço**, não conexão: as sessões em curso caem na troca. Num pool determinístico o assinante volta no mesmo endereço público e no mesmo bloco de portas.
+O par preserva **endereço**, não conexão: as sessões em curso caem na troca. Num pool determinístico, o assinante volta no mesmo endereço público e no mesmo bloco de portas.
 
-## A configuração completa
+# A configuração completa
 
-As duas caixas levam **o mesmo pool**, campo a campo: duas caixas que discordam nele falham em silêncio, e a troca põe os assinantes em blocos que a outra nunca usou. Só mudam o endereço próprio de cada porta e a prioridade.
+As duas caixas levam **o mesmo pool**, campo a campo. Duas caixas que discordam nele falham em silêncio, e a troca põe os assinantes em blocos que a outra nunca usou. Só mudam o endereço próprio de cada porta e a prioridade.
 
-### Caixa A
+## Caixa A
 
 ```
 interface enp1s0
@@ -54,7 +77,7 @@ nat
  exit
 ```
 
-### Caixa B
+## Caixa B
 
 ```
 interface enp1s0
@@ -90,14 +113,23 @@ nat
 
 O roteamento (a rota default e o anúncio do pool, como no [exemplo determinístico](/s/wiki/doc/cgnat-deterministico-com-um-upstream-em-bgp-RmNBNKJmXq)) vai igual nas duas caixas, com o próximo salto no endereço de serviço do upstream.
 
-## O que trocar para o seu caso
+# O que cada bloco faz
+
+| Bloco | O que faz |
+|-------|-----------|
+| `interface enp1s0` | Lado dos assinantes (`cgnat inside`). `vrrp 1 address 100.64.3.254` é o gateway de serviço. `vrrp 1 track enp2s0 decrement 150` baixa a prioridade se o upstream cair |
+| `interface enp2s0` | Lado do upstream (`cgnat outside`). `vrrp 2 address 198.51.100.1` é o endereço de serviço de fora. `track enp1s0` cuida do lado de dentro |
+| `vrrp ... priority 200` | Só na caixa A: é ela que deve ficar com o serviço. A B fica com a prioridade padrão, 100 |
+| `nat` > `cgnat` > `pool residencial` | O pool determinístico, **idêntico** nas duas caixas: é o que faz a B dar a cada assinante o mesmo endereço e bloco |
+
+# O que trocar para o seu caso
 
 | No exemplo | Troque por | Cuidado |
 |------------|------------|---------|
-| `vrrp 1`, `vrrp 2` | o número do roteador virtual de cada porta | tem de ser o **mesmo** nas duas caixas; o par é casado pelo número e pelo endereço, nunca pelo nome da placa |
-| `100.64.3.254`, `198.51.100.1` | os endereços de serviço | nenhuma das duas caixas pode tê-los como endereço próprio |
-| `priority 200` | a prioridade da caixa que deve ficar com o serviço | a B fica com a padrão, 100; **prioridades diferentes**, senão decide o endereçamento |
-| `decrement 150` | quanto cai a prioridade se a outra porta cair | com 200 e 150, a A anuncia 50 e perde para os 100 da B |
+| `vrrp 1`, `vrrp 2` | O número do roteador virtual de cada porta | Tem de ser o **mesmo** nas duas caixas; o par é casado pelo número e pelo endereço, nunca pelo nome da placa |
+| `100.64.3.254`, `198.51.100.1` | Os endereços de serviço | Nenhuma das duas caixas pode tê-los como endereço próprio |
+| `priority 200` | A prioridade da caixa que deve ficar com o serviço | A B fica com a padrão, 100; **prioridades diferentes**, senão decide o endereçamento |
+| `decrement 150` | Quanto cai a prioridade se a outra porta cair | Com 200 e 150, a A anuncia 50 e perde para os 100 da B |
 
 
 :::warning
@@ -111,15 +143,15 @@ O roteamento (a rota default e o anúncio do pool, como no [exemplo determiníst
 
 :::
 
-## Como aplicar
+# Como aplicar
 
 
-1. `configure` e cole o bloco de cada caixa na sua.
-2. `commit check`, depois `commit`, nas duas.
-3. `save` nas duas.
+1. Entre em `configure` e cole o bloco de cada caixa na sua.
+2. Rode `commit check`, depois `commit`, nas duas.
+3. Rode `save` nas duas.
 4. Copie o arquivo que o `save` da A gravou para `/etc/prisma-routing/peer.conf` da B, e o da B para a A. Sem isso uma caixa não confere a outra.
 
-# Como conferir
+# Como saber se deu certo
 
 ```
 prisma> show cgnat ha
@@ -138,6 +170,6 @@ Uma caixa em `master`, a outra em `backup`, o par casado e os pools iguais. Ante
 
 # Ver também
 
-* [Montar um par ativo/standby](/s/wiki/doc/) — o passo a passo, com a troca testada, `commit diverge` e o `preempt`
+* [Montar um par ativo/standby](/s/wiki/doc/montar-um-par-ativostandby-CkNb7AvtnG) — o passo a passo, com a troca testada, `commit diverge` e o `preempt`
 * [Alta disponibilidade](/s/wiki/doc/alta-disponibilidade-Zc1pBKocic) — por que o par é assim
 * [Configuração de pool](/s/wiki/doc/configuracao-de-pool-btyS572Ih6) — os campos que as duas caixas têm de ter iguais

@@ -63,6 +63,8 @@
 
 #include "bpa.h"
 #include "bpa_xcvr.h"
+#include "bpa_rsskey.h"
+#include "bpa_rss.h"
 #include "bpa_dpdk_syms.h"
 
 /* How long the identity and the thresholds are kept, and how long a reading
@@ -88,6 +90,15 @@ typedef struct
   u32 magic;
 } bpa_rte_eeprom_info_t;
 
+/* struct rte_eth_rss_conf, DPDK 26.03. */
+typedef struct
+{
+  u8 *key;
+  u8 key_len;
+  u64 fields;
+  int algorithm;
+} bpa_rte_rss_conf_t;
+
 typedef struct
 {
   int (*is_valid_port) (u16 port);
@@ -95,6 +106,8 @@ typedef struct
   int (*name_by_port) (u16 port, char *name);
   int (*module_info) (u16 port, bpa_rte_module_info_t *mi);
   int (*module_eeprom) (u16 port, bpa_rte_eeprom_info_t *ei);
+  int (*rss_get) (u16 port, bpa_rte_rss_conf_t *rc);
+  int (*rss_set) (u16 port, bpa_rte_rss_conf_t *rc);
   u8 resolved; /* 0 not tried, 1 callable, 2 refused */
   char why[160];
 } bpa_xcvr_dpdk_t;
@@ -196,6 +209,8 @@ bpa_xcvr_resolve (void)
   d->module_info = (void *) (f.base + BPA_DPDK_OFF_RTE_ETH_DEV_GET_MODULE_INFO);
   d->module_eeprom =
     (void *) (f.base + BPA_DPDK_OFF_RTE_ETH_DEV_GET_MODULE_EEPROM);
+  d->rss_get = (void *) (f.base + BPA_DPDK_OFF_RTE_ETH_DEV_RSS_HASH_CONF_GET);
+  d->rss_set = (void *) (f.base + BPA_DPDK_OFF_RTE_ETH_DEV_RSS_HASH_UPDATE);
   d->resolved = 1;
   return d;
 }
@@ -234,6 +249,54 @@ bpa_xcvr_port_of (bpa_xcvr_dpdk_t *d, vnet_hw_interface_t *hi, u16 *port)
     return -1;
   *port = (u16) hit;
   return 0;
+}
+
+/*
+ * The card under `hi` given this hash key (#29): 0, or why not in `why`. The
+ * fields it hashes stay as they are. 40 bytes is what most cards take and
+ * 52 what Intel's 700 and 800 series do, so the second is tried when the
+ * first is refused; `make` writes a key of the length asked.
+ */
+/* not a unit: calls into DPDK on a live port - see the header. The key is
+ * bpa_rss_key(), which test/test_bpa_rsskey.c holds. */
+int
+bpa_dpdk_rss_key (vnet_hw_interface_t *hi, u32 bits, int by_dst,
+		  const char **why)
+{
+  static char said[96];
+  bpa_xcvr_dpdk_t *d = bpa_xcvr_resolve ();
+  u8 key[BPA_RSS_KEY_MAX], old[BPA_RSS_KEY_MAX];
+  u32 len;
+  u16 port;
+  int rv = -1;
+
+  if (d->resolved != 1)
+    {
+      *why = d->why;
+      return -1;
+    }
+  if (bpa_xcvr_port_of (d, hi, &port))
+    {
+      *why = "it is not one of DPDK's ports";
+      return -1;
+    }
+  for (len = 40; rv && len <= 52; len += 12)
+    {
+      bpa_rte_rss_conf_t rc = { .key = old, .key_len = len };
+
+      if (d->rss_get (port, &rc))
+	rc.fields = 0; /* mlx4 does not say, and ignores them */
+      bpa_rss_key (key, len, bits, by_dst);
+      rc.key = key;
+      rc.key_len = len;
+      rv = d->rss_set (port, &rc);
+    }
+  if (rv)
+    {
+      snprintf (said, sizeof (said), "its driver refused the key (%d)", rv);
+      *why = said;
+    }
+  return rv;
 }
 
 /* not a unit: calls into DPDK on a live port - see the header */

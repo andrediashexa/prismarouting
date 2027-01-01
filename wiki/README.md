@@ -3,7 +3,7 @@
 A read-only copy of <https://wiki.prismarouting.com.br>, so the pages can
 be read, searched and diffed from inside the repository.
 
-Snapshot taken 2026-12-29T09:26Z, 330 pages.
+Snapshot taken 2027-01-01T08:26Z, 1308 pages.
 
 Refresh it with `WIKI_TOKEN=... sh tools/wiki-pull.sh`. No address or
 credential is kept here — `PADRAO-DOCUMENTACAO.md` says those never go into the

@@ -1,6 +1,14 @@
 # Referência
 
-O que existe e o que cada coisa faz. Consulta, não leitura corrida — venha para cá quando souber o que quer e precisar do argumento exato.
+Esta seção diz o que existe e o que cada coisa faz. É para consulta, não para leitura corrida: venha para cá quando souber o que quer e precisar do argumento exato.
+
+
+:::info
+Se o que você quer é **fazer uma tarefa** e não consultar um campo, comece por [Receitas do dia a dia](/s/wiki/doc/receitas-do-dia-a-dia-IcocgdbXW2). Esta seção assume que você já sabe qual comando procura.
+
+:::
+
+# Páginas desta seção
 
 | Página | Cobre |
 |--------|-------|
@@ -10,13 +18,19 @@ O que existe e o que cada coisa faz. Consulta, não leitura corrida — venha pa
 | [Multi-tenant com VRF](/s/wiki/doc/multi-tenant-com-vrf-3PDsWxfy6D) | Dois clientes usando a mesma faixa privada na mesma caixa, cada um na sua VRF |
 | [Timeouts e os pisos das RFCs](/s/wiki/doc/timeouts-e-os-pisos-das-rfcs-GvPsvW3hLf) | Quanto vive cada sessão, os padrões, o que quebra abaixo do piso e quanto um bloco BPA fica retido |
 
-A referência da VTY é subdividida por assunto: comandos `show`, configuração de CGNAT, configuração de pool, configuração de interface, configuração de BGP, configuração de PPPoE, política de roteamento, o ciclo de `commit`, e a parte de roteamento e sistema.
+# A referência da VTY
 
+Ela é subdividida por assunto:
 
-:::info
-Se o que você quer é **fazer uma tarefa** e não consultar um campo, comece por [Receitas do dia a dia](/s/wiki/doc/receitas-do-dia-a-dia-IcocgdbXW2). Esta seção assume que você já sabe qual comando procura.
-
-:::
+* comandos `show`;
+* configuração de CGNAT;
+* configuração de pool;
+* configuração de interface;
+* configuração de BGP;
+* configuração de PPPoE;
+* política de roteamento;
+* o ciclo de `commit`;
+* a parte de roteamento e sistema.
 
 # Ver também
 

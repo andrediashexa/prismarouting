@@ -24,6 +24,7 @@
 #include "bpa_keys.h"
 #include "bpa_subblock.h"
 #include "bpa_rate.h"
+#include "bpa_room.h"
 #include "bpa_ports.h"
 #include "bpa_dyn.h"
 #include "bpa_log.h"
@@ -227,6 +228,9 @@ typedef struct
    */
   u8 near_full;
   u32 ports_seen;
+  /* Its pool, so that a walk over the records needs no hash (#777). In what
+   * was padding before rate_last: the record is no larger. */
+  u32 pool_index;
 
   /*
    * Token bucket for the creation rate, in sessions per second.
@@ -350,6 +354,12 @@ typedef struct
   /* Sessions refused because the heap could not take the session pool's
    * next growth (#460). A refusal instead of the abort it used to be. */
   u64 n_no_memory;
+  /* Sessions this table was given room for at the start, the length up to
+   * which the heap has been asked, and the times it moved under traffic
+   * (#776). */
+  u32 room_reserved;
+  u32 room_until;
+  u64 n_table_moves;
   u8 initialised;
 } bpa_per_thread_t;
 
@@ -389,6 +399,7 @@ bpa_tcp_track (bpa_session_t *s, u8 flags)
 #define BPA_ESP_MEMORY_DEFAULT	(2 << 20)
 
 clib_error_t *bpa_per_thread_init (bpa_per_thread_t *pt, u32 thread_index);
+void bpa_sessions_reserve (int nat64);
 /*
  * Why a session could not be created. The caller needs to know: a full block
  * may be answerable with another block, and a cap never is - trying an
@@ -423,46 +434,53 @@ typedef enum
  * _vec_realloc_internal from bpa_session_bind, and every subscriber on the
  * box lost service at once.
  *
- * ASKED ONLY WHEN THE POOL IS ABOUT TO GROW, which is the moment that
- * aborted: pool_get takes a free element when there is one and grows the
- * vector by half when there is not (vec.c: req_size += n_data_bytes / 2),
- * and a realloc can need the old block and the new one together. Reading the
- * heap's free space is not an option on this path: clib_mem_get_heap_usage
+ * ASKED EVERY BPA_ROOM_STEP NEW SESSIONS and whenever the pool is about to
+ * move, not once a growth: the pool's room is reserved when the first CGNAT
+ * pool is made (#776), so a box may never grow it, while the hashes, the
+ * subscriber records and the routes go on taking from the same heap. Reading
+ * the heap's free space is not an option on this path: clib_mem_get_heap_usage
  * walks every chunk, measured at 86 ms with two million sessions, against 3
  * ms for a trivial CLI command.
  *
  * So it ASKS FOR THE MEMORY, without aborting, and gives it straight back:
- * the pool's next size, plus the hash growth of the sessions that fit before
- * the growth after it (BPA_HEAP_HASH_BYTES each, measured at about 300 bytes
- * a session all told at two million), plus a fixed margin for everything
- * else that allocates meanwhile. Conservative near the ceiling by design: a
- * session refused and counted is an answer; an abort is an outage.
+ * the pool's next block when it is full (vec.c grows it by half, the old and
+ * the new one together), plus the hash growth of half as many sessions
+ * again, since the hashes double at once (BPA_HEAP_HASH_BYTES each, measured at about 300 bytes a session
+ * all told at two million), plus a fixed margin for everything else that
+ * allocates meanwhile. Conservative near the ceiling by design: a session
+ * refused and counted is an answer; an abort is an outage.
  */
 #define BPA_HEAP_HASH_BYTES 256
 #define BPA_HEAP_MARGIN (32ULL << 20)
 
 /* not a unit: it asks VPP's heap whether the session pool's next growth
- * fits - pool_free_elts, vec_max_len and clib_mem_alloc against the real
+ * fits - its free list, vec_max_len and clib_mem_alloc against the real
  * allocator - which no stand-in answers truthfully; lab/heap-full.sh fills a
  * box's heap and reads the refusal (#460) */
 static_always_inline int
 bpa_session_room (bpa_per_thread_t *pt)
 {
-  uword len, bytes, probe;
+  uword len, probe;
+  int moves;
   void *m;
 
-  if (PREDICT_TRUE (pool_free_elts (pt->sessions) > 0))
+  /* A SLOT GIVEN BACK, and not pool_free_elts(): that counts the room at the
+   * end of the vector too, so with a table reserved it says yes to every
+   * session and the heap is never asked. lab/heap-full.sh aborted on it. */
+  if (PREDICT_TRUE (pt->sessions != 0
+		    && vec_len (pool_header (pt->sessions)->free_indices) > 0))
     return 1;
   len = vec_len (pt->sessions);
-  if (PREDICT_TRUE (len < vec_max_len (pt->sessions)))
+  moves = len >= vec_max_len (pt->sessions);
+  if (PREDICT_TRUE (!moves && len < pt->room_until))
     return 1;
 #ifdef BPA_HEAP_GUARD_OFF
   /* lab/heap-full.sh's off mode builds the plugin this way, to show the
    * abort this gate exists for. No box is built with it. */
   return 1;
 #endif
-  bytes = len * sizeof (bpa_session_t);
-  probe = bytes + bytes / 2 + (len / 2) * BPA_HEAP_HASH_BYTES + BPA_HEAP_MARGIN;
+  probe = bpa_room_probe (len, moves, sizeof (bpa_session_t),
+			  BPA_HEAP_HASH_BYTES, BPA_HEAP_MARGIN);
   m = clib_mem_alloc_aligned_or_null (probe, CLIB_CACHE_LINE_BYTES);
   if (PREDICT_FALSE (m == 0))
     {
@@ -470,6 +488,8 @@ bpa_session_room (bpa_per_thread_t *pt)
       return 0;
     }
   clib_mem_free (m);
+  pt->room_until = len + BPA_ROOM_STEP;
+  pt->n_table_moves += moves;
   return 1;
 }
 

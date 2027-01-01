@@ -924,14 +924,26 @@ because there the count is a choice and not a total:
 #          node VPP's main thread is pinned to, not from the box's total.
 ```
 
-Twelve pages can be reserved on that box and six of them be unreachable: the
-kernel splits a boot-time `hugepages=N` evenly, and VPP allocates its heap on
-the node the tuner pinned its main thread to. **Asking the kernel for the
-pages per node is not done** - the command line has a syntax for it, whether
-this product's kernel honours it has not been measured, and a wrong guess
-reserves nothing and leaves an installed box on the first-boot profile. What
-the box does instead is count the node it will actually allocate from and
-print which one that was, so a short node reads differently from a short box.
+**The pages are asked of that node, by its number** (#775). Linux splits a
+plain `hugepages=N` evenly between the nodes, and VPP allocates its heap on
+the one the tuner pinned its main thread to. So on a box with several nodes
+the command line says `hugepages=1:6`, six pages of node 1. Measured on an HP
+DL360 Gen9 with two processors, kernel 6.1.195, with `memory 8` given to the
+CGNAT:
+
+| On the command line | Node 0 | Node 1 | Main heap |
+|---|---|---|---|
+| `hugepages=14` | 7 | 7 | 1 GB |
+| `hugepages=0:14` | 14 | 0 | 8 GB |
+
+The `vm.nr_hugepages = 14` the tuner also writes did not move them: it is the
+total the box already has. Linux takes the node from 5.16 on; on an older
+kernel, and on a box with one node, the plain count is written as before. The
+pages are bounded by the RAM of that node, less 2 GB, and not only by the
+box's.
+
+A box that booted asking for the memory and got less says so in `show cgnat
+memory`, where it used to promise the figure for the next reboot, every time.
 
 **The box matters, and both numbers follow from it.** The segment is 20,000 ×
 12,144 bytes, and the 12,144 is this box's eight threads: the same 20,000 on a
@@ -1623,7 +1635,9 @@ two-port ConnectX-3:
 | `mlx4_core.log_num_mgm_entry_size=-1` on the kernel command line, ConnectX-3 only | `prisma-routing-tune` | "cannot attach flow rules (code 95)" and no port starts |
 | One `dev` stanza an address, `name ens2,ens2d1`, in `dev_port` order | `prisma-routing-tune`, and VPP's DPDK plugin with `build/vpp-dpdk-two-ports.patch` | VPP gives both ports one name and drops the second |
 | The netdev is renamed `xdp-ens2`, and loses its altnames | `prisma-hot-card dpdk-names` | the Linux end cannot be made, "error -13", and no configuration loads |
-| A number of receive queues that is a power of two, ConnectX-3 only | `prisma-routing-tune` | DPDK spreads the traffic over no other number |
+| A number of receive queues that is a power of two, and 8 at the most, ConnectX-3 only | `prisma-routing-tune` | DPDK spreads the traffic over no other number; with 16 on each port the card lost half of two-way traffic before the dataplane saw it (#774) |
+| 4 workers, one transmit queue a port for all of them, rings of 4096 in and 2048 out, where every DPDK card is a ConnectX-3 | `prisma-routing-tune` | the card loses packets by the queues it serves: at 30 Gbps for ten minutes, 0.357% of the downloads with 19 workers and 0.090% to 0.164% with this. `workers`, `rx-ring` and `tx-ring` in the VTY win when they are set |
+| Eight workers at the most, when it is the only kind of card, and `bpa { rss-align on }` with 2, 4 or 8 | `prisma-routing-tune`, and DPDK's driver with `build/dpdk-mlx4-rss-key.patch` | ten minutes at 30 Gbps lost 0.36% of the downloads with 19 workers and 0.20% with 8, and 87% of the packets changed worker (#29) |
 
 - **The command line and not `/etc/modprobe.d`:** `mlx4_core` is loaded from
   the initramfs, which has its own copy of that directory. So a box that gets
@@ -1640,10 +1654,10 @@ two-port ConnectX-3:
   goes back to the kernel's driver, as any card does (#757).
 
 **The DPDK plugin is built by this repository**, `tools/build-dpdk-plugin.sh`:
-VPP's source at the pinned tag, with that one patch. The rest of VPP is
+VPP's source at the pinned tag, with those two patches. The rest of VPP is
 fd.io's package. It is kept in `/var/cache/prisma/dpdk-plugin`, because it
 compiles DPDK. `tools/dpdk-symbols.sh` reads from it the offsets the
-transceiver read calls, and `tools/build-images.sh` refuses the two when they
+transceiver read and the hash key call, and `tools/build-images.sh` refuses the two when they
 are not of one build. A box run on `vpp.service`, outside the containers, has
 fd.io's plugin: one port of a ConnectX-3, and no transceiver read.
 
