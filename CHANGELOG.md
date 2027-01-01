@@ -115,6 +115,14 @@ version has a chance of seeing it.
   one processor, or that does not expose the counters, has no row. The
   Scalable's have been compared with no known load: there is no such box here.
 
+### Changed
+
+- **The medium's kernel moves to Debian's 6.1.197-1** (ABI 6.1.0-61), from
+  6.1.196-1. The release gate refused this release's first cut because Debian's
+  archive had already replaced it (`tools/kernel-current.sh`). Rebuilt by
+  `make kernel` with the same module cut: 2722 of Debian's modules. A box
+  upgraded with `system upgrade` keeps its kernel.
+
 ### Fixed
 
 - **Reading the box's memory and its pools lost packets**
