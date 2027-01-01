@@ -379,6 +379,15 @@ cmp -s "$BOX/lib/systemd/network/10-prisma-tap.link" \
   || bad "the upgrade did not install 10-prisma-tap.link"
 
 echo
+# Seen to fail by taking the step out of appliance/upgrade.
+echo "=== the interrupts are kept off the workers' cores (#766) ==="
+cmp -s "$BOX/usr/lib/prisma-routing/keep-interrupts-off-workers" \
+       "$ART/appliance/keep-interrupts-off-workers" \
+  && [ -x "$BOX/usr/lib/prisma-routing/keep-interrupts-off-workers" ] \
+  && ok "the upgraded box has the script, and it can run" \
+  || bad "the upgrade did not install keep-interrupts-off-workers"
+
+echo
 echo "=== an upgrade from before 0.152.1 pins mtu 9000, once (#592) ==="
 # Through the artifact's own entry point, on a box whose stamp is 0.151.17 and
 # whose saved configuration names a VLAN and a loopback with no mtu - which

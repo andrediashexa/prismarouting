@@ -140,8 +140,13 @@ with tempfile.TemporaryDirectory() as root:
     check(run(root)[0] == 0, "main(): a box with no /proc/irq")
 
 print("=== who runs it ===")
+# A patch may not change install.sh, so 0.165.1 installs it from
+# appliance/upgrade. A box installed from the next medium never runs that file.
+with open(os.path.join(REPO, "VERSION")) as h:
+    version = tuple(int(x) for x in h.read().strip().split("."))
+medium = version[2] == 0 and version > (0, 165, 1)
 for f in ("appliance/prisma-hot-card", "appliance/watch-the-dataplane",
-          "appliance/install.sh"):
+          "appliance/upgrade") + (("appliance/install.sh",) if medium else ()):
     with open(os.path.join(REPO, f)) as h:
         check("keep-interrupts-off-workers" in h.read(), f)
 print("\nALL TESTS PASSED" if not fail else f"\n{fail} FAILED")
