@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Packets a second of each interface, over SNMP**
+  ([#778](https://github.com/andrediashexa/hexarouting/issues/778)).
+  `prInterfaceTable` has every packet in and out as counters, and the rate each
+  way as a gauge. The Zabbix template and the Grafana dashboard have it. An
+  attack of small packets is few bits, and was invisible on both.
+
 - **A ConnectX-3 delivers each packet to the worker that owns its subscriber**
   ([#29](https://github.com/andrediashexa/hexarouting/issues/29)). The card
   spread packets by a hash that knows nothing of owners, and with 8 workers

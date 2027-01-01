@@ -1953,6 +1953,7 @@ def linux_cards(root=SYS_CLASS_NET, skip=()):
                      and int(sp) > 0 else 0,
             "mac": _read(os.path.join(d, "address")),
             "in_octets": st("rx_bytes"), "out_octets": st("tx_bytes"),
+            "in_packets": st("rx_packets"), "out_packets": st("tx_packets"),
             "in_ucast": st("rx_packets") - st("multicast"),
             "out_ucast": st("tx_packets"),
             "in_mcast": st("multicast"), "in_bcast": 0,
@@ -2007,6 +2008,7 @@ def vpp_cards(names, counters, attrs, hw, aliases):
             "mtu": a.get("mtu", 0), "speed": h.get("speed", 0),
             "mac": h.get("mac", ""),
             "in_octets": c("rx", idx, 1), "out_octets": c("tx", idx, 1),
+            "in_packets": c("rx", idx, 0), "out_packets": c("tx", idx, 0),
             "in_ucast": ucast("rx", idx), "out_ucast": ucast("tx", idx),
             "in_mcast": c("rx-multicast", idx, 0), "in_bcast": c("rx-broadcast", idx, 0),
             "out_mcast": c("tx-multicast", idx, 0), "out_bcast": c("tx-broadcast", idx, 0),
@@ -2173,12 +2175,54 @@ def ask_interface_dump():
     return None
 
 
+#: prInterface (#778): every interface's packets, and packets a second.
+PPS = "26"
+
+
+def packet_rates(was, was_at, cards, now):
+    """
+    {name: (in, out)} packets a second between the reading `was` ({name: (in,
+    out)}, taken at `was_at`) and `cards`. An interface with no earlier
+    reading, or whose counters went back to zero between the two, is left out:
+    a rate nobody measured is not zero.
+    """
+    out = {}
+    for r in cards:
+        a, b = was.get(r["name"]), (r["in_packets"], r["out_packets"])
+        if a and now > was_at and b[0] >= a[0] and b[1] >= a[1]:
+            out[r["name"]] = tuple(round((y - x) / (now - was_at))
+                                   for x, y in zip(a, b))
+    return out
+
+
+def packet_rows(base, cards, indexes, rates):
+    """prInterfaceTable's rows under `base` (#778)."""
+    out = []
+    for r in cards:
+        i, e = indexes[r["name"]], f"{base}.{PPS}.1.1"
+        out += [(f"{e}.2.{i}", "string", r["name"]),
+                (f"{e}.3.{i}", "counter64", r["in_packets"]),
+                (f"{e}.4.{i}", "counter64", r["out_packets"])]
+        if r["name"] in rates:
+            out += [(f"{e}.{col}.{i}", "gauge", min(v, 2 ** 32 - 1))
+                    for col, v in zip((5, 6), rates[r["name"]])]
+    return out
+
+
 class Interfaces:
     """The interface rows, read at most once every CACHE_SECONDS."""
 
     def __init__(self):
         self.at = 0.0
         self.rows = []
+        self.packets = []
+        self.was = {}
+
+    # not a unit: refresh() below, and packet_rows() of what it read, which
+    # appliance/test_snmp_agent.py holds
+    def packet_table(self):
+        self.refresh()
+        return self.packets
 
     # not a unit: runs vpp_get_stats and vppctl against a live dataplane;
     # what it builds is vpp_cards/linux_cards/if_rows, each held by
@@ -2207,8 +2251,13 @@ class Interfaces:
                    for n in names.values()}
         cards = vpp_cards(names, counters, attrs, hw, aliases)
         cards += linux_cards(skip={r["name"] for r in cards})
-        self.rows = if_rows(cards, if_indexes([r["name"] for r in cards]))
-        self.at = time.time()
+        indexes, now = if_indexes([r["name"] for r in cards]), time.time()
+        self.rows = if_rows(cards, indexes)
+        self.packets = packet_rows(f"1.3.6.1.4.1.{ENTERPRISE}.1", cards, indexes,
+                                   packet_rates(self.was, self.at, cards, now))
+        self.was = {r["name"]: (r["in_packets"], r["out_packets"])
+                    for r in cards}
+        self.at = now
         return self.rows
 
 
@@ -3478,7 +3527,8 @@ def as_key(oid):
 # that reaches it, so a poll of the pools still waits on neither.
 LAZY = [(XCVR, lambda: TRANSCEIVERS.refresh()),
         (SENSOR_TH, lambda: ENTITIES.refresh()),
-        (BNG, lambda: BNG_READER.refresh())]
+        (BNG, lambda: BNG_READER.refresh()),
+        (PPS, lambda: INTERFACES.packet_table())]
 
 
 def in_subtree(rows, prefix):

@@ -283,6 +283,15 @@ BUILD=$($PM PRISMA-ROUTING-MIB::prSystemDataplaneBuild.0 2>&1)
 CURRENT=$($PM PRISMA-ROUTING-MIB::prSystemDataplaneCurrent.0 2>&1)
 TCPON=$($PM PRISMA-ROUTING-MIB::prLogTransportEnabled.1 2>&1)
 FIT=$($PM PRISMA-ROUTING-MIB::prSessionsFit.0 2>&1)
+# prInterface (#778): pg0's packets, by GET as an NMS polls them, against the
+# dataplane's own count; and the rate, once there are two readings 10 s apart
+# with packets sent between them.
+PKIN=$($PM PRISMA-ROUTING-MIB::prInterfacePacketsIn.$PG0 2>&1)
+PKVPP=$(vpp_get_stats socket-name /run/vpp/stats.sock dump '^/if/rx$' 2>/dev/null \
+        | awk -v n="$(vc show interface pg0 | awk '$1 == "pg0" { print $2; exit }')" \
+          '$1 == "[" n { s += $4 } END { print s + 0 }')
+sleep 11
+PPSIN=$($PM PRISMA-ROUTING-MIB::prInterfacePpsIn.$PG0 2>&1)
 WSESS=$(snmpwalk -v2c -c hexro -M /tmp/mibs -m PRISMA-ROUTING-MIB -Ovq 127.0.0.1 \
         PRISMA-ROUTING-MIB::prWorkerSessions 2>&1)
 VRIF=$($PM PRISMA-ROUTING-MIB::prVrrpInterface.1 2>&1)
@@ -587,6 +596,10 @@ expect "the TCP transport reads off, as configured" test "$TCPON" = "false"
 # Within a percent of the VTY's figure: the heap moves between two reads.
 expect "the sessions that fit agree with show cgnat memory ($FIT, ${DP_FIT:-unread})" \
   sh -c "[ -n \"$DP_FIT\" ] && [ \$(( ($FIT - $DP_FIT) * 100 / $DP_FIT )) -ge -1 ] && [ \$(( ($FIT - $DP_FIT) * 100 / $DP_FIT )) -le 1 ]"
+expect "pg0's packets over SNMP are the dataplane's ($PKIN, $PKVPP)" \
+  sh -c "[ \"$PKIN\" -gt 0 ] && [ \"$PKIN\" -eq \"$PKVPP\" ]"
+expect "and packets a second is a number once there are two readings ($PPSIN)" \
+  sh -c "[ \"$PPSIN\" -ge 0 ]"
 expect "the worker table carries the three sessions" \
   sh -c "printf '%s\\n' \"$WSESS\" | awk '{s += \$1} END {exit !(s == 3)}'"
 expect "the VRRP router is read on its interface, by name ($VRIF)" test "$VRIF" = "pg0"

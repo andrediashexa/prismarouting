@@ -567,6 +567,12 @@ for _o, _t, _v in agent.entity_rows(
 # fixture's is not one.
 for _o, _t, _v in agent.box_rows("1.3.6.1.4.1.99999.1", {"link": [(0, 1, 2)]}):
     _served[_o[len("1.3.6.1.4.1.99999."):]] = _t
+# prInterface (#778) is read when a request reaches .26: one interface, with
+# a rate.
+for _o, _t, _v in agent.packet_rows("1.3.6.1.4.1.99999.1", [
+        {"name": "ens19", "in_packets": 1, "out_packets": 2}], {"ens19": 3},
+        {"ens19": (4, 5)}):
+    _served[_o[len("1.3.6.1.4.1.99999."):]] = _t
 # prBng (#597) is read only when a request reaches .22 (subtree_wanted()), so
 # oid_table() has none of it: the fixture's control plane, running, with
 # both servers - every column of the table among them.
@@ -1383,6 +1389,25 @@ check(e["out_ucast"] == 9 and cards[1]["in_ucast"] == 7,
       f"out {e['out_ucast']}, sub-interface in {cards[1]['in_ucast']}")
 check(cards[1]["oper"] == "down" and cards[1]["speed"] == 10 ** 10,
       f"a sub-interface admin down is oper down, on its card's speed: {cards[1]}")
+
+# #778: packets of every kind, and the rate between two readings.
+check((e["in_packets"], e["out_packets"]) == (counters["rx"][1][0], 9),
+      f"#778: all of ens19's packets, not its unicast alone: {e}")
+_two = [{"name": "a", "in_packets": 3000, "out_packets": 500},
+        {"name": "b", "in_packets": 5, "out_packets": 5},
+        {"name": "c", "in_packets": 9, "out_packets": 9}]
+_rt = agent.packet_rates({"a": (1000, 500), "b": (6, 0)}, 100.0, _two, 110.0)
+check(_rt == {"a": (200, 0)},
+      f"#778: a rate for the one read twice, none for the one whose counters "
+      f"went back or the one just made: {_rt}")
+check(agent.packet_rates({"a": (1000, 500)}, 110.0, _two, 110.0) == {},
+      "#778: and none between two readings at the same moment")
+_pr = agent.packet_rows("B", _two[:2], {"a": 7, "b": 8}, _rt)
+check(_pr == [("B.26.1.1.2.7", "string", "a"), ("B.26.1.1.3.7", "counter64", 3000),
+              ("B.26.1.1.4.7", "counter64", 500), ("B.26.1.1.5.7", "gauge", 200),
+              ("B.26.1.1.6.7", "gauge", 0), ("B.26.1.1.2.8", "string", "b"),
+              ("B.26.1.1.3.8", "counter64", 5), ("B.26.1.1.4.8", "counter64", 5)],
+      f"#778: the rows, with no gauge where there is no rate: {_pr}")
 
 # The Linux side: a physical card the dataplane has not got, and a tap that
 # is only the inside of a pair.
@@ -2229,9 +2254,9 @@ check(not agent.subtree_wanted("GET", _k("1.3.6.1.4.1.67033.1.22.1.0"), None, No
       "#597: no enterprise number, no prBng")
 # #608: prTransceiver and prSensorThresholdTable are read the same way, in
 # OID order so a GETNEXT that runs out of one reaches the next.
-check([a for a, _f in agent.LAZY] == [agent.XCVR, agent.SENSOR_TH, agent.BNG]
-      == ["20", "21", "22"],
-      "#608: .20, .21 and .22 served by the enterprise process, in order")
+check([a for a, _f in agent.LAZY] == [agent.XCVR, agent.SENSOR_TH, agent.BNG, agent.PPS]
+      == ["20", "21", "22", "26"],
+      "#608, #778: .20, .21, .22 and .26 served by the enterprise process, in order")
 check(agent.subtree_wanted("GET", _k("1.3.6.1.4.1.67033.1.20.1.1.2.1"), None,
                            _k("1.3.6.1.4.1.67033.1.20"))
       and agent.subtree_wanted("GETNEXT", _k("1.3.6.1.4.1.67033.1.20.2.1.3.1.1"),

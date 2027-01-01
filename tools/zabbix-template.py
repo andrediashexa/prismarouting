@@ -582,6 +582,11 @@ def build():
              k("in"), "FLOAT", units="bps", pre=[CPS, X8], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
         item("Interface {#IFNAME}({#IFALIAS}): bits sent", "1.3.6.1.2.1.31.1.1.1.10.{#SNMPINDEX}",
              k("out"), "FLOAT", units="bps", pre=[CPS, X8], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
+        # #778: every kind of packet together, which IF-MIB has in three.
+        item("Interface {#IFNAME}({#IFALIAS}): packets received", f"{P}.26.1.1.3.{{#SNMPINDEX}}",
+             k("in.packets"), "FLOAT", units="pps", pre=[CPS], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
+        item("Interface {#IFNAME}({#IFALIAS}): packets sent", f"{P}.26.1.1.4.{{#SNMPINDEX}}",
+             k("out.packets"), "FLOAT", units="pps", pre=[CPS], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
         item("Interface {#IFNAME}({#IFALIAS}): inbound errors", "1.3.6.1.2.1.2.2.1.14.{#SNMPINDEX}",
              k("in.errors"), "FLOAT", pre=[CPS], tags=[("component", "network"), ("interface", "{#IFNAME}")]),
         item("Interface {#IFNAME}({#IFALIAS}): outbound errors", "1.3.6.1.2.1.2.2.1.20.{#SNMPINDEX}",

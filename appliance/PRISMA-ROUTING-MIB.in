@@ -32,13 +32,17 @@ IMPORTS
         FROM ENTITY-MIB;
 
 prismaRouting MODULE-IDENTITY
-    LAST-UPDATED "202612310000Z"
+    LAST-UPDATED "202701010000Z"
     ORGANIZATION "NetConfig"
     CONTACT-INFO "https://prismarouting.com.br"
     DESCRIPTION
         "Prisma Routing's CGNAT, the transports of its connection records,
         and the build the box runs. Read-only: every object is
         read-only, and the agent refuses every SET."
+    REVISION "202701010000Z"
+    DESCRIPTION
+        "Each interface's packets, and packets a second, each way, under
+        prInterface (#778)."
     REVISION "202612310000Z"
     DESCRIPTION
         "What crosses the link between two processors, QPI or UPI, each way,
@@ -2674,6 +2678,87 @@ prProcessorLinkReceived OBJECT-TYPE
     DESCRIPTION "Bytes this processor received from the other, likewise."
     ::= { prProcessorLinkEntry 3 }
 
+prInterface OBJECT IDENTIFIER ::= { prObjects 26 }
+
+prInterfaceTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF PrInterfaceEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION
+        "The packets of each interface IF-MIB lists, every kind together:
+        unicast, multicast and broadcast. Packets, not bits, are what fill a
+        card or a worker."
+    ::= { prInterface 1 }
+
+prInterfaceEntry OBJECT-TYPE
+    SYNTAX      PrInterfaceEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One interface."
+    INDEX       { prInterfaceIndex }
+    ::= { prInterfaceTable 1 }
+
+PrInterfaceEntry ::= SEQUENCE {
+    prInterfaceIndex       Unsigned32,
+    prInterfaceName        DisplayString,
+    prInterfacePacketsIn   Counter64,
+    prInterfacePacketsOut  Counter64,
+    prInterfacePpsIn       Gauge32,
+    prInterfacePpsOut      Gauge32
+}
+
+prInterfaceIndex OBJECT-TYPE
+    SYNTAX      Unsigned32 (1..4294967295)
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "The interface's ifIndex in IF-MIB."
+    ::= { prInterfaceEntry 1 }
+
+prInterfaceName OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The interface's ifName in IF-MIB."
+    ::= { prInterfaceEntry 2 }
+
+prInterfacePacketsIn OBJECT-TYPE
+    SYNTAX      Counter64
+    UNITS       "packets"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Packets received. What the card dropped before the dataplane is in
+        ifInDiscards and not here."
+    ::= { prInterfaceEntry 3 }
+
+prInterfacePacketsOut OBJECT-TYPE
+    SYNTAX      Counter64
+    UNITS       "packets"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Packets sent."
+    ::= { prInterfaceEntry 4 }
+
+prInterfacePpsIn OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "packets per second"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Packets received a second, the mean between the agent's last two
+        readings: ten seconds apart, or as long as nobody asked. Absent until
+        there are two, and when the dataplane restarted between them. With
+        more than one poller the counters are the better source."
+    ::= { prInterfaceEntry 5 }
+
+prInterfacePpsOut OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "packets per second"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Packets sent a second, likewise."
+    ::= { prInterfaceEntry 6 }
+
 prGroups       OBJECT IDENTIFIER ::= { prConformance 1 }
 prCompliances  OBJECT IDENTIFIER ::= { prConformance 2 }
 
@@ -2870,6 +2955,13 @@ prProcessorLinkGroup OBJECT-GROUP
     DESCRIPTION "The link between the processors."
     ::= { prGroups 21 }
 
+prInterfaceGroup OBJECT-GROUP
+    OBJECTS { prInterfaceName, prInterfacePacketsIn, prInterfacePacketsOut,
+              prInterfacePpsIn, prInterfacePpsOut }
+    STATUS      current
+    DESCRIPTION "Each interface's packets."
+    ::= { prGroups 22 }
+
 prCompliance MODULE-COMPLIANCE
     STATUS      current
     DESCRIPTION "What every Prisma Routing box serves."
@@ -2881,7 +2973,8 @@ prCompliance MODULE-COMPLIANCE
                            prTransceiverGroup, prSensorGroup, prBngGroup,
                            prBngShaperGroup, prTunnelGroup, prIpsecGroup,
                            prPathQualityGroup, prSteeringGroup,
-                           prPppoeClientGroup, prProcessorLinkGroup }
+                           prPppoeClientGroup, prProcessorLinkGroup,
+                           prInterfaceGroup }
     ::= { prCompliances 1 }
 
 END
