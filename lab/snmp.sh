@@ -286,12 +286,12 @@ FIT=$($PM PRISMA-ROUTING-MIB::prSessionsFit.0 2>&1)
 # prInterface (#778): pg0's packets, by GET as an NMS polls them, against the
 # dataplane's own count; and the rate, once there are two readings 10 s apart
 # with packets sent between them.
-PKIN=$($PM PRISMA-ROUTING-MIB::prInterfacePacketsIn.$PG0 2>&1)
+PKIN=$($PM PRISMA-ROUTING-MIB::prInterfacePacketsIn.$PG0 2>&1 | awk '{ print $1 }')
 PKVPP=$(vpp_get_stats socket-name /run/vpp/stats.sock dump '^/if/rx$' 2>/dev/null \
         | awk -v n="$(vc show interface pg0 | awk '$1 == "pg0" { print $2; exit }')" \
           '$1 == "[" n { s += $4 } END { print s + 0 }')
 sleep 11
-PPSIN=$($PM PRISMA-ROUTING-MIB::prInterfacePpsIn.$PG0 2>&1)
+PPSIN=$($PM PRISMA-ROUTING-MIB::prInterfacePpsIn.$PG0 2>&1 | awk '{ print $1 }')
 WSESS=$(snmpwalk -v2c -c hexro -M /tmp/mibs -m PRISMA-ROUTING-MIB -Ovq 127.0.0.1 \
         PRISMA-ROUTING-MIB::prWorkerSessions 2>&1)
 VRIF=$($PM PRISMA-ROUTING-MIB::prVrrpInterface.1 2>&1)
