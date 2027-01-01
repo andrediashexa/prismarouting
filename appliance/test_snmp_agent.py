@@ -1358,11 +1358,13 @@ check(agent.api_speed_bps(0) == 0 and agent.api_speed_bps(None) == 0
       and agent.api_speed_bps("x") == 0 and agent.api_speed_bps(100000) == 10 ** 8
       and agent.api_speed_bps(0xFFFFFFFF) == 0,
       "api_speed_bps: kbps scaled to bits, unknown and garbage are 0")
-check("show hardware-interfaces" not in
-      "".join(l for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                           "prisma-routing-snmp-agent"))
-              if "vppctl(" in l),
-      "the agent runs no vppctl call that stops the workers (#728)")
+_calls = "".join(l for l in open(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "prisma-routing-snmp-agent"))
+    if "vppctl(" in l)
+for _slow in ("show hardware-interfaces", "show memory"):
+    check(_slow not in _calls,
+          f"the agent asks for `{_slow}`, which stops the workers long enough "
+          f"to lose packets (#728, #777)")
 
 cards = agent.vpp_cards(names, counters, attrs, hw, {"ens19": "uplink"})
 check([r["name"] for r in cards] == ["ens19", "ens19.100"],
