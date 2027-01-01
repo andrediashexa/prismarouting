@@ -79,6 +79,29 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **Removing idle sessions no longer stops the workers**
+  ([#779](https://github.com/andrediashexa/hexarouting/issues/779),
+  [#772](https://github.com/andrediashexa/hexarouting/issues/772)). Sessions
+  opened together reach their idle time together, and the main thread stopped
+  every worker up to 1,000 times in ten seconds to remove them. Each worker now
+  removes its own, and looks for its own blocks past their hold-down. On a DL360
+  Gen9 with a ConnectX-3 and 30 Gbps of an ISP's evening, four minutes with 120
+  s of UDP idle time lost 0.126% of the downloads before and 0.042% after. The
+  longest stop went from 0.96 ms to 0.06 ms. A block goes back to
+  the pool up to a second later than before. ESP and GRE sessions are still
+  removed by the main thread, because their entry is shared by every worker.
+
+- **A card's interrupts are kept off the workers' cores**
+  ([#766](https://github.com/andrediashexa/hexarouting/issues/766)). A card with
+  no DPDK driver is emptied by the kernel on the core its interrupt lands on. On
+  a worker's core, a flood on that card left the worker with no processor, and
+  VPP aborted: the whole dataplane fell because of one port. The box now moves
+  every interrupt to cores no worker has, when a card is attached and every five
+  seconds after.
+  Measured on that DL360 with 6.2 Mpps into one port: the worker waited 24.6 s
+  of 40 for its core before, and 0 after. The abort itself was not reproduced in
+  that run.
+
 ## 0.165.0 - A ConnectX-3 loses less, and monitoring loses nothing
 
 ### Added

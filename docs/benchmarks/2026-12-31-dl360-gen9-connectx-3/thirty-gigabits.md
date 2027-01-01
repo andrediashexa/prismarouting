@@ -130,6 +130,10 @@ xychart-beta
 - The attempt before these runs is void: the script was not executable and nothing was sent.
 - A run for this card **MUST** last longer than the longest idle time in use, or it does not see this.
 
+### The released 0.165.0
+
+2027-01-01. The box was upgraded with `system upgrade 0.165.0` and rebooted, with nothing of the bench left in its way. It came back with the setting above by itself, each packet on its owner, and a heap of 8 GB. 30 Gbps down and 5.2 up for 40 seconds, no flow control: 73,357 of 119,726,491 downloads lost, **0.061%**, none refused, and no upload lost. Forty seconds do not reach the idle time, so this says nothing of #779.
+
 ## Where the packets go
 
 15 seconds, 19 workers, no pause frames. Every number is a counter's difference.

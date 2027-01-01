@@ -284,6 +284,15 @@ if [ -z "$DESTDIR" ]; then
   udevadm control --reload >/dev/null 2>&1 || true
 fi
 
+# THE INTERRUPTS OFF THE WORKERS' CORES (#766): prisma-hot-card and
+# watch-the-dataplane, installed above, run this file when it is there. The
+# watch runs every five seconds, so it acts at once and with no restart.
+#
+# HERE AND NOT IN install.sh, which is the medium's too and a patch may not
+# change. test/test_keep_interrupts.py refuses the next medium without it.
+install -D -m 0755 "$ART/appliance/keep-interrupts-off-workers" \
+  "$DESTDIR/usr/lib/prisma-routing/keep-interrupts-off-workers"
+
 # SNMP (#608): the product's subtree is ONE registration now. The release
 # before registered prTransceiver (.20) and prSensorThresholdTable (.21) on
 # lines of their own, nested under it, and net-snmp 5.9.3 sends a GET under a

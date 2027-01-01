@@ -1,0 +1,114 @@
+#!/usr/bin/python3
+"""No interrupt is served by a core a dataplane worker polls on (#766).
+
+    keep-interrupts-off-workers        move them, and say what was moved
+
+WHY. A card read through the kernel's driver is emptied by the kernel on the
+core its interrupt lands on, and the kernel does that before anything else
+there. Measured on a DL360 Gen9 with a ConnectX-3 and one flow of 4 million
+packets a second: ksoftirqd/19 had core 19 whole, the worker on that core got
+no processor for over 2 s, and VPP aborts when a worker does not answer for
+one. 4 rounds of 4 aborted; 0 of 4 with the card's interrupts on free cores.
+
+NOT irqbalance's ban alone, which the tuner writes: nothing runs irqbalance on
+this box, so the ban acts on nothing. And not once: a driver asks for its
+interrupts again, where it likes, each time its rings or its link change. So
+prisma-hot-card runs this when it attaches a card, and watch-the-dataplane at
+every tick.
+
+WHERE THEY GO. To the cores that are no worker's, on the card's own processor
+when it has one free, and not to the core of VPP's main thread while there is
+another: a flood takes the core it lands on.
+"""
+import os
+import re
+import sys
+
+ROOT = os.environ.get("PRISMA_ROOT", "")
+STARTUP = os.environ.get("PRISMA_VPP_STARTUP", ROOT + "/etc/vpp/startup.conf")
+CPU = ROOT + "/sys/devices/system/cpu"
+NODE = ROOT + "/sys/devices/system/node"
+IRQ = ROOT + "/proc/irq"
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def cpuset(text):
+    """"1-3,8" as a set. What is not a list of cpus is no cpu."""
+    out = set()
+    for part in text.split(","):
+        m = re.fullmatch(r"\s*(\d+)(?:-(\d+))?\s*", part)
+        if m:
+            out.update(range(int(m[1]), int(m[2] or m[1]) + 1))
+    return out
+
+
+def workers_and_main(conf):
+    """The workers' cores and the main thread's, as startup.conf has them."""
+    conf = re.sub(r"#.*", "", conf)
+    w = re.search(r"\bcorelist-workers\s+(\S+)", conf)
+    m = re.search(r"\bmain-core\s+(\d+)", conf)
+    return cpuset(w[1]) if w else set(), {int(m[1])} if m else set()
+
+
+def where_to(free, main, node):
+    """The cores an interrupt may go to: of its card's processor if that has
+    one free, and not the main thread's while there is another."""
+    for choice in ((free & node) - main, free - main, free):
+        if choice:
+            return sorted(choice)
+    return []
+
+
+def main():
+    workers, main_core = workers_and_main(read(STARTUP))
+    if not workers:
+        return 0
+    # The sibling of a worker's core too: isolcpus has both, and the kernel
+    # working on one takes half of the other.
+    kept = workers | cpuset(read(CPU + "/isolated"))
+    free = cpuset(read(CPU + "/online")) - kept
+    if not free:
+        return 0
+    moved = []
+    try:
+        irqs = sorted((i for i in os.listdir(IRQ) if i.isdigit()), key=int)
+    except OSError:
+        return 0
+    for i in irqs:
+        now = read(f"{IRQ}/{i}/effective_affinity_list") \
+            or read(f"{IRQ}/{i}/smp_affinity_list")
+        if not cpuset(now) & kept:
+            continue
+        node = read(f"{IRQ}/{i}/node")
+        cores = where_to(free, main_core,
+                         cpuset(read(f"{NODE}/node{node}/cpulist"))
+                         if node.isdigit() else set())
+        # By its number and not by turn: a driver that asks for one again is
+        # alone in its tick, and by turn each of those would go to the first.
+        core = cores[int(i) % len(cores)]
+        try:
+            with open(f"{IRQ}/{i}/smp_affinity_list", "w") as f:
+                f.write(f"{core}\n")
+        except OSError:
+            # The kernel places some itself and refuses to be told (a disk
+            # controller's, one a core): nothing arrives there but what that
+            # core asked for.
+            continue
+        name = next((d for d in sorted(os.listdir(f"{IRQ}/{i}"))
+                     if os.path.isdir(f"{IRQ}/{i}/{d}")), "?")
+        moved.append(f"{name} ({i}) {now} -> {core}")
+    if moved:
+        print(f"interrupts: {len(moved)} moved off the workers' cores: "
+              + ", ".join(moved[:4]) + (", ..." if len(moved) > 4 else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
