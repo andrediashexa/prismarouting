@@ -84,9 +84,8 @@ version has a chance of seeing it.
   each port, and none are: 2,927 million packets in ten minutes at 30 Gbps.
   A dataplane with its processors full carries about 10% more. The tuner asks
   for it where every DPDK card is a ConnectX-3, and gives such a box 8 workers
-  instead of all there is room for: ten minutes at 30 Gbps lost 0.31% of the
-  downloads with 19 and 0.20% with 8. With the sender obeying the card's
-  pause frames, 8 lost 0.0001%.
+  instead of all there is room for: ten minutes at 30 Gbps lost 0.36% of the
+  downloads with 19 and 0.20% with 8.
   `PRISMA_MAX_WORKERS` still decides when it is set. `vppctl show bpa rss`
   says which cards are aligned and why another is not.
 

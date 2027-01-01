@@ -1481,8 +1481,8 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
 
     # A CONNECTX-3 HAS EIGHT QUEUES A PORT TO GIVE (#774), SO EIGHT WORKERS
     # (#29). Measured on a DL360 Gen9, ten minutes at 30 Gbps of an ISP's
-    # evening: 19 workers lost 0.31% of the downloads and 8 lost 0.20%, or
-    # 0.0001% when the sender obeys pause frames. And with one queue
+    # evening: 19 workers lost 0.36% of the downloads and 8 lost 0.20%. And
+    # with one queue
     # a worker the card can deliver each packet to the worker that owns its
     # subscriber: see bpa_rsskey.h. A box with fewer workers keeps them all -
     # a third core is worth more than the alignment - and is aligned when

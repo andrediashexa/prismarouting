@@ -1636,7 +1636,7 @@ two-port ConnectX-3:
 | One `dev` stanza an address, `name ens2,ens2d1`, in `dev_port` order | `prisma-routing-tune`, and VPP's DPDK plugin with `build/vpp-dpdk-two-ports.patch` | VPP gives both ports one name and drops the second |
 | The netdev is renamed `xdp-ens2`, and loses its altnames | `prisma-hot-card dpdk-names` | the Linux end cannot be made, "error -13", and no configuration loads |
 | A number of receive queues that is a power of two, and 8 at the most, ConnectX-3 only | `prisma-routing-tune` | DPDK spreads the traffic over no other number; with 16 on each port the card lost half of two-way traffic before the dataplane saw it (#774) |
-| Eight workers at the most, when it is the only kind of card, and `bpa { rss-align on }` with 2, 4 or 8 | `prisma-routing-tune`, and DPDK's driver with `build/dpdk-mlx4-rss-key.patch` | ten minutes at 30 Gbps lost 0.31% of the downloads with 19 workers and 0.20% with 8, and 87% of the packets changed worker (#29) |
+| Eight workers at the most, when it is the only kind of card, and `bpa { rss-align on }` with 2, 4 or 8 | `prisma-routing-tune`, and DPDK's driver with `build/dpdk-mlx4-rss-key.patch` | ten minutes at 30 Gbps lost 0.36% of the downloads with 19 workers and 0.20% with 8, and 87% of the packets changed worker (#29) |
 
 - **The command line and not `/etc/modprobe.d`:** `mlx4_core` is loaded from
   the initramfs, which has its own copy of that directory. So a box that gets
