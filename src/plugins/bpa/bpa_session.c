@@ -186,6 +186,7 @@ bpa_sub_get (bpa_per_thread_t *pt, const bpa_pool_t *p, u32 pool_index,
     return pool_elt_at_index (pt->subs, q[0]);
 
   pool_get_zero (pt->subs, sub);
+  sub->pool_index = pool_index;
   bpa_sub_add_block (sub, p, b);
   hash_set (pt->sub_by_idx, key, sub - pt->subs);
   BPA_STAT (subscribers, pt, pool_index, 1);

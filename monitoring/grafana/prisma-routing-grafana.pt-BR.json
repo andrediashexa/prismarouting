@@ -1835,6 +1835,173 @@
     {
       "id": 16,
       "type": "timeseries",
+      "title": "Interface $interface: pacotes",
+      "datasource": {
+        "type": "alexanderzobnin-zabbix-datasource",
+        "uid": "${datasource}"
+      },
+      "description": "Pacotes por segundo, entrada para cima e saída espelhada para baixo. Muitos pacotes e poucos bits é a cara de um ataque de pacotes pequenos.",
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "queryType": "0",
+          "group": {
+            "filter": "$group"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "application": {
+            "filter": ""
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "item": {
+            "filter": "/^Interface ${interface:regex}: packets (received|sent)$/"
+          },
+          "functions": [],
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "disableDataAlignment": false,
+            "useZabbixValueMapping": false
+          }
+        }
+      ],
+      "transformations": [
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "^[^:]+: (.*)$",
+            "renamePattern": "$1"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": ".*packets received$",
+            "renamePattern": "Entrada"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": ".*packets sent$",
+            "renamePattern": "Saída"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps",
+          "mappings": [],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 20,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "pps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Saída"
+            },
+            "properties": [
+              {
+                "id": "custom.transform",
+                "value": "negative-Y"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Entrada"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "repeat": "interface",
+      "repeatDirection": "h",
+      "maxPerRow": 2
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
       "title": "Descartes de entrada",
       "datasource": {
         "type": "alexanderzobnin-zabbix-datasource",
@@ -1843,7 +2010,7 @@
       "description": "Pacotes que chegaram pelas interfaces selecionadas e foram descartados, por segundo.",
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 36,
         "w": 12,
         "h": 8
       },
@@ -1957,7 +2124,7 @@
       }
     },
     {
-      "id": 17,
+      "id": 18,
       "type": "timeseries",
       "title": "Erros",
       "datasource": {
@@ -1967,7 +2134,7 @@
       "description": "Pacotes com erro nas interfaces selecionadas, por segundo.",
       "gridPos": {
         "x": 12,
-        "y": 28,
+        "y": 36,
         "w": 12,
         "h": 8
       },
@@ -2087,20 +2254,20 @@
       }
     },
     {
-      "id": 18,
+      "id": 19,
       "type": "row",
       "title": "CGNAT",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 44,
         "w": 24,
         "h": 1
       },
       "panels": []
     },
     {
-      "id": 19,
+      "id": 20,
       "type": "timeseries",
       "title": "Sessões e assinantes",
       "datasource": {
@@ -2110,7 +2277,7 @@
       "description": "",
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 45,
         "w": 12,
         "h": 8
       },
@@ -2294,7 +2461,7 @@
       }
     },
     {
-      "id": 20,
+      "id": 21,
       "type": "timeseries",
       "title": "Recusas de porta e descartes",
       "datasource": {
@@ -2304,7 +2471,7 @@
       "description": "Recusas: conexão nova sem porta livre no bloco do assinante. Descartes: pacotes que o CGNAT não traduziu.",
       "gridPos": {
         "x": 12,
-        "y": 37,
+        "y": 45,
         "w": 12,
         "h": 8
       },
@@ -2485,7 +2652,7 @@
       }
     },
     {
-      "id": 21,
+      "id": 22,
       "type": "bargauge",
       "title": "Sessões por worker",
       "datasource": {
@@ -2495,7 +2662,7 @@
       "description": "Distribuição das sessões entre os workers do dataplane. Barras parecidas = carga bem distribuída.",
       "gridPos": {
         "x": 0,
-        "y": 45,
+        "y": 53,
         "w": 8,
         "h": 9
       },
@@ -2597,7 +2764,7 @@
       }
     },
     {
-      "id": 22,
+      "id": 23,
       "type": "bargauge",
       "title": "Assinantes por worker",
       "datasource": {
@@ -2607,7 +2774,7 @@
       "description": "",
       "gridPos": {
         "x": 8,
-        "y": 45,
+        "y": 53,
         "w": 8,
         "h": 9
       },
@@ -2709,7 +2876,7 @@
       }
     },
     {
-      "id": 23,
+      "id": 24,
       "type": "timeseries",
       "title": "Pool: blocos em uso",
       "datasource": {
@@ -2719,7 +2886,7 @@
       "description": "Ocupação dos blocos do pool ao longo do tempo, com as faixas de aviso (80%) e crítico (95%).",
       "gridPos": {
         "x": 16,
-        "y": 45,
+        "y": 53,
         "w": 8,
         "h": 9
       },
@@ -2840,7 +3007,7 @@
       }
     },
     {
-      "id": 24,
+      "id": 25,
       "type": "timeseries",
       "title": "Portas",
       "datasource": {
@@ -2850,7 +3017,7 @@
       "description": "Portas reservadas são as dos blocos entregues aos assinantes; em uso são as que têm sessão agora.",
       "gridPos": {
         "x": 0,
-        "y": 54,
+        "y": 62,
         "w": 24,
         "h": 7
       },
@@ -3033,20 +3200,20 @@
       }
     },
     {
-      "id": 25,
+      "id": 26,
       "type": "row",
       "title": "Roteamento",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 69,
         "w": 24,
         "h": 1
       },
       "panels": []
     },
     {
-      "id": 26,
+      "id": 27,
       "type": "stat",
       "title": "BGP: estabelecido há",
       "datasource": {
@@ -3056,7 +3223,7 @@
       "description": "",
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 70,
         "w": 8,
         "h": 6
       },
@@ -3165,7 +3332,7 @@
       }
     },
     {
-      "id": 27,
+      "id": 28,
       "type": "timeseries",
       "title": "BGP: updates por segundo",
       "datasource": {
@@ -3175,7 +3342,7 @@
       "description": "",
       "gridPos": {
         "x": 8,
-        "y": 62,
+        "y": 70,
         "w": 12,
         "h": 6
       },
@@ -3291,7 +3458,7 @@
       }
     },
     {
-      "id": 28,
+      "id": 29,
       "type": "stat",
       "title": "Rotas na FIB",
       "datasource": {
@@ -3301,7 +3468,7 @@
       "description": "Rotas IPv4 e IPv6 instaladas no dataplane",
       "gridPos": {
         "x": 20,
-        "y": 62,
+        "y": 70,
         "w": 4,
         "h": 6
       },
@@ -3395,20 +3562,20 @@
       }
     },
     {
-      "id": 29,
+      "id": 30,
       "type": "row",
       "title": "Sistema",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 76,
         "w": 24,
         "h": 1
       },
       "panels": []
     },
     {
-      "id": 30,
+      "id": 31,
       "type": "bargauge",
       "title": "CPU por núcleo",
       "datasource": {
@@ -3418,7 +3585,7 @@
       "description": "Os núcleos dos workers ficam em 100% por projeto: o DPDK consulta as placas sem parar. Só o núcleo de controle (o primeiro) diz algo sobre a carga do box.",
       "gridPos": {
         "x": 0,
-        "y": 69,
+        "y": 77,
         "w": 8,
         "h": 9
       },
@@ -3962,7 +4129,7 @@
       }
     },
     {
-      "id": 31,
+      "id": 32,
       "type": "timeseries",
       "title": "Load average",
       "datasource": {
@@ -3972,7 +4139,7 @@
       "description": "Inclui as threads dos workers, sempre ocupadas: um valor perto do número de workers é o normal.",
       "gridPos": {
         "x": 8,
-        "y": 69,
+        "y": 77,
         "w": 8,
         "h": 9
       },
@@ -4085,7 +4252,7 @@
       }
     },
     {
-      "id": 32,
+      "id": 33,
       "type": "stat",
       "title": "Memória disponível",
       "datasource": {
@@ -4095,7 +4262,7 @@
       "description": "Memória que o sistema ainda pode entregar. Aviso abaixo de 2 GiB, crítico abaixo de 512 MiB.",
       "gridPos": {
         "x": 16,
-        "y": 69,
+        "y": 77,
         "w": 8,
         "h": 5
       },
@@ -4198,7 +4365,7 @@
       }
     },
     {
-      "id": 33,
+      "id": 34,
       "type": "bargauge",
       "title": "Disco usado",
       "datasource": {
@@ -4208,7 +4375,7 @@
       "description": "",
       "gridPos": {
         "x": 16,
-        "y": 74,
+        "y": 82,
         "w": 8,
         "h": 4
       },
@@ -4319,7 +4486,7 @@
       }
     },
     {
-      "id": 34,
+      "id": 35,
       "type": "timeseries",
       "title": "Entre os processadores (QPI/UPI)",
       "datasource": {
@@ -4329,7 +4496,7 @@
       "description": "O que cada processador envia ao outro por causa da memória. Alto quando a placa está em um e o worker ou a memória dela no outro. Sem dados: um processador só, ou contadores que a máquina não expõe.",
       "gridPos": {
         "x": 0,
-        "y": 78,
+        "y": 86,
         "w": 24,
         "h": 8
       },

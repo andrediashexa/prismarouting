@@ -228,6 +228,9 @@ typedef struct
    */
   u8 near_full;
   u32 ports_seen;
+  /* Its pool, so that a walk over the records needs no hash (#777). In what
+   * was padding before rate_last: the record is no larger. */
+  u32 pool_index;
 
   /*
    * Token bucket for the creation rate, in sessions per second.

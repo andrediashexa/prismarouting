@@ -283,6 +283,15 @@ BUILD=$($PM PRISMA-ROUTING-MIB::prSystemDataplaneBuild.0 2>&1)
 CURRENT=$($PM PRISMA-ROUTING-MIB::prSystemDataplaneCurrent.0 2>&1)
 TCPON=$($PM PRISMA-ROUTING-MIB::prLogTransportEnabled.1 2>&1)
 FIT=$($PM PRISMA-ROUTING-MIB::prSessionsFit.0 2>&1)
+# prInterface (#778): pg0's packets, by GET as an NMS polls them, against the
+# dataplane's own count; and the rate, once there are two readings 10 s apart
+# with packets sent between them.
+PKIN=$($PM PRISMA-ROUTING-MIB::prInterfacePacketsIn.$PG0 2>&1 | awk '{ print $1 }')
+PKVPP=$(vpp_get_stats socket-name /run/vpp/stats.sock dump '^/if/rx$' 2>/dev/null \
+        | awk -v n="$(vc show interface pg0 | awk '$1 == "pg0" { print $2; exit }')" \
+          '$1 == "[" n { s += $4 } END { print s + 0 }')
+sleep 11
+PPSIN=$($PM PRISMA-ROUTING-MIB::prInterfacePpsIn.$PG0 2>&1 | awk '{ print $1 }')
 WSESS=$(snmpwalk -v2c -c hexro -M /tmp/mibs -m PRISMA-ROUTING-MIB -Ovq 127.0.0.1 \
         PRISMA-ROUTING-MIB::prWorkerSessions 2>&1)
 VRIF=$($PM PRISMA-ROUTING-MIB::prVrrpInterface.1 2>&1)
@@ -312,7 +321,18 @@ BNGACT=$($PM PRISMA-ROUTING-MIB::prBngSessionsActive.0 2>&1)
 BNGCOA=$($PM PRISMA-ROUTING-MIB::prBngCoaAcks.0 2>&1)
 BNGRAD=$(snmpwalk -v2c -c hexro -M /tmp/mibs -m PRISMA-ROUTING-MIB 127.0.0.1 \
          PRISMA-ROUTING-MIB::prBngRadiusTable 2>&1)
-DP_FIT=$($HX -c "show cgnat memory" 2>&1 | awk '/sessions that fit/ { gsub(",", "", $NF); print $NF }')
+# Both come from the statistics segment, which VPP fills every 10 s, and the
+# agent keeps an answer for 10 more (#777): a pool made a moment ago has taken
+# memory one of them has not seen. Asked again until both have.
+fit_apart() { [ -z "$DP_FIT" ] || ! [ "$FIT" -gt 0 ] 2>/dev/null \
+              || [ $(( (FIT - DP_FIT) * 100 / DP_FIT )) -ne 0 ]; }
+n=0
+while :; do
+  DP_FIT=$($HX -c "show cgnat memory" 2>&1 | awk '/sessions that fit/ { gsub(",", "", $NF); print $NF }')
+  fit_apart && [ "$n" -lt 4 ] || break
+  n=$((n + 1)); sleep 11
+  FIT=$($PM PRISMA-ROUTING-MIB::prSessionsFit.0 2>&1)
+done
 # NATV2-MIB, RFC 7659 (#512): the IETF's module, loaded as an NMS loads it,
 # one instance per pool. test/mibs carries it, cut from the RFC, with the two
 # modules it imports that Debian ships only in non-free.
@@ -576,6 +596,10 @@ expect "the TCP transport reads off, as configured" test "$TCPON" = "false"
 # Within a percent of the VTY's figure: the heap moves between two reads.
 expect "the sessions that fit agree with show cgnat memory ($FIT, ${DP_FIT:-unread})" \
   sh -c "[ -n \"$DP_FIT\" ] && [ \$(( ($FIT - $DP_FIT) * 100 / $DP_FIT )) -ge -1 ] && [ \$(( ($FIT - $DP_FIT) * 100 / $DP_FIT )) -le 1 ]"
+expect "pg0's packets over SNMP are the dataplane's ($PKIN, $PKVPP)" \
+  sh -c "[ \"$PKIN\" -gt 0 ] && [ \"$PKIN\" -eq \"$PKVPP\" ]"
+expect "and packets a second is a number once there are two readings ($PPSIN)" \
+  sh -c "[ \"$PPSIN\" -ge 0 ]"
 expect "the worker table carries the three sessions" \
   sh -c "printf '%s\\n' \"$WSESS\" | awk '{s += \$1} END {exit !(s == 3)}'"
 expect "the VRRP router is read on its interface, by name ($VRIF)" test "$VRIF" = "pg0"

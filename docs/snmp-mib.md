@@ -832,6 +832,32 @@ project has no such box.
 other makes every packet cross. The rated speed of the link is not served: the
 box does not know it.
 
+### Packets of each interface - `.1.26` (#778)
+
+`prInterfaceTable`, `.1.26.1.1.<column>.<ifIndex>`: a row for each interface
+IF-MIB lists, under the same `ifIndex`. Packets, and not bits, are what fill a
+card or a worker: a flood of 64-byte packets is a few Gbps.
+
+| Column | Object | Type | What it is | From |
+|---|---|---|---|---|
+| 2 | `prInterfaceName` | DisplayString | the name, as `ifName` | the dataplane |
+| 3 | `prInterfacePacketsIn` | Counter64 | packets received, every kind | the statistics segment, `/if/rx` |
+| 4 | `prInterfacePacketsOut` | Counter64 | packets sent, every kind | the same, `/if/tx` |
+| 5 | `prInterfacePpsIn` | Gauge32 | packets received a second | column 3, between two readings |
+| 6 | `prInterfacePpsOut` | Gauge32 | packets sent a second | column 4, likewise |
+
+**Which to poll.** An NMS that keeps the last value, Zabbix among them, SHOULD
+take the counters and make the rate itself: the template does. The gauges are
+for one that cannot, and for `snmpget` at a prompt. They are the mean since the
+agent's previous reading, ten seconds or more before, so two pollers shorten
+each other's.
+
+**When a gauge is absent.** On the first reading after `snmpd` starts, and on
+the first after the dataplane does. An absent gauge is not zero packets.
+
+**What it does not count.** What the card dropped before the dataplane took it
+is in `ifInDiscards`. Reading it stops no worker.
+
 ## Notifications (#507)
 
 The box tells the NMS when something changes, rather than waiting for the
@@ -984,6 +1010,7 @@ last one seen.
 | LACP bundles: members in the bundle | PRISMA-ROUTING-MIB | served (#505) |
 | identity sources: entries, last read, RADIUS | PRISMA-ROUTING-MIB | served (#505) |
 | HA: whether the peer agrees on the mapping | `show cgnat ha` | not over SNMP: the check reads the peer's configuration off the box's own files, which the agent does not |
+| packets a second of each interface | PRISMA-ROUTING-MIB `prInterface` | served (#778) |
 | what crosses between two processors (QPI, UPI) | PRISMA-ROUTING-MIB `prProcessorLink` | served (#771) |
 | the tuning in effect, the boot self-test, commits and the confirm window, the configuration trail | PRISMA-ROUTING-MIB | served (#524) |
 | static forwards | `show cgnat forward` | not over SNMP |

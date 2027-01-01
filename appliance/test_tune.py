@@ -1429,6 +1429,29 @@ with tempfile.TemporaryDirectory() as root:
           f"19 workers give the ConnectX-3 eight, and send on all: {_st!r}")
     check("num-rx-queues 19\n" in _st4,
           f"and the card beside it has one a worker: {_st4!r}")
+    check("rss-align" not in out, "two kinds of card: no alignment asked for")
+
+print("\n=== a ConnectX-3 alone: a queue a worker, and no more than eight (#29) ===")
+for _cores, _want, _align in ((20, 8, True), (9, 8, True), (8, 7, False),
+                              (5, 4, True), (3, 2, True), (2, 1, False)):
+    with tempfile.TemporaryDirectory() as root:
+        build(root, sockets=1, cores_per_socket=_cores, threads=1, nic_node=0,
+              nic_pci="0000:05:00.0", hugepages_gb=8,
+              isolated=f"1-{_cores - 1}", tx_queues=64)
+        card_ids(root, "0000:05:00.0", "0x15b3", "0x1003")
+        os.makedirs(f"{root}/sys/bus/pci/drivers/mlx4_core")
+        os.symlink("../../drivers/mlx4_core",
+                   f"{root}/sys/bus/pci/devices/0000:05:00.0/driver")
+        w(f"{root}/sys/module/mlx4_core/parameters/log_num_mgm_entry_size",
+          "-1")
+        out = run(root, "--dpdk-ids", _IDS)
+        _list = "1" if _want == 1 else f"1-{_want}"
+        check(f"  corelist-workers {_list}\n" in out,
+              f"{_cores} cores: {_want} worker(s)")
+        check(("bpa {\n  rss-align on\n}" in out) == _align,
+              f"{_cores} cores: alignment {'asked' if _align else 'not asked'}")
+        check(("fills no more" in out) == (_cores > 9),
+              f"{_cores} cores: the cut is said when there is one")
 
 print("\n=== a ConnectX-3 goes to DPDK whole, through its kernel driver (#765) ===")
 with tempfile.TemporaryDirectory() as root:

@@ -77,6 +77,24 @@ version has a chance of seeing it.
 
 ### Added
 
+- **Packets a second of each interface, over SNMP**
+  ([#778](https://github.com/andrediashexa/hexarouting/issues/778)).
+  `prInterfaceTable` has every packet in and out as counters, and the rate each
+  way as a gauge. The Zabbix template and the Grafana dashboard have it. An
+  attack of small packets is few bits, and was invisible on both.
+
+- **A ConnectX-3 delivers each packet to the worker that owns its subscriber**
+  ([#29](https://github.com/andrediashexa/hexarouting/issues/29)). The card
+  spread packets by a hash that knows nothing of owners, and with 8 workers
+  87% of them were handed to another one. It is now given a key of its own on
+  each port, and none are: 2,927 million packets in ten minutes at 30 Gbps.
+  A dataplane with its processors full carries about 10% more. The tuner asks
+  for it where every DPDK card is a ConnectX-3, and gives such a box 8 workers
+  instead of all there is room for: ten minutes at 30 Gbps lost 0.36% of the
+  downloads with 19 and 0.20% with 8.
+  `PRISMA_MAX_WORKERS` still decides when it is set. `vppctl show bpa rss`
+  says which cards are aligned and why another is not.
+
 - **How much crosses the link between two processors, over SNMP**
   ([#771](https://github.com/andrediashexa/hexarouting/issues/771)).
   `prProcessorLinkTable` has the bytes each processor sent the other, QPI on a
@@ -86,6 +104,13 @@ version has a chance of seeing it.
   Scalable's have been compared with no known load: there is no such box here.
 
 ### Fixed
+
+- **Reading the box's memory and its pools lost packets**
+  ([#777](https://github.com/andrediashexa/hexarouting/issues/777)).
+  `show cgnat memory` and the SNMP agent ran a command that stops every worker
+  for about 10 ms, and so did `show cgnat pool`: at 30 Gbps on a ConnectX-3
+  each run lost some 4,000 packets. The memory now comes from the statistics
+  segment, and the pool's subscribers are counted in holds of 0.1 ms.
 
 - **A ConnectX-3 no longer loses up to half of two-way traffic**
   ([#774](https://github.com/andrediashexa/hexarouting/issues/774)). It had 16

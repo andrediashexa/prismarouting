@@ -2682,6 +2682,64 @@
                 ]
               },
               {
+                "uuid": "0da47abc48e34cb6abd765d796c66c18",
+                "name": "Interface {#IFNAME}({#IFALIAS}): packets received",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.26.1.1.3.{#SNMPINDEX}",
+                "key": "net.if.in.packets[{#SNMPINDEX}]",
+                "delay": "1m",
+                "history": "7d",
+                "value_type": "FLOAT",
+                "units": "pps",
+                "preprocessing": [
+                  {
+                    "type": "CHANGE_PER_SECOND",
+                    "parameters": [
+                      ""
+                    ]
+                  }
+                ],
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "network"
+                  },
+                  {
+                    "tag": "interface",
+                    "value": "{#IFNAME}"
+                  }
+                ]
+              },
+              {
+                "uuid": "49cefc5341bb4bcc8ff83e1ef32ada8f",
+                "name": "Interface {#IFNAME}({#IFALIAS}): packets sent",
+                "type": "SNMP_AGENT",
+                "snmp_oid": "1.3.6.1.4.1.{$PRISMA.PEN}.1.26.1.1.4.{#SNMPINDEX}",
+                "key": "net.if.out.packets[{#SNMPINDEX}]",
+                "delay": "1m",
+                "history": "7d",
+                "value_type": "FLOAT",
+                "units": "pps",
+                "preprocessing": [
+                  {
+                    "type": "CHANGE_PER_SECOND",
+                    "parameters": [
+                      ""
+                    ]
+                  }
+                ],
+                "tags": [
+                  {
+                    "tag": "component",
+                    "value": "network"
+                  },
+                  {
+                    "tag": "interface",
+                    "value": "{#IFNAME}"
+                  }
+                ]
+              },
+              {
                 "uuid": "1b4ee60a2e6342e6a2840c59794b6231",
                 "name": "Interface {#IFNAME}({#IFALIAS}): inbound errors",
                 "type": "SNMP_AGENT",

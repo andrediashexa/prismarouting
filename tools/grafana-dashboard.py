@@ -358,6 +358,20 @@ class Builder:
                         "maxPerRow": 2})
         P.append(traffic)
         y += 9
+        # Packets fill a card or a worker before bits do (#778): an attack of
+        # small ones is a quiet evening on the panel above.
+        pkts = ts("Interface $interface: " + t("packets"),
+                  ["/^Interface ${interface:regex}: packets (received|sent)$/"],
+                  pos(0, y, 12, 8), unit="pps", overrides=mirror, fill=20,
+                  transforms=renames((".*packets received$", IN),
+                                     (".*packets sent$", OUT)),
+                  desc=t("Packets per second, in upwards, out mirrored "
+                         "downwards. Many packets and few bits is how a flood "
+                         "of small ones looks."))
+        pkts.update({"repeat": "interface", "repeatDirection": "h",
+                     "maxPerRow": 2})
+        P.append(pkts)
+        y += 8
         P += [
             ts(t("Inbound discards"),
                ["/^Interface ${interface:regex}: inbound discards$/"],

@@ -34,6 +34,7 @@ test: vectors $(BUILD)/test_bpa $(BUILD)/test_bpa_ports $(BUILD)/test_bpa_rtsp \
       $(BUILD)/test_bpa_quarantine \
       $(BUILD)/test_bpa_workers \
       $(BUILD)/test_bpa_room \
+      $(BUILD)/test_bpa_rsskey \
       $(BUILD)/test_bpa_local \
       $(BUILD)/test_bpa_frame $(BUILD)/test_bpa_exhaust \
       $(BUILD)/test_bpa_log_ring $(BUILD)/test_bpa_log_layout $(BUILD)/test_bpa_capture \
@@ -124,6 +125,14 @@ $(BUILD)/test_bpa_room: test/test_bpa_room.c test/bpa_shim.h \
                        src/plugins/bpa/bpa_room.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_room.c
+
+# The key that makes a card deliver to the owner worker (#29).
+$(BUILD)/test_bpa_rsskey: test/test_bpa_rsskey.c test/bpa_shim.h \
+                       src/plugins/bpa/bpa_rsskey.h src/plugins/bpa/bpa_pool.h \
+                       src/plugins/bpa/bpa_pool.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -I test -I src/plugins/bpa -o $@ test/test_bpa_rsskey.c \
+	  src/plugins/bpa/bpa_pool.c
 
 $(BUILD)/test_bpa_workers: test/test_bpa_workers.c \
                    src/plugins/bpa/bpa_workers.h src/plugins/bpa/bpa_pool.c \

@@ -474,6 +474,29 @@ def heap_figures(text):
     return tuple(size_bytes(g) for g in m.groups())
 
 
+def heap_stats(run=None):
+    """
+    (total, used, free) in bytes from the statistics segment, or None. VPP
+    writes them there every 10 s; `show memory main-heap` stops every worker
+    to say the same (#777).
+    """
+    try:
+        text = (run or (lambda: subprocess.run(
+            [os.environ.get("PRISMA_VPP_GET_STATS", "/usr/bin/vpp_get_stats"),
+             "socket-name", os.environ.get("PRISMA_STATS_SOCKET",
+                                           "/run/vpp/stats.sock"),
+             "dump", "^/mem/main heap/"],
+            capture_output=True, text=True, timeout=10).stdout))()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    got = dict((k, int(v)) for v, k in re.findall(
+        r"\]: (\d+) packets /mem/main heap/(total|used|free)$", text or "",
+        re.M))
+    # Before the first round of 10 s the three are there and zero.
+    return ((got["total"], got["used"], got["free"])
+            if len(got) == 3 and got["total"] else None)
+
+
 def sessions_now(text):
     """The box's session count from `show bpa session`'s total line."""
     m = re.search(r"^total:\s*([0-9]+) sessions", text or "", re.M)
@@ -26369,8 +26392,10 @@ class Shell:
         be read. The screen and OperationalService.GetCgnatMemory are both
         this, so they cannot disagree.
         """
-        rc, out = self.dp.run("show memory main-heap")
-        fig = heap_figures(out) if rc == 0 else None
+        fig = heap_stats()
+        if fig is None:
+            rc, out = self.dp.run("show memory main-heap")
+            fig = heap_figures(out) if rc == 0 else None
         if fig is None:
             return None
         total, used, free = fig
