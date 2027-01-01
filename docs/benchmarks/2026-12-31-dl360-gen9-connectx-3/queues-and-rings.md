@@ -187,13 +187,20 @@ All with a receive ring of 4096. `8w 2q` is the mean of the second search.
 | Receive queues a port | Transmit queues a port | Transmit ring | Handed to another worker | Down lost in the card, each round | Refused to send, both ways | Down lost, all refusals included, mean | Median delay, µs |
 |---|---|---|---|---|---|---|---|
 | 2 | 1 | 1024 | 75% | 0.028%, 0.032% | 6,647, 7,857 | **0.036%** | 159, 158 |
+| 2 | 1 | 2048 | 75% | 0.030%, 0.044% | 0, 0 | **0.037%** | 160, 158 |
+| 2 | 2 | 1024 | 75% | 0.036%, 0.040% | 0, 0 | **0.038%** | 177, 177 |
 | 2 | 4 | 1024 | 75% | 0.063%, 0.049% | 0, 0 | **0.056%** | 168, 168 |
+| 4 | 1 | 2048 | 0% | 0.050%, 0.068% | 919, 1,223 | **0.060%** | 147, 150 |
 | 4 | 2 | 1024 | 0% | 0.076%, 0.071% | 3,304, 1,672 | **0.076%** | 149, 147 |
+| 4 | 2 | 2048 | 0% | 0.083%, 0.082% | 1,000, 0 | **0.083%** | 146, 147 |
 | 4 | 1 | 1024 | 0% | 0.048%, 0.095% | 20,835, 27,891 | **0.092%** | 150, 149 |
 | 4 | 4 | 1024 | 0% | 0.093%, 0.095% | 780, 87 | **0.094%** | 142, 141 |
 
 - **Measured:** fewer transmit queues lose less inside the card.
 - **Measured:** with one transmit queue a port the card begins to refuse packets, because one ring of 1024 takes what four took. VPP counts a refused packet as sent, so refusals **MUST** be added to the loss. The last mean counts every refusal as a lost download, which is the worst case: they were not told apart by direction.
+- **Measured:** a transmit ring of 2048 ends nearly all the refusals of the single queue. That was a second search, 8 trials, the same way.
+- **The setting that joins both is 4 receive queues, 1 transmit queue and both rings longer, 4096 and 2048.** Every packet reaches its owner, and it loses 0.060%. The two rounds were 0.050% and 0.068%, and this card's rounds differ by as much as that, so the ten minutes decide.
+- 2 receive queues still lose less, 0.036% to 0.038%. The price is three packets in four handed to another worker.
 - A first start of this search is void: the change that sets the number of transmit queues had not been applied. It was stopped before it counted anything.
 
 ## What is left for small packets
@@ -223,6 +230,18 @@ The production mix's sizes, pushed past the card's ceiling on purpose, one step:
 | 8 | 8 | 5.49 | 4.6% |
 
 All lose: this is more than the card carries. Fewer queues lose less here too.
+
+The same with the transmit queues shared, one round each. This time the refusals were counted:
+
+| Receive queues a port | Transmit queues a port | Transmit ring | 64 bytes, 6.0 Mpps, lost up | 8.0 | All the generator sends | The mix past the ceiling, lost down | Refused there |
+|---|---|---|---|---|---|---|---|
+| 2 | 1 | 1024 | 0.011% | 0.038% | 0.166% of 8.68 | 2.671% of 5.47 | 22,233 |
+| 4 | 1 | 1024 | 0.000% | 0.000% | 0.075% of 8.73 | 2.868% of 5.47 | 47,822 |
+| 4 | 2 | 1024 | 0.000% | 0.000% | 0.181% of 8.74 | 3.174% of 5.48 | 11,310 |
+| 4 | 1 | 2048 | 0.000% | 0.000% | 0.076% of 8.75 | 3.222% of 5.48 | 12,210 |
+| 4 | 4 | 1024 | 0.000% | 0.000% | 0.067% of 8.75 | 3.468% of 5.48 | 3,111 |
+
+- Sharing one transmit queue between four workers costs nothing that this bench can see: at 8.0 Mpps nothing is lost with every packet on its owner.
 
 ## What was already at its best
 
