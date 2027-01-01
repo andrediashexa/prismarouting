@@ -115,7 +115,18 @@ xychart-beta
 ```
 
 - **Measured:** the loss is even, about 10,000 packets each 20 seconds, until the fifth minute. Then three groups come, and they are what takes the run over the line.
-- **Suspected, not proven:** the sessions that reach their idle time. A UDP session has 300 seconds, and no run of five minutes gets there. What the generator does after the fifth minute is the other suspect. It is [#779](https://github.com/andrediashexa/prismarouting/issues/779).
+- **The groups come from removing the sessions that reach their idle time**, 300 seconds for UDP. The same run with 120 seconds put the first group at about 130 s, where it was at 340, and lost 0.129% in seven minutes. It is the product's own loss, and it is [#779](https://github.com/andrediashexa/prismarouting/issues/779).
+
+```mermaid
+xychart-beta
+    title "The same with a UDP idle time of 120 s, seven minutes, thousands each 20 s"
+    x-axis "minutes" 0 --> 7
+    y-axis "thousands" 0 --> 90
+    line [6.8, 10.2, 12.3, 13.9, 12.9, 10.1, 29.2, 61.4, 15.0, 34.4, 36.6, 19.6, 26.9, 33.9, 9.5, 20.5, 25.7, 7.9, 19.3, 26.9, 8.2]
+```
+
+- **Not known yet:** which part of the removal holds the workers, and for how long.
+- Before that run the box under test lost its electricity, and was started again. A first start of the run is void: the interfaces were not up, because the dataplane had been restarted without the step that renames the cards.
 - The attempt before these runs is void: the script was not executable and nothing was sent.
 - A run for this card **MUST** last longer than the longest idle time in use, or it does not see this.
 
