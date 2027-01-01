@@ -1536,6 +1536,7 @@ bpa_quarantine_waits (bpa_per_thread_t *pt, f64 now)
 #define BPA_EXPIRE_BUDGET   10000 /* sessions a worker looks at in a second */
 #define BPA_EXPIRE_LOOK	    64	  /* and in one turn, between two bursts */
 #define BPA_EXPIRE_FREE	    8	  /* removed in one turn: some 2 us each */
+#define BPA_EXPIRE_SLOTS    256	  /* blocks looked at in one turn */
 #define BPA_EXPIRE_SHARED   1024  /* ESP and GRE written down at the most */
 
 /* not a unit: the pool's own lifetime over the global one, for a session in
@@ -1604,6 +1605,28 @@ bpa_expire_walk (bpa_per_thread_t *pt, f64 now)
   return checked;
 }
 
+/* not a unit: one turn of the look for blocks past their hold-down, over the
+ * worker's own slice of every pool; bpa_dyn_look() is the rule, and
+ * test/test_bpa_dyn.c drives it. Returns non-zero while there is more. */
+static int
+bpa_blocks_look (bpa_per_thread_t *pt, f64 now)
+{
+  bpa_main_t *bm = &bpa_main;
+  bpa_dyn_t *d;
+
+  if (pt->look_pool >= vec_len (pt->dyn))
+    return 0;
+  d = vec_elt_at_index (pt->dyn, pt->look_pool);
+  pt->look_slot = bpa_dyn_look (d, now, bm->block_holddown, pt->look_slot,
+				BPA_EXPIRE_SLOTS);
+  if (!d->active || pt->look_slot >= bpa_dyn_slots (d))
+    {
+      pt->look_pool++;
+      pt->look_slot = 0;
+    }
+  return pt->look_pool < vec_len (pt->dyn);
+}
+
 /* not a unit: the worker's turn, a VPP input node woken by the process below
  * and by itself until the second's budget is spent, or its table and the
  * ports waiting out their hold-down are. */
@@ -1615,6 +1638,7 @@ bpa_expire_sessions_fn (vlib_main_t *vm, vlib_node_runtime_t *node,
   bpa_per_thread_t *pt;
   f64 now = vlib_time_now (vm);
   u32 asked;
+  int more;
 
   if (vm->thread_index >= vec_len (bm->per_thread))
     return 0;
@@ -1625,13 +1649,19 @@ bpa_expire_sessions_fn (vlib_main_t *vm, vlib_node_runtime_t *node,
     {
       pt->expire_answered = asked;
       pt->expire_walked = 0;
+      pt->look_pool = pt->look_slot = 0;
     }
 
-  /* A table that is empty still has ports to give back. */
-  pt->expire_walked += clib_max (1, bpa_expire_walk (pt, now));
+  more = bpa_blocks_look (pt, now);
   if (pt->expire_walked < BPA_EXPIRE_BUDGET
       && (pt->expire_walked < vec_len (pt->sessions)
 	  || bpa_quarantine_waits (pt, now)))
+    {
+      /* A table that is empty still has ports to give back. */
+      pt->expire_walked += clib_max (1, bpa_expire_walk (pt, now));
+      more = 1;
+    }
+  if (more)
     vlib_node_set_interrupt_pending (vm, node->node_index);
   return 0;
 }
@@ -1772,7 +1802,8 @@ bpa_expire_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
 
 	  bpa_expire_shared (pt, now);
 
-	  /* blocks whose hold-down ran out go back to the free list, and
+	  /* blocks the worker found past their hold-down (bpa_blocks_look(),
+	   * in the second before this one) go back to the free list, and
 	   * each release is an RFC 8158 natEvent 17 */
 	  for (j = 0; j < vec_len (pt->dyn); j++)
 	    {

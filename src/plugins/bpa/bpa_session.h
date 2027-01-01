@@ -345,6 +345,8 @@ typedef struct
   u32 expire_asked;	  /* counted by the main thread, once a second (#779) */
   u32 expire_answered;	  /* the last of them this worker took up */
   u32 expire_walked;	  /* sessions looked at for it */
+  u32 look_pool;	  /* the pool and the slot bpa_blocks_look() is at */
+  u32 look_slot;
   u32 *expire_shared;	  /* ESP and GRE that expired, for the main thread */
   /*
    * Packets this worker let past untranslated, indexed by pool index.
