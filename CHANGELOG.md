@@ -79,6 +79,17 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **The CGNAT gets the memory it was given on a box with two processors**
+  ([#775](https://github.com/andrediashexa/hexarouting/issues/775)). Linux
+  split the reserved pages between the processors and the dataplane uses only
+  its own: with `memory 8` the box booted with a heap of 1 GB, and refused new
+  sessions past 2.49 million. The pages are now asked of the processor the
+  dataplane runs on, and the same box boots with 8 GB. It takes one reboot
+  after the upgrade. `show cgnat memory` says when a boot already asked for the
+  figure and the dataplane got less, instead of promising the next one, and
+  the SNMP agent reads the new form. A box with one processor asks for what it
+  asked before.
+
 ## 0.164.1 - A port keeps its card's MAC address across a dataplane start
 
 ### Fixed

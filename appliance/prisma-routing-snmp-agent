@@ -1136,7 +1136,8 @@ def parse_grub_request(text):
         return None
     iso = re.search(r"isolcpus=(?:[a-z_]+,)*([0-9][0-9,-]*)", text)
     size = re.search(r"\bhugepagesz=(\d+)([GMK])", text)
-    count = re.search(r"\bhugepages=(\d+)", text)
+    # `hugepages=14`, or `hugepages=0:14` on a box with several nodes (#775).
+    count = re.search(r"\bhugepages=(?:\d+:)?(\d+)", text)
     kb = 0
     if size:
         kb = int(size.group(1)) * {"G": 1048576, "M": 1024, "K": 1}[size.group(2)]
