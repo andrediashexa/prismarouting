@@ -1111,10 +1111,25 @@ why a generator on this machine is not a NIC.
 sessions offered, VPP was gone within ten seconds, in `_vec_realloc_internal`
 from `bpa_session_bind`. `bpa_session_room()` now asks for the pool's next
 growth before it happens, without aborting, and a session that would not fit
-is refused and counted as `no memory for a new session`. The same lab holds
-466,606 sessions, refuses 1,533,394, and stays up (`lab/heap-full.sh`). The heap
-is read only at those growth moments: reading its free space walks every
-chunk, measured at 86 ms with two million sessions.
+is refused and counted as `no memory for a new session`.
+
+**The session table has its room before the first packet**
+([#776](https://github.com/andrediashexa/hexarouting/issues/776)). A table
+that is full moves to a block half as large again, and the worker copies it in
+the middle of a packet: on a DL360 Gen9 climbing to 6 million sessions, 1.67%
+of 2.5 Mpps was lost in the queues of the workers that had stopped. So the
+first CGNAT pool reserves an eighth of the heap for the session records,
+shared by the workers that own subscribers: 12 million sessions in 8 GB. A
+worker that gets more than its room still moves, and `vppctl bpa
+session-table` counts it.
+
+**A table that does not grow still asks the heap**, every 4,096 new sessions.
+The hashes, the subscriber records and the routes take from the same heap, and
+the hashes double almost at once, so it asks for half the table's worth. A
+guard that asked only when the table moved would never ask again once the room
+is reserved, and `lab/heap-full.sh` shows the abort that follows. The heap's
+free space itself is not read: that walks every chunk, measured at 86 ms with
+two million sessions.
 
 **The statistics segment is the other memory that aborts**, and it is sized by
 interfaces, not by sessions. Every interface VPP holds puts 17 counters in it,

@@ -4089,6 +4089,18 @@ bpa_sessions_command_fn (vlib_main_t *vm, unformat_input_t *input,
   vlib_cli_output (vm,
 		   "  (two tables per thread; the size is a virtual "
 		   "reservation, and the OOM killer counts virtual)");
+  {
+    u32 i, room = 0;
+    u64 moves = 0;
+
+    vec_foreach_index (i, bm->per_thread)
+      {
+	room += vec_elt_at_index (bm->per_thread, i)->room_reserved;
+	moves += vec_elt_at_index (bm->per_thread, i)->n_table_moves;
+      }
+    vlib_cli_output (vm, "room reserved for %u sessions; tables moved under "
+			 "traffic %Lu", room, moves);
+  }
   return 0;
 }
 

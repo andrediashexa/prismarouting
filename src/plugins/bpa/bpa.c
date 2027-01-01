@@ -1828,6 +1828,7 @@ bpa_pool_add (bpa_pool_t *cfg, u32 *pool_index)
     bpa_stats_pool_add (p - bm->pools, p->name);
   }
   bpa_outside_window_update ();
+  bpa_sessions_reserve (p->is_nat64);
 
   /*
    * One allocator per worker, in both modes that have blocks to hand out.

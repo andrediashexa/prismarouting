@@ -79,6 +79,14 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **Packets are no longer lost while the number of sessions climbs**
+  ([#776](https://github.com/andrediashexa/hexarouting/issues/776)). A worker
+  whose session table was full stopped to move it to a larger block, and lost
+  what arrived meanwhile: 1.67% of 2.5 Mpps on a DL360 Gen9 climbing to 6
+  million sessions, after a start or at a new peak. The room is now reserved
+  when the CGNAT is configured, and the memory is still checked as the
+  sessions come, so a full heap refuses new sessions as before.
+
 ## 0.164.1 - A port keeps its card's MAC address across a dataplane start
 
 ### Fixed

@@ -25,6 +25,7 @@
 .build/test_bpa_subblock
 .build/test_bpa_quarantine
 .build/test_bpa_workers
+.build/test_bpa_room
 .build/test_bpa_local
 .build/test_bpa_frame
 .build/test_bpa_exhaust
