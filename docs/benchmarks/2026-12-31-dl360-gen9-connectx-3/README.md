@@ -1,0 +1,136 @@
+# CGNAT benchmark: DL360 Gen9 with a ConnectX-3
+
+## TL;DR
+
+- **Plan this box, with this card, for 15 Gbps down and 2.6 up at the evening peak**: about 10,000 subscribers like those of the first production box. It held that for ten minutes with 0.01% lost down and 0.07% up.
+- **25 Gbps down, with 4.3 up and 2.1 million sessions, is the most that passed** the line of 0.1% lost. 30 did not: it ran for ten minutes and lost 0.6%. 40 was never reached, because the generator ends near 29.5.
+- **The card is the limit, not the processor.** Four workers carried as much as nineteen, and at 25 Gbps the busiest was about 60% busy.
+- **The settings the tuner writes are the right ones** for it, with one exception already fixed: a ConnectX-3 **MUST NOT** have 16 receive queues a port ([#774](https://github.com/andrediashexa/prismarouting/issues/774)).
+- **Two defects of the product were found and are still open**: packets are lost while the session table grows ([#776](https://github.com/andrediashexa/prismarouting/issues/776)), and a box with two processors gets less session memory than it was told ([#775](https://github.com/andrediashexa/prismarouting/issues/775)).
+
+> The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
+> [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+
+## Where to read what
+
+| Question | Report |
+|---|---|
+| How many subscribers can this box take? What about another card? | [capacity.md](capacity.md) |
+| What happens with production's traffic, multiplied? | [production-profile.md](production-profile.md) |
+| Do queues and rings give more? | [queues-and-rings.md](queues-and-rings.md) |
+| Do the cores share the work? What about vectors? | [balance.md](balance.md) |
+| Which processor does what? Is the memory on the right side? | [placement.md](placement.md) |
+| Do millions of sessions cost anything? | [sessions.md](sessions.md) |
+| Does it work with real TCP? | [tcp-and-udp.md](tcp-and-udp.md) |
+| Can the numbers be trusted? What went wrong? | [generator.md](generator.md) |
+| What comes next? | [next-steps.md](next-steps.md) |
+| How does each arrangement of cores do? | the eleven profiles, [A](A-shipped.md) to [K](K-ring-4096.md), below |
+
+Each report says why its result came out as it did, and marks what was **measured**, what was **inferred**, and what was **not found**.
+
+## Every result in one table
+
+| Test | Load | Result | Why |
+|---|---|---|---|
+| Profiles A to K | both ways, equal packets, 262 thousand sessions | 2.5 million packets a second each way, from 4 workers on | the card |
+| One worker | the same | 1.0 million each way | the processor |
+| Six million sessions, room made | 2.5 million each way, 40,000 new a second | 0.09% lost or less | sessions are found by hash |
+| Six million sessions, table growing | the same | 1.67% lost | a worker stops while its table is moved |
+| Production's mix | 15 Gbps down, ten minutes | passed | far from the ceiling |
+| Production's mix | 25 Gbps down, two minutes, twice | passed | under the ceiling |
+| Production's mix | 30 Gbps down, ten minutes | 0.6% lost | past the card's ceiling |
+| 16 receive queues a port | both ways | a quarter to a half lost | the card; the reason inside it was not found |
+| Both rings at 4096 | 30 Gbps down | 27% lost | the card refuses to send |
+| 8 workers, 4 queues, receive ring 4096 | 30 Gbps down | 0.13%, 0.14% lost | less for the card to visit |
+| Receiving spread over 16 workers | 30 Gbps down | no fewer lost | the processor was not the limit |
+| TCP with TRex | 1.9 Gbps | 0.003% lost | the generator ended first |
+
+## 5W2H
+
+| | |
+|---|---|
+| **What** | Eleven profiles of the same box, and then production's traffic multiplied, queues and rings, many sessions, TCP, and the work of each core |
+| **Why** | To know what the box carries, and whether the tuner's choices are the right ones |
+| **Who** | Whoever sizes a box, tunes one, or changes the tuner |
+| **Where** | An HP DL360 Gen9 under test, an HP DL380p Gen8 generating, two 40G links |
+| **When** | 2026-12-31, Prisma Routing 0.164.0 with the fix of #774 |
+| **How** | Loads after RFC 2544, with subscribers' traffic both ways added; loss counted between the wire and what the box sent |
+| **How much** | 33 runs both ways, 13 by packet size, 80 trials of queues and rings, two holds of ten minutes, and the rest in each report |
+
+## Setup
+
+```mermaid
+flowchart LR
+    subgraph G["Generator: DL380p Gen8, 2x E5-2630"]
+        A["port 1<br/>65,534 subscribers<br/>100.64.0.0/16"]
+        Z["port 2<br/>the Internet<br/>198.19.0.0/20"]
+    end
+    subgraph X["Prisma: DL360 Gen9, 2x E5-2698 v4"]
+        I["inside port<br/>ConnectX-3, 40G"] --> W["VPP workers<br/>CGNAT, BPA"] --> E["outside port<br/>ConnectX-3, 40G"]
+    end
+    A -->|40G| I
+    E -->|40G| Z
+```
+
+The box has two Xeon E5-2698 v4 and 128 GB, the generator two Xeon E5-2630. The CGNAT is BPA, 100.64.0.0/16 to 198.18.0.0/22, blocks of 256 ports, four a subscriber at most. The governor was `performance` on both. The bus, the processors and the memory are in [placement.md](placement.md). The CGNAT had 18 GB of memory: with the 1 GB it starts with, it refused sessions past 2.49 million ([#775](https://github.com/andrediashexa/prismarouting/issues/775)).
+
+## Every profile
+
+Million packets a second with 0.1% lost or less. "Both ways" is subscribers' traffic with 262 thousand sessions, the median of three passes. The others are one way, by size in bytes: the median of three passes for A, one pass for the rest.
+
+| Profile | What changes | Both ways, Mpps each | Its passes | 64 | 128 | 512 | IMIX | 1518 |
+|---|---|---|---|---|---|---|---|---|
+| [A](A-shipped.md) | As shipped | **2.5** | 2.5, 2.5, 2.5 | 5.06 | 5.46 | 2.52 | 3.37 | 3.23 |
+| [B](B-ht-workers.md) | Workers on both threads of a core | **2.5** | 2.5, 1.5, 2.5 | 3.37 | 2.02 | 2.27 | 1.69 | 2.76 |
+| [C](C-smt-off.md) | Hyper-Threading off | **2.5** | 2.5, 2.5, 2.5 | 3.93 | 4.90 | 2.28 | 3.36 | 3.23 |
+| [D](D-control-cpu1.md) | Control plane on the other processor | **2.5** | 2.5, 2.0, 2.5 | 3.93 | 4.90 | 2.52 | 3.85 | 3.23 |
+| [E](E-control-cpu1-mem.md) | Control plane and its memory on the other processor | **2.5** | 2.5, 2.5, 2.5 | 4.77 | 3.17 | 2.64 | 4.58 | 2.97 |
+| [F](F-far-cpu.md) | Dataplane on the wrong processor | **2.5** | 2.5, 2.0, 2.5 | 4.78 | 4.63 | 2.52 | 4.85 | 3.23 |
+| [G](G-workers-8.md) | Eight workers | **2.5** | 2.5, 2.5, 2.5 | 6.47 | 9.27 | 2.67 | 5.14 | 3.24 |
+| [H](H-workers-4.md) | Four workers | **2.5** | 2.5, 2.5, 2.5 | 6.17 | 4.89 | 2.43 | 4.64 | 3.23 |
+| [I](I-workers-2.md) | Two workers | **1.5** | 1.5, 1.0, 1.5 | 1.46 | 2.70 | 2.07 | 1.43 | 2.18 |
+| [J](J-workers-1.md) | One worker | **1.0** | 1.0, 1.5, 0.5 | 1.17 | 1.18 | 1.16 | 0.92 | 1.18 |
+| [K](K-ring-4096.md) | Longer rings | **2.0** | 2.5, 1.5, 2.0 | 9.04 | 9.27 | 3.49 | 6.50 | 3.16 |
+
+```mermaid
+xychart-beta
+    title "Both ways, 262 thousand sessions: Mpps each way with 0.1% lost or less"
+    x-axis ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]
+    y-axis "Mpps" 0 --> 3
+    bar [2.50, 2.50, 2.50, 2.50, 2.50, 2.50, 2.50, 2.50, 1.50, 1.00, 2.00]
+```
+
+**Read one way with care.** Profile A's own three passes at 64 bytes went from 3.9 to 5.6. A difference of that size between two profiles says nothing.
+
+### By number of workers
+
+```mermaid
+xychart-beta
+    title "64 bytes one way, flooded: Mpps by workers"
+    x-axis ["1", "2", "4", "8", "19"]
+    y-axis "Mpps" 0 --> 10
+    line [3.90, 6.88, 9.17, 9.21, 9.18]
+```
+
+From four workers on, 64 bytes one way is the generator's ceiling and not the box's. One worker forwarded 3.9 million packets a second, and two 6.9.
+
+## What to do with this
+
+- A box with a ConnectX-3 **MUST** have 8 receive queues a port at most. The tuner does it from the release that has #774.
+- An operator **SHOULD** leave the cores and Hyper-Threading as the tuner sets them.
+- Workers on both threads of a core **SHOULD NOT** be used: they won nothing, and lost at most sizes one way.
+- The transmit ring **MUST NOT** be made longer than 1024 on this card. The receive ring **SHOULD** be left alone with 19 workers.
+- A box with this card **SHOULD** be planned for 15 Gbps down at the peak, and its packets a second watched: 2.4 million, both ways together.
+- A benchmark of a CGNAT **MUST** send both ways and **MUST** open sessions never seen before in every trial. The first version of this one did neither, and missed two of its three worst findings.
+
+## Limits of these tests
+
+- **The generator's limits.** It sends about 13.6 million small packets a second when nothing comes back and about 9.2 when everything does. At 64 and 128 bytes one way, with four workers or more, the box forwarded nearly all it was sent: the flooded figures are the least it does.
+- **UDP only at these rates.** TCP was measured apart, at 1.9 Gbps, where the traffic generator itself ended. Every subscriber behaves like every other.
+- **Both ports are one card in one PCIe 3.0 x8 slot**, in both servers.
+- **One memory module a processor** in the Prisma server, one channel of four. Filling the others was not tested.
+- **Short trials**: 5 seconds one way and 4 both ways, not the 60 of RFC 2544. Three of 60 seconds are in [sessions.md](sessions.md), and ten minutes in [production-profile.md](production-profile.md).
+- **Loss at the 0.1% line comes and goes.** Near it the same load passes once and fails the next time, so a difference between two profiles smaller than their spread means nothing.
+- **One pass** for the sizes one way, except the profile as shipped, which has three. Both ways, three of every profile.
+- **From 256 to 1024 bytes, flooded one way, 8% to 57% is lost before the dataplane sees it**, with four workers or more. The card is where it is dropped; why was not found.
+- **These are not the figures of another card.** A card with its own DPDK driver was not tested.

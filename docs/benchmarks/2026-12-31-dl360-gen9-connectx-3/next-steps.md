@@ -1,0 +1,66 @@
+# Next steps
+
+## TL;DR
+
+- **First the two defects that lose packets or memory**, then the release, then the tests again.
+- **Buying a card comes after that**, and only two X520 are needed for the next test.
+- Nothing here is started unless its issue says so.
+
+> The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
+> [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+
+## 5W2H
+
+| | |
+|---|---|
+| **What** | What these tests leave to do, in order |
+| **Why** | A result nobody acts on is a file |
+| **Who** | The maintainer decides; the order is a proposal |
+| **Where** | This repository, and the same two servers |
+| **When** | From 2026-12-31; no dates are promised |
+| **How** | Each piece of work with an issue of its own, opened before it starts |
+| **How much** | Thirteen steps: three have an issue |
+
+## The order
+
+```mermaid
+flowchart TD
+    A["1. Memory on two processors"] --> R["4. Tests again, on the release"]
+    B["2. Table that grows"] --> R
+    C["3. Eight queues"] --> R
+    R --> T["5. TRex at 10 Gbps"] --> L["6. LACP under load"]
+    R --> E["7. Eight workers, small packets"]
+    R --> M["8. Four memory modules"]
+    R --> F["11. Full routing table"]
+    H["9. Heaviest sessions in production"] --> D["13. NAT in the card"]
+    P["10. Packets a second in the panel"]
+    I["12. InfiniBand"]
+```
+
+## Each step
+
+| | What | Issue | Why | Needs | Done when |
+|---|---|---|---|---|---|
+| 1 | Give the CGNAT its memory on two processors | [#775](https://github.com/andrediashexa/prismarouting/issues/775) | The figure an operator gives is accepted and not obtained | Reboots of this box | `memory 8` gives a heap of 8 GB or more after a reboot; a box with one processor is as before |
+| 2 | No loss while the session table grows | [#776](https://github.com/andrediashexa/prismarouting/issues/776) | The largest loss found that is the product's own | Code, then this bench | From empty to 6 million sessions at 2.5 Mpps each way, no trial over 0.1%; the refusal when the memory ends still works |
+| 3 | Release the ceiling of 8 receive queues | [#774](https://github.com/andrediashexa/prismarouting/issues/774) | A ConnectX-3 loses up to half without it | A release | Both ways at 2 Mpps, 0.1% lost or less, on the released version |
+| 4 | Repeat the main tests on the release that has 1, 2 and 3 | to be opened | These figures are of 0.164.0 with one fix applied by hand | The release | The production mix at 15, 25 and 30 Gbps, ten minutes each |
+| 5 | TRex with TCP near 10 Gbps a port | to be opened | TCP was only measured to 1.9 Gbps | Two X520-DA2 and two cables | 0.1% lost or less, and TCP's own retries reported |
+| 6 | LACP under load | to be opened | Two of the arrangements in [capacity.md](capacity.md) rest on it | The same cards | How evenly the ports fill, and the loss, at 80% of the cable |
+| 7 | Eight workers against small packets | to be opened | It is what keeps the best setting from being used | This bench | 64 bytes both ways and one way, against 19 workers |
+| 8 | Four memory modules a processor | to be opened | One channel of four is in use | Six more modules | The same test before and after; expected to change nothing with this card |
+| 9 | How much of production is in its heaviest sessions | to be opened | It decides whether NAT in the card is worth anything | The owner's permission, and a way that costs that box nothing | The share of the bits in the top 1% and 10% of the sessions |
+| 10 | Keep packets a second in the monitoring panel | to be opened | It is what limits the card, and only bits are kept | A change in prisma-web | A graph of packets a second beside the one of bits |
+| 11 | The control plane under a full routing table | to be opened | It was idle in every test here | A BGP neighbour that sends a full table | Which cores bgpd and zebra use, for how long, and whether the workers lose anything meanwhile |
+| 12 | The same pair of cards over InfiniBand | to be opened | Asked for by the maintainer, for later | To find out first whether VPP can use such a port at all | The answer to that, and then a figure |
+| 13 | A card with NAT of its own | to be opened | A project, for 100 Gbps and more | 9 first, then one ConnectX-6 Dx | The card takes the rule, how many it holds, and how fast |
+
+## Questions these tests leave open
+
+- Why 256, 512 and 1024 bytes, flooded one way, lose 8% to 57% before the dataplane when smaller and larger ones do not.
+- Why 16 receive queues break this card.
+- Whether the ceiling near 30 Gbps is the card or its slot. A second ConnectX-3 in another slot, one port used on each, would tell.
+- Why longer rings lose more with 19 workers. Reading the processor's cache counters during the test would tell.
+- Why one pass of three was lower in profiles B, D, F and K.
+
+Every other test: [README.md](README.md).
