@@ -1409,6 +1409,27 @@ with tempfile.TemporaryDirectory() as root:
     out = run(root, "--dpdk-ids", _IDS)
     check("dev 0000:05:00.0" not in out, "the ConnectX-3's own id, the same")
 
+print("\n=== and with no more than 8 receive queues a port (#774) ===")
+with tempfile.TemporaryDirectory() as root:
+    # The DL360's 19 workers: 16 is the power of two under them, and with 16
+    # the card dropped half of the downloads.
+    build(root, sockets=1, cores_per_socket=20, threads=1, nic_node=0,
+          nic_pci="0000:04:00.0", hugepages_gb=8, isolated="1-19", tx_queues=64)
+    card_ids(root, "0000:04:00.0", "0x8086", "0x10fb")
+    add_nic(root, "ens2", "0000:05:00.0", tx_queues=64)
+    card_ids(root, "0000:05:00.0", "0x15b3", "0x1003")
+    os.makedirs(f"{root}/sys/bus/pci/drivers/mlx4_core")
+    os.symlink("../../drivers/mlx4_core",
+               f"{root}/sys/bus/pci/devices/0000:05:00.0/driver")
+    w(f"{root}/sys/module/mlx4_core/parameters/log_num_mgm_entry_size", "-1")
+    out = run(root, "--dpdk-ids", _IDS)
+    _st = out.split("dev 0000:05:00.0 {")[1].split("}")[0]
+    _st4 = out.split("dev 0000:04:00.0 {")[1].split("}")[0]
+    check("num-rx-queues 8\n" in _st and "num-tx-queues 19\n" in _st,
+          f"19 workers give the ConnectX-3 eight, and send on all: {_st!r}")
+    check("num-rx-queues 19\n" in _st4,
+          f"and the card beside it has one a worker: {_st4!r}")
+
 print("\n=== a ConnectX-3 goes to DPDK whole, through its kernel driver (#765) ===")
 with tempfile.TemporaryDirectory() as root:
     build(root, sockets=1, cores_per_socket=8, threads=1, nic_node=0,

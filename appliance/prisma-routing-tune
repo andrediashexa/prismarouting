@@ -2205,12 +2205,16 @@ def render_vpp(p):
     def _queues(card):
         have_q = card["tx_queues"]
         return min(want_q, have_q) if have_q else want_q
-    # RX queues, and a power of two on a ConnectX-3 (#765): DPDK's mlx4 spreads
-    # the traffic over no other number.
+    # RX queues, and on a ConnectX-3 a power of two (#765) - DPDK's mlx4 spreads
+    # the traffic over no other number - and at most 8 (#774): with 16 on each
+    # port the card dropped 50% of 2 Mpps of downloads before VPP saw them, and
+    # 0.03% with 8.
     # not a unit: a closure inside render_vpp, measured on the stanza it writes
     def _rx_queues(card):
         n = min(_queues(card), want_rx)
-        return 1 << (n.bit_length() - 1) if card["driver"] == "mlx4_core" else n
+        if card["driver"] == "mlx4_core":
+            return min(8, 1 << (n.bit_length() - 1))
+        return n
     devs = [c for c in p["cards"] if c["pci"]]
     # ONE STANZA AN ADDRESS (#765), naming its ports in the order DPDK counts
     # them: VPP exits on an address given twice.
