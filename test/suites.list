@@ -138,6 +138,7 @@ sh test/test_bind_nic.sh
 sh test/test_share_api_segment.sh
 sh test/test_two_dataplanes_one_shape.sh
 sh test/test_watch_dataplane.sh
+python3 test/test_keep_interrupts.py
 sh test/test_load_the_images.sh
 sh test/test_refresh_the_vty.sh
 sh test/test_schedule_vty_refresh.sh

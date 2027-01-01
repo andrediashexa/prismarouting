@@ -91,6 +91,17 @@ version has a chance of seeing it.
   the pool up to a second later than before. ESP and GRE sessions are still
   removed by the main thread, because their entry is shared by every worker.
 
+- **A card's interrupts are kept off the workers' cores**
+  ([#766](https://github.com/andrediashexa/hexarouting/issues/766)). A card with
+  no DPDK driver is emptied by the kernel on the core its interrupt lands on. On
+  a worker's core, a flood on that card left the worker with no processor, and
+  VPP aborted: the whole dataplane fell because of one port. The box now moves
+  every interrupt to cores no worker has, when a card is attached and every five
+  seconds after.
+  Measured on that DL360 with 6.2 Mpps into one port: the worker waited 24.6 s
+  of 40 for its core before, and 0 after. The abort itself was not reproduced in
+  that run.
+
 ## 0.165.0 - A ConnectX-3 loses less, and monitoring loses nothing
 
 ### Added

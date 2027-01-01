@@ -1618,6 +1618,15 @@ such a card from Linux and bind it to `vfio-pci`, where it worked for nobody
   started once more without it: VPP may still hold the card's VFIO group, and a
   card taken from under it hangs the box. `system dataplane restart` empties
   that file. A dataplane that does not start at all is not this case.
+- **The card's interrupts are kept off the workers' cores**
+  ([#766](https://github.com/andrediashexa/hexarouting/issues/766)). The kernel
+  empties the card on the core its interrupt lands on, before anything else
+  there. With one flow of 4 million packets a second a worker's core was the
+  kernel's for over 2 s, and VPP aborts when a worker does not answer for one.
+  `keep-interrupts-off-workers` runs when a card is attached and at every tick
+  of `watch-the-dataplane`, because a driver asks for its interrupts again when
+  its link or its rings change. It moves every interrupt that can be moved, not
+  only a card's.
 - **The pairs' TAPs are read on interrupt when no card is on DPDK.** VPP polls
   them from every worker, which kept 19 of them at 100% on that DL360: 240 W and
   64 C with no traffic, 143 W and 41 C with interrupts.
