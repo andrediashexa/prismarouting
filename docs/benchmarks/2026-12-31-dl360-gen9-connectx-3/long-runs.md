@@ -19,7 +19,7 @@
 | **Where** | The DL360 Gen9 with a ConnectX-3, and the generator of [generator.md](generator.md) |
 | **When** | 2027-01-01, from 15:26 |
 | **How** | 13,477 subscribers, 15 Gbps down and 2.6 up, no flow control, on the build with the fix of [removing-sessions.md](removing-sessions.md). The card's counters each minute and the memory each two |
-| **How much** | One run, of 1,515 s |
+| **How much** | Two runs, of 1,515 s and of 2,226 s |
 
 ## First run, 1,515 s
 
@@ -34,5 +34,18 @@
 | The containers' memory | Level |
 
 Two readings of the dataplane's memory are not a trend. The next run **MUST** have it for hours.
+
+## Second run, 37 minutes, stopped
+
+It was to be ten hours, from 17:06. It was stopped at 17:43 because both servers were turned off to put in another card. So it **MUST NOT** be read as the long run, which is still to be done.
+
+| In the 2,226 s between the first and the last reading | |
+|---|---|
+| Downloads | 220 lost of 3,317,676,934 |
+| Lost inside the card | 53 |
+| Refused by the card on the way out | 167 |
+| Uploads | 0 lost of 2,097,581,825 |
+| The dataplane restarted | No |
+| The dataplane's own memory | Recorded on the box, and not read yet |
 
 Every other test: [README.md](README.md). What is missing: [tests-to-do.md](tests-to-do.md).
