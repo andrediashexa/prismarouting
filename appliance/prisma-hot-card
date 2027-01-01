@@ -68,6 +68,7 @@ REFUSED=${PRISMA_DPDK_REFUSED:-$ROOT/var/lib/prisma-routing/dpdk-refused}
 VERSION_FILE=${PRISMA_VERSION_FILE:-$ROOT/usr/share/prisma-routing/VERSION}
 SYSCTL=${PRISMA_SYSCTL:-sysctl}
 GIVE_BACK=${PRISMA_GIVE_BACK:-/usr/lib/prisma-routing/give-the-card-back}
+INTERRUPTS=${PRISMA_INTERRUPTS:-$ROOT/usr/lib/prisma-routing/keep-interrupts-off-workers}
 # The cards the dataplane held when a restart began, for the tuner to claim
 # again (#576). prisma-routing-tune reads the same path.
 RESTART_CARDS=${PRISMA_RESTART_CARDS:-$ROOT/run/prisma-routing/restart-cards}
@@ -683,8 +684,10 @@ api_socket_back() {
 
 case "${1:-}" in
   add) [ -n "${2:-}" ] || { echo "usage: prisma-hot-card add <netdev>" >&2; exit 2; }
-       locked add "$2" ;;
-  attach-kernel) locked attach_kernel ;;
+       locked add "$2"; rc=$?; [ -x "$INTERRUPTS" ] \
+         && "$INTERRUPTS"; exit $rc ;;
+  attach-kernel) locked attach_kernel; rc=$?; [ -x "$INTERRUPTS" ] \
+         && "$INTERRUPTS"; exit $rc ;;
   list) list ;;
   dpdk-names) dpdk_names "${2:?the PCI address}" ;;
   linux-names) linux_names "${2:?the PCI address}" ;;

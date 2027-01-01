@@ -79,6 +79,14 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **A card's interrupts are kept off the workers' cores**
+  ([#766](https://github.com/andrediashexa/hexarouting/issues/766)). A card with
+  no DPDK driver is emptied by the kernel on the core its interrupt lands on. On
+  a worker's core, a flood on that card left the worker with no processor, and
+  VPP aborted: the whole dataplane fell because of one port. The box now moves
+  every interrupt to cores no worker has, when a card is attached and every five
+  seconds after.
+
 ## 0.165.0 - A ConnectX-3 loses less, and monitoring loses nothing
 
 ### Added

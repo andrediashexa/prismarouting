@@ -101,6 +101,7 @@ WAITVPP=${PRISMA_WAIT_FOR_VPP:-$ROOT/usr/lib/prisma-routing/wait-for-vpp}
 # trying and says so: a configuration the new dataplane refuses would be
 # refused again every tick otherwise.
 REAPPLY_TRIES=${PRISMA_REAPPLY_TRIES:-3}
+INTERRUPTS=${PRISMA_INTERRUPTS:-$ROOT/usr/lib/prisma-routing/keep-interrupts-off-workers}
 HOT_CARD=${PRISMA_HOT_CARD:-$ROOT/usr/lib/prisma-routing/prisma-hot-card}
 CLEAN_EXIT_RESTARTS=${PRISMA_CLEAN_EXIT_RESTARTS:-5}
 CLEAN_EXITS=${PRISMA_CLEAN_EXIT_STAMP:-$ROOT/run/prisma-routing/clean-exit-restarts}
@@ -274,6 +275,9 @@ state=$("$DOCKER" inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null)
 case "$state" in
   running)
     reapply_if_restarted
+    # A driver asks for its interrupts again when its link or its rings change,
+    # and can be given a worker's core (#766).
+    [ -x "$INTERRUPTS" ] && "$INTERRUPTS"
     # A card the boot left statements out for may have appeared since: the
     # hot-card path hands it to the dataplane, and this puts on what waited
     # for it (#575). Only while there is a record, so every other tick costs
