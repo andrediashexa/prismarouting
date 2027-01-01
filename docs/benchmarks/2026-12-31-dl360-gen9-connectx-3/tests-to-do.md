@@ -2,10 +2,10 @@
 
 ## TL;DR
 
-- **Eleven can be done with what is on the bench, one of them running now, and six wait for a card, a cable or a permission.**
+- **Eleven can be done with what is on the bench, and six wait for a card, a cable or a permission.**
 - **The most important one is the long run at 15 Gbps**, the load this box is planned for. The longest run so far is ten minutes.
 - **Nothing in this page has a result.** What has one is in [README.md](README.md).
-- IPv6, LACP, TCP above 1.9 Gbps and any card other than the ConnectX-3 have **never been tested here**. Nobody **MAY** quote a figure for them from this benchmark.
+- NAT64, LACP, TCP above 1.9 Gbps and any card other than the ConnectX-3 have **never been tested here**. Nobody **MAY** quote a figure for them from this benchmark.
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
 > [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
@@ -39,12 +39,12 @@ flowchart TD
 
 | | Test | Why it is missing | Passes when | State |
 |---|---|---|---|---|
-| **A2** | At least four hours at 15 Gbps down and 2.6 up | The longest run is ten minutes, so nothing is known of memory that leaks or of a loss that comes once an hour | 0.01% lost or less, and the memory in use level after the first idle time | **Running**, on the build with A1's fix |
+| **A2** | At least four hours at 15 Gbps down and 2.6 up | The longest run is ten minutes, so nothing is known of memory that leaks or of a loss that comes once an hour | 0.01% lost or less, and the memory in use level after the first idle time | To do again: the first run stopped at 25 minutes, [long-runs.md](long-runs.md) |
 | **A3** | 15, 25 and 30 Gbps, ten minutes each, on a released version | The released 0.165.0 had 40 seconds at 30 Gbps. The rest was measured before the release | 15 and 25 pass in three runs of three | To do, once a release carries the fix of A1 |
 | **A4** | The whole of RFC 2544 on the release: throughput, latency, loss by rate and back-to-back, at 64, 128, 256, 512, 1024, 1280 and 1518 bytes, 60 seconds a trial | The sizes were measured on 0.164.0, in short trials, with another setting | A figure for each size, with the trial's length said | To do |
 | **A5** | Recovery: 110% of what the box carries for 60 seconds, then 50% | Nobody measured how long an attack is felt after it ends | The time until nothing is lost, in milliseconds | To do |
 | **A6** | RFC 9693, for a NAT with state: new connections a second, connections removed a second, and the most it holds | New connections were only part of a mix | The three figures, at 1 and at 6 million sessions | To do |
-| **A7** | IPv6, alone and mixed with IPv4, and NAT64 | **All the traffic so far was IPv4.** Whether each IPv6 packet reaches one worker evenly was only reasoned | The production mix with half in IPv6 passes at 15 Gbps | To do |
+| **A7** | NAT64, and IPv6 with a route for each subscriber | IPv6 itself is done: [ipv6.md](ipv6.md) | The production mix with half through NAT64 passes at 15 Gbps | To do |
 | **A8** | A flood of small packets on a port that is on the kernel's driver ([#766](https://github.com/andrediashexa/prismarouting/issues/766)) | It is known to stop the dataplane, and is not fixed | The dataplane stays up, and the other ports lose nothing | To do, needs code |
 | **A9** | A full routing table received while 15 Gbps pass | The control plane was idle in every test | No packet lost beyond A2's | To do. The table can come from a daemon on the generator |
 | **A10** | Commits, `show` commands and the API at work while 30 Gbps pass | Only the commands that monitoring runs were timed | Each command's loss is known, and none is over a thousand packets | To do |
