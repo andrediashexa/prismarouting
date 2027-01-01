@@ -11,7 +11,7 @@
 - **Fewer queues on the card lose less**, and that is what brought 30 within reach ([queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control)). From 0.165.0 the tuner writes 4 workers, 4 receive queues, one transmit queue that they share, and rings of 4096 and 2048. The figure to plan with stays at 15: 30 is where the card ends, and a network needs room.
 - **The card can deliver each packet to the worker that owns its subscriber**, and then a full box carries about 10% more ([owner-worker.md](owner-worker.md)). In 0.165.0.
 - **With idle sessions removed by each worker, 30 Gbps pass ten minutes three times of three**, at 0.045% lost or less. That fix is in 0.165.1 ([removing-sessions.md](removing-sessions.md)).
-- **Sixteen tests are still to be done**, NAT64, LACP and a run of hours among them. They are listed one by one in [tests-to-do.md](tests-to-do.md).
+- **Seventeen tests are still to be done**, NAT64, LACP and a run of hours among them. They are listed one by one in [tests-to-do.md](tests-to-do.md).
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
 > [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).

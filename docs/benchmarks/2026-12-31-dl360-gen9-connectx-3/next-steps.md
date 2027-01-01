@@ -4,7 +4,7 @@
 
 - **Every test that is missing, with its state, is in [tests-to-do.md](tests-to-do.md).** This page is the work as a whole, code included.
 - The defects found before 0.165.0 are fixed in it. **The one found in it is fixed in 0.165.1, step 17**, [#779](https://github.com/andrediashexa/prismarouting/issues/779).
-- **A second X520-DA2 and two cables are needed** for TCP and LACP. One is on the bench, and where the others are is in [tests-to-do.md](tests-to-do.md#the-x520-cards).
+- **Two X520-DA2 and two cables are needed** for TCP and LACP. Where they are is in [tests-to-do.md](tests-to-do.md#the-x520-cards).
 - Nothing here is started unless its issue says so.
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
@@ -46,7 +46,7 @@ flowchart TD
 | 2, **done** in 0.165.0 | No loss while the session table grows | [#776](https://github.com/andrediashexa/prismarouting/issues/776) | The largest loss found that is the product's own | Code, then this bench | From empty to 6 million sessions at 2.5 Mpps each way, no trial over 0.1%; the refusal when the memory ends still works |
 | 3, **done** in 0.165.0 | Release the ceiling of 8 receive queues | [#774](https://github.com/andrediashexa/prismarouting/issues/774) | A ConnectX-3 loses up to half without it | A release | Both ways at 2 Mpps, 0.1% lost or less, on the released version |
 | 4 | Repeat the main tests on the release that has 1, 2 and 3 | to be opened | These figures are of 0.164.0 with one fix applied by hand | The release | The production mix at 15, 25 and 30 Gbps, ten minutes each |
-| 5 | TRex with TCP near 10 Gbps a port | to be opened | TCP was only measured to 1.9 Gbps | A second X520-DA2 and two cables | 0.1% lost or less, and TCP's own retries reported |
+| 5 | TRex with TCP near 10 Gbps a port | to be opened | TCP was only measured to 1.9 Gbps | Two X520-DA2 and two cables | 0.1% lost or less, and TCP's own retries reported |
 | 6 | LACP under load | to be opened | Two of the arrangements in [capacity.md](capacity.md) rest on it | The same cards | How evenly the ports fill, and the loss, at 80% of the cable |
 | 7, **done** | Fewer workers against small packets ([queues-and-rings.md](queues-and-rings.md#what-is-left-for-small-packets)) | [#768](https://github.com/andrediashexa/prismarouting/issues/768) | It is what keeps the best setting from being used | This bench | 64 bytes both ways and one way, against 19 workers |
 | 8 | Four memory modules a processor | to be opened | One channel of four is in use | Six more modules | The same test before and after; expected to change nothing with this card |
