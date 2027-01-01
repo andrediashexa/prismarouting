@@ -400,7 +400,8 @@ print("\n=== the BGP page's table is what the VTY actually checks ===")
 from prismash import BGP_NEIGHBOUR, BGP_AF_NEIGHBOUR                # noqa: E402
 
 _bgp_page = os.path.join(REPO, "wiki", "referencia", "vty-prismash-guia-de-uso",
-                         "configuracao-de-bgp", "index.md")   # split by task (#720)
+                         "configuracao-de-bgp",   # split by task (#720)
+                         "bgp-comandos-do-router-bgp-e-do-vizinho.md")
 _text = open(_bgp_page, encoding="utf-8").read()
 # The first word of the first cell of each row: the page writes
 # `capability extended-nexthop` as one command, and the grammar keys on the
@@ -421,8 +422,10 @@ else:
     ok(f"every one of the {len(BGP_NEIGHBOUR)} neighbour statements is on the page")
 
 # The address-family list is prose rather than a table, so it is read as prose.
-_af_line = [l for l in _text.split("\n")
-            if l.startswith("Dentro de `address-family`")]
+# A table since the wiki's pages were divided: the sentence and the lines
+# after it, up to the next heading or `:::` note.
+_af_line = re.findall(r"^Dentro de `address-family`.*?(?=^(?:#|:::)|\Z)", _text,
+                      re.M | re.S)
 if not _af_line:
     bad("the address-family sentence is gone from the page, so nothing here "
         "is being compared")
@@ -459,7 +462,8 @@ for _page, _grammar, _what in (
     _path = os.path.join(_ref, _page)
     _dir = _path[:-3]
     if os.path.isdir(_dir):
-        _files = [os.path.join(_dir, f) for f in sorted(os.listdir(_dir))
+        _files = [os.path.join(at, f) for at, _, fs in sorted(os.walk(_dir))
+                  for f in sorted(fs)
                   if f.endswith(".md")]
     elif os.path.exists(_path):
         _files = [_path]
@@ -540,8 +544,9 @@ _prismash = open(os.path.join(REPO, "src", "prismash", "prismash.py"),
 # parent, and the page a reader meets is all of them.
 _cr = os.path.join(REPO, "wiki", "referencia", "vty-prismash-guia-de-uso",
                    "commit-rollback-e-save")
-_page = "\n".join(open(os.path.join(_cr, _f), encoding="utf-8").read()
-                  for _f in sorted(os.listdir(_cr)) if _f.endswith(".md"))
+_page = "\n".join(open(os.path.join(_at, _f), encoding="utf-8").read()
+                  for _at, _, _fs in sorted(os.walk(_cr))
+                  for _f in sorted(_fs) if _f.endswith(".md"))
 _wanted = []
 for _i, _l in enumerate(_prismash):
     if "ok = False" not in _l:
