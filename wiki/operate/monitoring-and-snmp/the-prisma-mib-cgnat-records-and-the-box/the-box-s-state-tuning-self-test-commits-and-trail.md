@@ -45,6 +45,32 @@ This page describes the Prisma MIB objects that tell you whether the box came up
 
 :::
 
+# Packets a second of each port: prInterface
+
+What fills a card or a worker is **packets**, not bits. `prInterfaceTable` has a row for each interface, under the same index (`ifIndex`) as IF-MIB. Since 0.165.0.
+
+| Object | What it carries |
+|--------|-----------------|
+| `prInterfaceName` | the interface's name |
+| `prInterfacePacketsIn`, `prInterfacePacketsOut` | packets received and sent, of every kind, as a counter |
+| `prInterfacePpsIn`, `prInterfacePpsOut` | packets a second, already calculated |
+
+* **In an NMS, use the counters** and let it calculate the rate. The Zabbix template does.
+* The `Pps` values are the mean since the agent's previous reading (ten seconds or more). They are for an `snmpget` by hand. On the first reading they are absent, and that does not mean zero.
+* What the card dropped before the dataplane is not here: it is in `ifInDiscards`.
+
+# The link between the processors (QPI/UPI): prProcessorLink
+
+On a box with two processors, a card attached to one and a worker or memory on the other make every packet cross the link between them. Since 0.165.0.
+
+| Object | What it carries |
+|--------|-----------------|
+| `prProcessorLinkSent`, `prProcessorLinkReceived` | bytes each processor sent the other and received from it. The index is the processor's number plus one |
+
+* The table is **empty** with a single processor, in a virtual machine, or on a model whose counters the box does not know. Empty does not mean no traffic.
+* The link's top speed is not given: the box does not know it.
+* On a Xeon Scalable (UPI) the reading follows Intel's documentation and has not been compared with a known load yet.
+
 # How these objects behave
 
 * Tuning, self-test and commits keep answering **with the dataplane stopped**: it is precisely the box whose dataplane did not come up that needs them.

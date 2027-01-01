@@ -45,6 +45,32 @@ El **tuning** es el ajuste que hace el equipo en el kernel (núcleos aislados, h
 
 :::
 
+# Paquetes por segundo de cada puerto: prInterface
+
+Lo que llena una tarjeta o un worker son **paquetes**, no bits. `prInterfaceTable` trae una fila por interfaz, con el mismo índice (`ifIndex`) de la IF-MIB. Existe desde la 0.165.0.
+
+| Objeto | Qué trae |
+|--------|----------|
+| `prInterfaceName` | el nombre de la interfaz |
+| `prInterfacePacketsIn`, `prInterfacePacketsOut` | paquetes recibidos y enviados, de todos los tipos, como contador |
+| `prInterfacePpsIn`, `prInterfacePpsOut` | paquetes por segundo, ya calculados |
+
+* **En la NMS, use los contadores** y deje que ella calcule la tasa. La plantilla de Zabbix ya lo hace así.
+* Los valores `Pps` son el promedio desde la lectura anterior del agente (diez segundos o más). Sirven para un `snmpget` a mano. En la primera lectura no aparecen, y eso no significa cero.
+* Lo que la tarjeta descartó antes del dataplane no está aquí: está en `ifInDiscards`.
+
+# El enlace entre los procesadores (QPI/UPI): prProcessorLink
+
+En un equipo con dos procesadores, una tarjeta conectada a uno y un worker o memoria en el otro hacen que cada paquete cruce el enlace entre los dos. Existe desde la 0.165.0.
+
+| Objeto | Qué trae |
+|--------|----------|
+| `prProcessorLinkSent`, `prProcessorLinkReceived` | bytes que cada procesador envió al otro y recibió de él. El índice es el número del procesador más uno |
+
+* La tabla queda **vacía** con un solo procesador, en una máquina virtual, o en un modelo cuyos contadores el equipo no conoce. Vacía no significa sin tráfico.
+* La velocidad máxima del enlace no se informa: el equipo no la conoce.
+* En los Xeon Scalable (UPI) la lectura sigue la documentación de Intel y todavía no se comparó con una carga conocida.
+
 # Cómo se comportan estos objetos
 
 * El tuning, el self-test y los commits siguen respondiendo **con el dataplane detenido**: es justamente el equipo cuyo dataplane no arrancó el que los necesita.

@@ -35,6 +35,8 @@ This page lists the metrics that warn of problems early and deserve a graph or a
 | `prSystemDataplaneCurrent` false | an upgrade waiting for a reboot |
 | `prVrrpState` changing | there was a role switch in HA |
 | `prBundleActiveMembers` less than `prBundleMembers` | the bundle is running on fewer legs than it has |
+| a port's packets a second (`prInterfacePpsIn`, `prInterfacePpsOut`) climbing while its bits do not | it is how an attack of small packets looks: it fills the card or a worker with little traffic |
+| bytes between the processors (`prProcessorLinkSent`) high | the card is on one processor and the worker or the memory on the other |
 | packets not let through (`prPacketsDropped`) | a sudden increase is usually a configuration or route change; `prDropTable` says the reason |
 
 ## PPPoE and RADIUS

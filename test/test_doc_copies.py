@@ -91,7 +91,16 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def read(path):
-    return open(os.path.join(REPO, path), encoding="utf-8").read()
+    """A file, or a wiki page that was divided since: the wiki's editors turn
+    a long page into a folder of the same name, and what it stated is in one
+    of the pages there. All of them, joined."""
+    full = os.path.join(REPO, path)
+    if path.startswith("wiki/") and not os.path.exists(full):
+        d = full[:-len(".md")]
+        return "\n".join(open(os.path.join(at, f), encoding="utf-8").read()
+                         for at, _, fs in sorted(os.walk(d))
+                         for f in sorted(fs)) or open(full).read()
+    return open(full, encoding="utf-8").read()
 
 
 HDR = read("src/plugins/bpa/bpa_pool.h")
@@ -954,15 +963,18 @@ for _path in _MGMT_PAGES:
     _lines = read(_path).split("\n")
     _found = 0
     for _i, _line in enumerate(_lines[:-1]):
-        if _line != "configured:" or \
-                not _lines[_i + 1].startswith("  management VRF "):
+        # In a numbered step the whole screen is moved right by the step's own
+        # indentation, which is taken off before comparing.
+        _in = _line[:-len("configured:")]
+        if _line.strip() != "configured:" or \
+                not _lines[_i + 1].startswith(_in + "  management VRF "):
             continue
         _found += 1
         _quoted = []
         for _row in _lines[_i:]:
-            if _row.startswith("```"):
+            if _row.strip().startswith("```"):
                 break
-            _quoted.append(_row)
+            _quoted.append(_row[len(_in):])
         _m = re.match(r"^  management VRF +(\S+), table (\d+)$", _quoted[1])
         _ifs = next((r.split(None, 3)[3] for r in _quoted
                      if r.startswith("  interfaces in it ")), "")

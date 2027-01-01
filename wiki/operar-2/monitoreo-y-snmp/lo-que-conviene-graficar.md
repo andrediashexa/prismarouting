@@ -35,6 +35,8 @@ Esta página lista las métricas que anticipan problemas y merecen un gráfico o
 | `prSystemDataplaneCurrent` falso | una actualización esperando reinicio |
 | `prVrrpState` cambiando | hubo un cambio de rol en el HA |
 | `prBundleActiveMembers` menor que `prBundleMembers` | el bundle está funcionando con menos patas de las que tiene |
+| los paquetes por segundo de un puerto (`prInterfacePpsIn`, `prInterfacePpsOut`) suben sin que suban los bits | así se ve un ataque de paquetes pequeños: llena la tarjeta o un worker con poco tráfico |
+| bytes entre los procesadores (`prProcessorLinkSent`) altos | la tarjeta está en un procesador y el worker o la memoria en el otro |
 | paquetes no reenviados (`prPacketsDropped`) | una subida repentina suele ser un cambio de configuración o de ruta; `prDropTable` dice el motivo |
 
 ## PPPoE y RADIUS
