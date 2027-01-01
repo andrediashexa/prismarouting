@@ -59,6 +59,24 @@ A step missing from a pass was not reached: the pass goes up until it loses more
 > **With 3 and 6 million sessions the loss is mostly not the profile's.** While a worker's session table grows it stops taking packets
 > ([#776](https://github.com/andrediashexa/prismarouting/issues/776)). With the room already made, the shipped profile carried 6 million sessions at 2.5 Mpps each way with 0.09% lost or less.
 
+## Why this result
+
+All the steps with 262 thousand sessions, 3 passes together:
+
+| Where | Packets |
+|---|---|
+| Lost going up, before VPP received them | 576 |
+| Lost going up, inside VPP | 0 |
+| Lost coming down, anywhere | 360,484 |
+| Refused by the card when VPP sent them, either way | 627,328 |
+
+The steps past the ceiling are included: they are where most of it is lost. The way down was not split between before VPP and inside it.
+
+- **The longer receive ring cured the way in (measured).** With 262 thousand sessions, all three passes together lost 576 packets going up, against 87,010 for profile A.
+- **The way down then lost more (measured).** It passed 0.1% at 2.0 or 2.5 million each way, a step or two before profile A. In the one trial that reached 3.0, the card also refused 627,328 packets that VPP asked it to send. Profile A had none refused.
+- **Why small packets one way got better.** A longer receive ring holds a burst while a worker is busy, and one way nothing competes for the way out.
+- **Why both ways got worse (inferred).** The transmit ring was 4096 too, for 19 queues on each port. The later test separated the two rings: the long transmit ring is the harmful one. See [queues-and-rings.md](queues-and-rings.md).
+
 ## By packet size, one way
 
 Million packets a second, subscribers to Internet, 262 thousand sessions.
@@ -91,8 +109,8 @@ xychart-beta
 - **UDP only at these rates.** TCP was measured apart, at 1.9 Gbps, where the traffic generator itself ended. Every subscriber behaves like every other.
 - **Both ports are one card in one PCIe 3.0 x8 slot**, in both servers.
 - **One memory module a processor** in the Prisma server, one channel of four. Filling the others was not tested.
-- **Short trials**: 5 seconds one way and 4 both ways, not the 60 of RFC 2544. Three of 60 seconds are in the comparison, and lost slightly more.
+- **Short trials**: 5 seconds one way and 4 both ways, not the 60 of RFC 2544. Three of 60 seconds are in [sessions.md](sessions.md), and ten minutes in [production-profile.md](production-profile.md).
 - **Loss at the 0.1% line comes and goes.** Near it the same load passes once and fails the next time, so a difference between two profiles smaller than their spread means nothing.
 - **One pass** for the sizes one way, except the profile as shipped, which has three. Both ways, three of every profile.
 
-Every profile side by side: [README.md](README.md).
+Every profile side by side, and the other tests: [README.md](README.md).

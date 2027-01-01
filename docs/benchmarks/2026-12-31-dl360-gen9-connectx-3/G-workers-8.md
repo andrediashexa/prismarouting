@@ -57,6 +57,22 @@ A step missing from a pass was not reached: the pass goes up until it loses more
 > **With 3 and 6 million sessions the loss is mostly not the profile's.** While a worker's session table grows it stops taking packets
 > ([#776](https://github.com/andrediashexa/prismarouting/issues/776)). With the room already made, the shipped profile carried 6 million sessions at 2.5 Mpps each way with 0.09% lost or less.
 
+## Why this result
+
+All the steps with 262 thousand sessions, 3 passes together:
+
+| Where | Packets |
+|---|---|
+| Lost going up, before VPP received them | 68,068 |
+| Lost going up, inside VPP | 0 |
+| Lost coming down, anywhere | 237,861 |
+| Refused by the card when VPP sent them, either way | 0 |
+
+The steps past the ceiling are included: they are where most of it is lost. The way down was not split between before VPP and inside it.
+
+- **The same ceiling with less than half of the workers (measured).** Eight still worked in batches of about two packets: they had time to spare.
+- **Why it does better at small sizes one way (inferred).** Eight transmit queues a port against 19, and eight receive queues either way. Fewer rings are fewer places in memory for the card to visit. The later test of [queues and rings](queues-and-rings.md) points the same way.
+
 ## By packet size, one way
 
 Million packets a second, subscribers to Internet, 262 thousand sessions.
@@ -89,8 +105,8 @@ xychart-beta
 - **UDP only at these rates.** TCP was measured apart, at 1.9 Gbps, where the traffic generator itself ended. Every subscriber behaves like every other.
 - **Both ports are one card in one PCIe 3.0 x8 slot**, in both servers.
 - **One memory module a processor** in the Prisma server, one channel of four. Filling the others was not tested.
-- **Short trials**: 5 seconds one way and 4 both ways, not the 60 of RFC 2544. Three of 60 seconds are in the comparison, and lost slightly more.
+- **Short trials**: 5 seconds one way and 4 both ways, not the 60 of RFC 2544. Three of 60 seconds are in [sessions.md](sessions.md), and ten minutes in [production-profile.md](production-profile.md).
 - **Loss at the 0.1% line comes and goes.** Near it the same load passes once and fails the next time, so a difference between two profiles smaller than their spread means nothing.
 - **One pass** for the sizes one way, except the profile as shipped, which has three. Both ways, three of every profile.
 
-Every profile side by side: [README.md](README.md).
+Every profile side by side, and the other tests: [README.md](README.md).

@@ -54,6 +54,22 @@ VPP's main thread on CPU 0, workers on 1-2, 2 receive queues a port. The card is
 
 A step missing from a pass was not reached: the pass goes up until it loses more than 0.1%.
 
+## Why this result
+
+All the steps with 262 thousand sessions, 3 passes together:
+
+| Where | Packets |
+|---|---|
+| Lost going up, before VPP received them | 49,603 |
+| Lost going up, inside VPP | 0 |
+| Lost coming down, anywhere | 869 |
+| Refused by the card when VPP sent them, either way | 0 |
+
+The steps past the ceiling are included: they are where most of it is lost. The way down was not split between before VPP and inside it.
+
+- **Here the processor begins to be the limit (measured).** The batches grew to between 10 and 43 packets in the three passes, and 64 bytes one way lost a third of a flood that four workers took whole.
+- **Where the packets were lost.** Before VPP: the workers did not come back to the receive ring in time, and it filled.
+
 ## By packet size, one way
 
 Million packets a second, subscribers to Internet, 262 thousand sessions.
@@ -86,8 +102,8 @@ xychart-beta
 - **UDP only at these rates.** TCP was measured apart, at 1.9 Gbps, where the traffic generator itself ended. Every subscriber behaves like every other.
 - **Both ports are one card in one PCIe 3.0 x8 slot**, in both servers.
 - **One memory module a processor** in the Prisma server, one channel of four. Filling the others was not tested.
-- **Short trials**: 5 seconds one way and 4 both ways, not the 60 of RFC 2544. Three of 60 seconds are in the comparison, and lost slightly more.
+- **Short trials**: 5 seconds one way and 4 both ways, not the 60 of RFC 2544. Three of 60 seconds are in [sessions.md](sessions.md), and ten minutes in [production-profile.md](production-profile.md).
 - **Loss at the 0.1% line comes and goes.** Near it the same load passes once and fails the next time, so a difference between two profiles smaller than their spread means nothing.
 - **One pass** for the sizes one way, except the profile as shipped, which has three. Both ways, three of every profile.
 
-Every profile side by side: [README.md](README.md).
+Every profile side by side, and the other tests: [README.md](README.md).
