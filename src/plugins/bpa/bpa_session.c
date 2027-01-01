@@ -68,6 +68,69 @@ bpa_per_thread_init (bpa_per_thread_t *pt, u32 thread_index)
 }
 
 /*
+ * Room for the sessions, before the first packet (#776).
+ *
+ * Called for every CGNAT pool, under the barrier, and does its work once: a
+ * table that already has a slot is left alone. Asked of the heap first, and
+ * halved until it fits, because pool_alloc aborts on a heap that cannot give
+ * it - a pool may be the last thing configured on a box full of routes. The
+ * margin is asked with it, so the reserve never leaves the box without one.
+ *
+ * NAT64's host beside each session is a vector of its own (bpa_nat64.c) and
+ * gets the same room when a NAT64 pool is made.
+ */
+/* not a unit: it takes each worker's table from VPP's heap; the size is
+ * bpa_room_reserve() in bpa_room.h, which test/test_bpa_room.c holds, and
+ * lab/heap-full.sh reads the room on a dataplane */
+void
+bpa_sessions_reserve (int nat64)
+{
+  bpa_main_t *bm = &bpa_main;
+  uword heap = clib_mem_get_heap_size (clib_mem_get_heap ());
+  u32 i, n, owners = bm->n_workers ? bm->n_workers : 1;
+  void *m;
+
+  vec_foreach_index (i, bm->per_thread)
+    {
+      bpa_per_thread_t *pt = vec_elt_at_index (bm->per_thread, i);
+
+      /* Only the threads that own subscribers make sessions (#466). */
+      if (bm->n_workers
+	  && (i >= vec_len (bm->thread_w) || bm->thread_w[i] == ~0))
+	continue;
+      if (pt->sessions == 0)
+	{
+	  n = bpa_room_reserve (heap, owners, sizeof (bpa_session_t));
+	  for (m = 0; n >= BPA_ROOM_MIN; n /= 2)
+	    {
+	      m = clib_mem_alloc_aligned_or_null (
+		n * sizeof (bpa_session_t) + BPA_HEAP_MARGIN,
+		CLIB_CACHE_LINE_BYTES);
+	      if (m)
+		break;
+	    }
+	  if (m)
+	    {
+	      clib_mem_free (m);
+	      pool_alloc (pt->sessions, n);
+	      pt->room_reserved = n;
+	    }
+	}
+      if (nat64 && pt->nat64_host == 0 && pt->room_reserved)
+	{
+	  m = clib_mem_alloc_aligned_or_null (
+	    pt->room_reserved * sizeof (ip6_address_t) + BPA_HEAP_MARGIN,
+	    CLIB_CACHE_LINE_BYTES);
+	  if (m)
+	    {
+	      clib_mem_free (m);
+	      vec_alloc (pt->nat64_host, pt->room_reserved);
+	    }
+	}
+    }
+}
+
+/*
  * Adds one block to a subscriber, with its own bitmap.
  *
  * Any port this block holds that the operator has forwarded is marked used

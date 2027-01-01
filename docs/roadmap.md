@@ -445,6 +445,7 @@ is committed until the maintainer says so.
 | **A port comes back from a dataplane start with a MAC address that is not the card's** - *delivered, v0.164.1, [#773](https://github.com/andrediashexa/hexarouting/issues/773)* | udev and the dataplane both set a new TAP's address, and the last one wins. Seen on the DL360 at the 6th restart in a row; it is not about the card. A `.link` file takes udev out of it. |
 | **A ConnectX-3 with 16 receive queues a port loses up to half of two-way traffic** - *open, [#774](https://github.com/andrediashexa/hexarouting/issues/774)* | Found by the DL360's benchmark as soon as it sent both ways. The card drops before the dataplane sees the packet. With 8 queues the loss is gone; the tuner writes 16. |
 | **The memory given to the CGNAT is not given on a box with two processors** - *open, [#775](https://github.com/andrediashexa/hexarouting/issues/775)* | The kernel splits the hugepages between the processors and the dataplane counts one side: `memory 8` gave the DL360 a heap of 1 GB, full at 2.49 million sessions. |
+| **A worker stops while its session table grows, and the packets that arrive are lost** - *open, [#776](https://github.com/andrediashexa/hexarouting/issues/776)* | A full table moves to a larger block in the middle of a packet: 1.67% of 2.5 Mpps lost climbing to 6 million sessions, 0.08% with the room already there. |
 
 ### 3.4 The way out of CGNAT — **out of scope**, by decision
 
