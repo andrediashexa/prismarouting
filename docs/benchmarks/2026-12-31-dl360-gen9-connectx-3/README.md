@@ -53,7 +53,7 @@ Each report says why its result came out as it did, and marks what was **measure
 | 2 receive queues a port, ring of 4096, 4 workers | 30 Gbps down, ten minutes, no flow control, twice | **passed**: 0.080%, 0.084% lost | fewer queues for the card to serve |
 | 2 receive queues a port, ring of 4096, 2 workers | 30 Gbps down, ten minutes, no flow control | **passed**: 0.078% lost | the same |
 | 2 receive queues and 1 transmit queue a port, 4 workers | the same, one hold | **passed**: 0.064% lost | fewer queues of both kinds |
-| **4 and 1, each packet to its owner: what 0.165.0 writes** | the same, five holds | 0.090%, 0.095%, 0.095%, 0.104%, 0.164% lost | the card, and groups of loss after the fifth minute |
+| **4 and 1, each packet to its owner: what 0.165.0 writes** | the same, five holds | 0.090%, 0.095%, 0.095%, 0.104%, 0.164% lost | the card, and the removal of idle sessions after the fifth minute |
 | The same, and with 2 receive queues | 20, 25 and 28 Gbps, 40 seconds, twice | 0.002% to 0.015% lost, equal | under the ceiling |
 | Packets a second over SNMP | under 30 Gbps | within 0.03%, and 1.7% high once | |
 | 8 workers | the same, one hold | 0.19% lost | less for the card to visit |
@@ -76,7 +76,7 @@ Each report says why its result came out as it did, and marks what was **measure
 | **Where** | An HP DL360 Gen9 under test, an HP DL380p Gen8 generating, two 40G links |
 | **When** | 2026-12-31, Prisma Routing 0.164.0 with the fix of #774; and 2027-01-01, with those of #775, #776 and #29 |
 | **How** | Loads after RFC 2544, with subscribers' traffic both ways added; loss counted between the wire and what the box sent |
-| **How much** | 33 runs both ways, 13 by packet size, 96 trials of queues and rings, fourteen holds of ten minutes, and the rest in each report |
+| **How much** | 33 runs both ways, 13 by packet size, 96 trials of queues and rings, fourteen holds of ten minutes, five shorter, and the rest in each report |
 
 ## Setup
 

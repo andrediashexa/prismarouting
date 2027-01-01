@@ -57,7 +57,7 @@ flowchart TD
 | 14, **done** in 0.165.0 | Each packet to the worker that owns it | [#29](https://github.com/andrediashexa/prismarouting/issues/29) | 87% changed worker | IPv6 traffic, a bundle and an X520 are still to be tried | None handed over, both ways |
 | 15, **done** in 0.165.0 | Monitoring that loses no packet | [#777](https://github.com/andrediashexa/prismarouting/issues/777) | About 4,000 packets a run of two commands | Code, then this bench | Neither adds to the card's counter at 30 Gbps |
 | 16, **done** in 0.165.0 | The most this card carries with 0.1% lost and no flow control | [#768](https://github.com/andrediashexa/prismarouting/issues/768) | 30 passed only with a setting the tuner did not write | The ceiling in small packets, then the tuner | The tuner writes the setting chosen. It passed three runs of ten minutes in five: step 17 |
-| 17 | The groups of loss after the fifth minute | [#779](https://github.com/andrediashexa/prismarouting/issues/779) | They take 30 Gbps over the line | This bench, and another idle time | The groups move with the idle time or do not, and then the cause has a name |
+| 17 | The groups of loss after the fifth minute | [#779](https://github.com/andrediashexa/prismarouting/issues/779) | They take 30 Gbps over the line | Code: removing idle sessions is what makes them | Ten minutes at 30 Gbps with no group |
 
 ## Questions these tests leave open
 
