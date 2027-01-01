@@ -39,7 +39,7 @@ flowchart TD
 
 | | Test | Why it is missing | Passes when | State |
 |---|---|---|---|---|
-| **A2** | At least four hours at 15 Gbps down and 2.6 up | The longest run is ten minutes, so nothing is known of memory that leaks or of a loss that comes once an hour | 0.01% lost or less, and the memory in use level after the first idle time | **Running**, ten hours from 17:10. The first stopped at 25 minutes: [long-runs.md](long-runs.md) |
+| **A2** | At least four hours at 15 Gbps down and 2.6 up | The longest run is ten minutes, so nothing is known of memory that leaks or of a loss that comes once an hour | 0.01% lost or less, and the memory in use level after the first idle time | **Running**, ten hours from 17:06. The first stopped at 25 minutes: [long-runs.md](long-runs.md) |
 | **A3** | 15, 25 and 30 Gbps, ten minutes each, on a released version | The released 0.165.0 had 40 seconds at 30 Gbps. The rest was measured before the release | 15 and 25 pass in three runs of three | To do, once a release carries the fix of A1 |
 | **A4** | RFC 2544's back-to-back and reset, and a second pass | The rest and the recovery are done: [rfc2544.md](rfc2544.md) | A figure for each | To do |
 | **A6** | RFC 9693, for a NAT with state: new connections a second, connections removed a second, and the most it holds | New connections were only part of a mix | The three figures, at 1 and at 6 million sessions | To do |
