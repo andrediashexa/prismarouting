@@ -19,7 +19,7 @@
 | **Where** | This repository, and the same two servers |
 | **When** | From 2026-12-31; no dates are promised |
 | **How** | Each piece of work with an issue of its own, opened before it starts |
-| **How much** | Thirteen steps: three have an issue |
+| **How much** | Sixteen steps: 1 to 3 are done and wait for a release, 14 is done on a branch, 15 and 16 are open |
 
 ## The order
 
@@ -41,9 +41,9 @@ flowchart TD
 
 | | What | Issue | Why | Needs | Done when |
 |---|---|---|---|---|---|
-| 1 | Give the CGNAT its memory on two processors | [#775](https://github.com/andrediashexa/prismarouting/issues/775) | The figure an operator gives is accepted and not obtained | Reboots of this box | `memory 8` gives a heap of 8 GB or more after a reboot; a box with one processor is as before |
-| 2 | No loss while the session table grows | [#776](https://github.com/andrediashexa/prismarouting/issues/776) | The largest loss found that is the product's own | Code, then this bench | From empty to 6 million sessions at 2.5 Mpps each way, no trial over 0.1%; the refusal when the memory ends still works |
-| 3 | Release the ceiling of 8 receive queues | [#774](https://github.com/andrediashexa/prismarouting/issues/774) | A ConnectX-3 loses up to half without it | A release | Both ways at 2 Mpps, 0.1% lost or less, on the released version |
+| 1, **done**, not released | Give the CGNAT its memory on two processors | [#775](https://github.com/andrediashexa/prismarouting/issues/775) | The figure an operator gives is accepted and not obtained | Reboots of this box | `memory 8` gives a heap of 8 GB or more after a reboot; a box with one processor is as before |
+| 2, **done**, not released | No loss while the session table grows | [#776](https://github.com/andrediashexa/prismarouting/issues/776) | The largest loss found that is the product's own | Code, then this bench | From empty to 6 million sessions at 2.5 Mpps each way, no trial over 0.1%; the refusal when the memory ends still works |
+| 3, **done**, not released | Release the ceiling of 8 receive queues | [#774](https://github.com/andrediashexa/prismarouting/issues/774) | A ConnectX-3 loses up to half without it | A release | Both ways at 2 Mpps, 0.1% lost or less, on the released version |
 | 4 | Repeat the main tests on the release that has 1, 2 and 3 | to be opened | These figures are of 0.164.0 with one fix applied by hand | The release | The production mix at 15, 25 and 30 Gbps, ten minutes each |
 | 5 | TRex with TCP near 10 Gbps a port | to be opened | TCP was only measured to 1.9 Gbps | Two X520-DA2 and two cables | 0.1% lost or less, and TCP's own retries reported |
 | 6 | LACP under load | to be opened | Two of the arrangements in [capacity.md](capacity.md) rest on it | The same cards | How evenly the ports fill, and the loss, at 80% of the cable |
@@ -54,13 +54,17 @@ flowchart TD
 | 11 | The control plane under a full routing table | to be opened | It was idle in every test here | A BGP neighbour that sends a full table | Which cores bgpd and zebra use, for how long, and whether the workers lose anything meanwhile |
 | 12 | The same pair of cards over InfiniBand | to be opened | Asked for by the maintainer, for later | To find out first whether VPP can use such a port at all | The answer to that, and then a figure |
 | 13 | A card with NAT of its own | to be opened | A project, for 100 Gbps and more | 9 first, then one ConnectX-6 Dx | The card takes the rule, how many it holds, and how fast |
+| 14, **done** on a branch | Each packet to the worker that owns it | [#29](https://github.com/andrediashexa/prismarouting/issues/29) | 87% changed worker | IPv6 traffic, a bundle and an X520 are still to be tried | None handed over, both ways |
+| 15 | Monitoring that loses no packet | [#777](https://github.com/andrediashexa/prismarouting/issues/777) | About 4,000 packets a run of two commands | Code, then this bench | Neither adds to the card's counter at 30 Gbps |
+| 16 | The most this card carries with 0.1% lost and no flow control | [#768](https://github.com/andrediashexa/prismarouting/issues/768) | 25 passes and 30 does not; nothing between was tried | This bench | Ten minutes, twice, at the highest step that passes |
 
 ## Questions these tests leave open
 
 - Why 256, 512 and 1024 bytes, flooded one way, lose 8% to 57% before the dataplane when smaller and larger ones do not.
 - Why 16 receive queues break this card.
 - Whether the ceiling near 30 Gbps is the card or its slot. A second ConnectX-3 in another slot, one port used on each, would tell.
-- Why longer rings lose more with 19 workers. Reading the processor's cache counters during the test would tell.
+- Why longer rings lose more with 19 workers. Giving the card more of the processor's cache changed nothing.
+- What drops 74,902 of 44,974,138 downloads inside the card and counts them nowhere.
 - Why one pass of three was lower in profiles B, D, F and K.
 
 Every other test: [README.md](README.md).

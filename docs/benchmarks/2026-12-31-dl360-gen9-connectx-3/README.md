@@ -3,10 +3,12 @@
 ## TL;DR
 
 - **Plan this box, with this card, for 15 Gbps down and 2.6 up at the evening peak**: about 10,000 subscribers like those of the first production box. It held that for ten minutes with 0.01% lost down and 0.07% up.
-- **25 Gbps down, with 4.3 up and 2.1 million sessions, is the most that passed** the line of 0.1% lost. 30 did not: it ran for ten minutes and lost 0.6%. 40 was never reached, because the generator ends near 29.5.
+- **25 Gbps down, with 4.3 up and 2.1 million sessions, is the most that passed** the line of 0.1% lost. 30 did not: with two defects fixed since, ten minutes still lose 0.36% as shipped and 0.19% with 8 workers ([thirty-gigabits.md](thirty-gigabits.md)). 40 was never reached, because the generator ends near 29.5.
 - **The card is the limit, not the processor.** Four workers carried as much as nineteen, and at 25 Gbps the busiest was about 60% busy.
 - **The settings the tuner writes are the right ones** for it, with one exception already fixed: a ConnectX-3 **MUST NOT** have 16 receive queues a port ([#774](https://github.com/andrediashexa/prismarouting/issues/774)).
-- **Two defects of the product were found and are still open**: packets are lost while the session table grows ([#776](https://github.com/andrediashexa/prismarouting/issues/776)), and a box with two processors gets less session memory than it was told ([#775](https://github.com/andrediashexa/prismarouting/issues/775)).
+- **Two defects of the product were found and are fixed on branches, not released**: packets were lost while the session table grew ([#776](https://github.com/andrediashexa/prismarouting/issues/776)), and a box with two processors got less session memory than it was told ([#775](https://github.com/andrediashexa/prismarouting/issues/775)). [memory-and-growth.md](memory-and-growth.md) has the before and after.
+- **Two commands that monitoring runs lose about 4,000 packets each time** at 30 Gbps ([#777](https://github.com/andrediashexa/prismarouting/issues/777)). Open.
+- **The card can deliver each packet to the worker that owns its subscriber**, and then a full box carries about 10% more ([owner-worker.md](owner-worker.md)). On a branch.
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
 > [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
@@ -18,6 +20,9 @@
 | How many subscribers can this box take? What about another card? | [capacity.md](capacity.md) |
 | What happens with production's traffic, multiplied? | [production-profile.md](production-profile.md) |
 | Do queues and rings give more? | [queues-and-rings.md](queues-and-rings.md) |
+| What loses packets at 30 Gbps? | [thirty-gigabits.md](thirty-gigabits.md) |
+| Does each packet reach the worker that owns it? | [owner-worker.md](owner-worker.md) |
+| Did the fixes for memory and for the session table work? | [memory-and-growth.md](memory-and-growth.md) |
 | Do the cores share the work? What about vectors? | [balance.md](balance.md) |
 | Which processor does what? Is the memory on the right side? | [placement.md](placement.md) |
 | Do millions of sessions cost anything? | [sessions.md](sessions.md) |
@@ -43,6 +48,15 @@ Each report says why its result came out as it did, and marks what was **measure
 | Both rings at 4096 | 30 Gbps down | 27% lost | the card refuses to send |
 | 8 workers, 4 queues, receive ring 4096 | 30 Gbps down | 0.13%, 0.14% lost | less for the card to visit |
 | Receiving spread over 16 workers | 30 Gbps down | no fewer lost | the processor was not the limit |
+| Both defects fixed, 19 workers | 30 Gbps down, ten minutes, no flow control, two holds | 0.31%, 0.36% lost | the card |
+| 8 workers | the same, one hold | 0.19% lost | less for the card to visit |
+| 8 workers, each packet to its owner | the same, one hold | 0.20% lost | the processor was not the limit |
+| The same with the sender obeying pause frames | 8 and 19 workers, ten minutes | 0.0001% and 0% lost | the loss comes in bursts; an explanation, not a recommendation |
+| Each packet to its owner, 2 workers, full | 64 bytes, answered | 6.0 and 6.2 Mpps against 5.5 and 5.7 | no passage between cores |
+| More of the processor's cache for the card | 30 Gbps down | no fewer lost; twice as many with all of it | the cache was not the cause |
+| Table growing, fixed | up to 6 million sessions | 0.09% lost or less, from 1.86% | the room is there from the start |
+| `show bpa pool`, `show memory main-heap` | under 30 Gbps | about 4,000 packets lost each time | the workers are held for 10 ms |
+| 25 Gbps down, ten minutes | | void | the box forgot the generator's MAC address |
 | TCP with TRex | 1.9 Gbps | 0.003% lost | the generator ended first |
 
 ## 5W2H
@@ -53,9 +67,9 @@ Each report says why its result came out as it did, and marks what was **measure
 | **Why** | To know what the box carries, and whether the tuner's choices are the right ones |
 | **Who** | Whoever sizes a box, tunes one, or changes the tuner |
 | **Where** | An HP DL360 Gen9 under test, an HP DL380p Gen8 generating, two 40G links |
-| **When** | 2026-12-31, Prisma Routing 0.164.0 with the fix of #774 |
+| **When** | 2026-12-31, Prisma Routing 0.164.0 with the fix of #774; and 2027-01-01, with those of #775, #776 and #29 |
 | **How** | Loads after RFC 2544, with subscribers' traffic both ways added; loss counted between the wire and what the box sent |
-| **How much** | 33 runs both ways, 13 by packet size, 80 trials of queues and rings, two holds of ten minutes, and the rest in each report |
+| **How much** | 33 runs both ways, 13 by packet size, 80 trials of queues and rings, eight holds of ten minutes, and the rest in each report |
 
 ## Setup
 
@@ -72,7 +86,7 @@ flowchart LR
     E -->|40G| Z
 ```
 
-The box has two Xeon E5-2698 v4 and 128 GB, the generator two Xeon E5-2630. The CGNAT is BPA, 100.64.0.0/16 to 198.18.0.0/22, blocks of 256 ports, four a subscriber at most. The governor was `performance` on both. The bus, the processors and the memory are in [placement.md](placement.md). The CGNAT had 18 GB of memory: with the 1 GB it starts with, it refused sessions past 2.49 million ([#775](https://github.com/andrediashexa/prismarouting/issues/775)).
+The box has two Xeon E5-2698 v4 and 128 GB, the generator two Xeon E5-2630. The CGNAT is BPA, 100.64.0.0/16 to 198.18.0.0/22, blocks of 256 ports, four a subscriber at most. The governor was `performance` on both. The bus, the processors and the memory are in [placement.md](placement.md). The CGNAT had 18 GB of memory: with the 1 GB it starts with, it refused sessions past 2.49 million ([#775](https://github.com/andrediashexa/prismarouting/issues/775)). From 2027-01-01 on it has 8 GB, written by the tuner with that fixed.
 
 ## Every profile
 
@@ -120,6 +134,8 @@ From four workers on, 64 bytes one way is the generator's ceiling and not the bo
 - An operator **SHOULD** leave the cores and Hyper-Threading as the tuner sets them.
 - Workers on both threads of a core **SHOULD NOT** be used: they won nothing, and lost at most sizes one way.
 - The transmit ring **MUST NOT** be made longer than 1024 on this card. The receive ring **SHOULD** be left alone with 19 workers.
+- A figure for planning **MUST** come from a test without flow control: pause frames hide the loss on this bench and may not be obeyed in a network.
+- Nothing that polls the box **MAY** run `show bpa pool` or `show memory main-heap` until #777 is fixed.
 - A box with this card **SHOULD** be planned for 15 Gbps down at the peak, and its packets a second watched: 2.4 million, both ways together.
 - A benchmark of a CGNAT **MUST** send both ways and **MUST** open sessions never seen before in every trial. The first version of this one did neither, and missed two of its three worst findings.
 
