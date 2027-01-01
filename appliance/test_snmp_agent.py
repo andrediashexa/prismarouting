@@ -845,6 +845,9 @@ check(agent.parse_startup_state("# FIRST BOOT MODE. The kernel\ncpu {\n}\n")
 check(agent.parse_grub_request(open(f"{BOX}/grub.cfg").read())
       == ("2-7", 1048576, 6) and agent.parse_grub_request("") is None,
       "the tuner's request: isolcpus past its flags, 1G pages, six of them")
+check(agent.parse_grub_request("isolcpus=2-7 hugepagesz=1G hugepages=0:14")
+      == ("2-7", 1048576, 14),
+      "pages asked of one node (#775) are their count, not the node's number")
 check(agent.hugepages_reserved(1048576, f"{BOX}/sys") == 5
       and agent.hugepages_reserved(2048, f"{BOX}/sys") is None
       and agent.hugepages_reserved(0, f"{BOX}/sys") is None,

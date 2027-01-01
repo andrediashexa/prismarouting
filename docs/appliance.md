@@ -924,14 +924,26 @@ because there the count is a choice and not a total:
 #          node VPP's main thread is pinned to, not from the box's total.
 ```
 
-Twelve pages can be reserved on that box and six of them be unreachable: the
-kernel splits a boot-time `hugepages=N` evenly, and VPP allocates its heap on
-the node the tuner pinned its main thread to. **Asking the kernel for the
-pages per node is not done** - the command line has a syntax for it, whether
-this product's kernel honours it has not been measured, and a wrong guess
-reserves nothing and leaves an installed box on the first-boot profile. What
-the box does instead is count the node it will actually allocate from and
-print which one that was, so a short node reads differently from a short box.
+**The pages are asked of that node, by its number** (#775). Linux splits a
+plain `hugepages=N` evenly between the nodes, and VPP allocates its heap on
+the one the tuner pinned its main thread to. So on a box with several nodes
+the command line says `hugepages=1:6`, six pages of node 1. Measured on an HP
+DL360 Gen9 with two processors, kernel 6.1.195, with `memory 8` given to the
+CGNAT:
+
+| On the command line | Node 0 | Node 1 | Main heap |
+|---|---|---|---|
+| `hugepages=14` | 7 | 7 | 1 GB |
+| `hugepages=0:14` | 14 | 0 | 8 GB |
+
+The `vm.nr_hugepages = 14` the tuner also writes did not move them: it is the
+total the box already has. Linux takes the node from 5.16 on; on an older
+kernel, and on a box with one node, the plain count is written as before. The
+pages are bounded by the RAM of that node, less 2 GB, and not only by the
+box's.
+
+A box that booted asking for the memory and got less says so in `show cgnat
+memory`, where it used to promise the figure for the next reboot, every time.
 
 **The box matters, and both numbers follow from it.** The segment is 20,000 ×
 12,144 bytes, and the 12,144 is this box's eight threads: the same 20,000 on a

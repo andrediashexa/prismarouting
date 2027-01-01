@@ -93,6 +93,16 @@ version has a chance of seeing it.
   packets the dataplane never saw. It has 8 now. On a DL360 Gen9, small packets
   up and full frames down at 2 Mpps each way: 49.7% of the downloads lost
   before, 0.03% after. One way at 64 bytes it carries less: 7.5 Mpps, was 9.2.
+- **The CGNAT gets the memory it was given on a box with two processors**
+  ([#775](https://github.com/andrediashexa/hexarouting/issues/775)). Linux
+  split the reserved pages between the processors and the dataplane uses only
+  its own: with `memory 8` the box booted with a heap of 1 GB, and refused new
+  sessions past 2.49 million. The pages are now asked of the processor the
+  dataplane runs on, and the same box boots with 8 GB. It takes one reboot
+  after the upgrade. `show cgnat memory` says when a boot already asked for the
+  figure and the dataplane got less, instead of promising the next one, and
+  the SNMP agent reads the new form. A box with one processor asks for what it
+  asked before.
 
 ## 0.164.1 - A port keeps its card's MAC address across a dataplane start
 

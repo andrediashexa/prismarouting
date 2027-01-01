@@ -2743,6 +2743,41 @@ with tempfile.TemporaryDirectory() as root:
           "the report does not say WHICH node it counted, so an operator "
           "reading a short node has no way to tell it from a short box")
 
+print("\n=== the pages are asked of the node the heap comes from (#775) ===")
+# Measured on a DL360 Gen9 with two processors: `hugepages=14` left 7 pages on
+# each, and a CGNAT given 8 GB got a heap of 1.
+for _rel, _ram, _extra, _want in (
+        ("6.1.195-prisma", None, (), "1:6"), ("5.16.0", None, (), "1:6"),
+        ("5.15.0-generic", None, (), "6"), (None, None, (), "6"),
+        # A node with less RAM than the pages wanted: what it has, less 2 GB.
+        ("6.1.195-prisma", 32, ("--cgnat-memory-gb", "40"), "1:30")):
+    with tempfile.TemporaryDirectory() as root:
+        build(root, sockets=2, cores_per_socket=8, threads=2, nic_node=1,
+              nic_pci="0000:af:00.0", hugepages_gb=12, ram_gb=128,
+              node_hugepages_gb={0: 6, 1: 6})
+        if _rel:
+            w(f"{root}/proc/sys/kernel/osrelease", _rel)
+        if _ram:
+            w(f"{root}/sys/devices/system/node/node1/meminfo",
+              f"Node 1 MemTotal:       {_ram * 1048576} kB")
+        out = run(root, "--interface", "eth0", *_extra)
+        got = re.search(r" hugepages=(\S+)", out)
+        check(got and got.group(1) == _want,
+              f"kernel {_rel}, node RAM {_ram}: asked for "
+              f"{got and got.group(1)!r}, not {_want!r}")
+        check("vm.nr_hugepages = " + _want.split(":")[-1] in out,
+              "the sysctl restates another count than the command line")
+        if _ram:
+            check("32 of them on node 1" in out,
+                  "a box short of RAM on ONE node is told of the whole box's")
+with tempfile.TemporaryDirectory() as root:
+    build(root, sockets=1, cores_per_socket=8, threads=1, nic_node=0,
+          nic_pci="0000:3b:00.0", hugepages_gb=8)
+    w(f"{root}/proc/sys/kernel/osrelease", "6.1.195-prisma")
+    check(re.search(r" hugepages=\d+ ", run(root, "--interface", "eth0")),
+          "a box with one node has to ask for what it always asked for")
+print("  1:6 on two nodes, 6 on one and on a kernel that takes no node")
+
 print("\n=== and a single-node box says nothing about nodes (#422) ===")
 # The same reading, on the box almost every install is. There the two numbers
 # are one number, and a line explaining which node was counted is noise on a
@@ -2775,6 +2810,31 @@ with tempfile.TemporaryDirectory() as root:
 print("\n=== every function in the tuner, on its own (#390) ===")
 
 tune = load_tune()
+
+check([tune.parse_page_request(v) for v in
+       ("14", "0:14", "1:0", "0:7,1:7", "x", "", None)]
+      == [(None, 14), (0, 14), (1, 0), None, None, None, None],
+      "parse_page_request: a count, a node's count, and nothing else")
+with tempfile.TemporaryDirectory() as root:
+    check(tune.node_ram_gb(root, 0) is None, "a node that does not say its RAM")
+    w(f"{root}/sys/devices/system/node/node0/meminfo",
+      "Node 0 MemTotal:       65832392 kB\nNode 0 MemFree:        1000 kB")
+    check(tune.node_ram_gb(root, 0) == 62, "node_ram_gb: whole GB, of MemTotal")
+    check(not tune.takes_pages_by_node(root), "no release read is a no")
+    w(f"{root}/proc/sys/kernel/osrelease", "6.1.195-prisma")
+    check(tune.takes_pages_by_node(root), "6.1 takes pages by node")
+    # The readback of `hugepages=0:14`: THAT node's pool, not the box's.
+    for _n, _have in ((0, 7), (1, 7)):
+        w(f"{root}/sys/devices/system/node/node{_n}/hugepages/"
+          f"hugepages-1048576kB/nr_hugepages", _have)
+    w(f"{root}/sys/kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages", 14)
+    _b = {"hugepagesz": "1G"}
+    _r = tune._rb_hugepages(root, "0:14", _b)
+    check(_r[0] == tune.EFFECT_REFUSED and "on node 0" in _r[1] and "7" in _r[1],
+          f"14 in the box and 7 on the node asked reads as short: {_r}")
+    check(tune._rb_hugepages(root, "0:7", _b)[0] == tune.EFFECT_TAKEN
+          and tune._rb_hugepages(root, "14", _b)[0] == tune.EFFECT_TAKEN,
+          "what the node has, and the plain count, read as taken")
 
 
 def ip_stub(addr_lines=(), maxmtu=None):

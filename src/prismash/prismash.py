@@ -26380,11 +26380,29 @@ class Shell:
         refused = refused_for_memory(out) if rc == 0 else 0
         given = self.read_tune_key("PRISMA_CGNAT_MEMORY_GB")
         given = int(given) if given and is_number(given) else None
+        in_effect = given is not None and abs(total / (1 << 30) - given) < 0.5
         return {"heap_bytes": total, "heap_used_bytes": used,
                 "sessions": now, "sessions_fit": free // SESSION_BYTES,
                 "refused_no_memory": refused, "given_gb": given,
-                "given_in_effect": given is not None
-                and abs(total / (1 << 30) - given) < 0.5}
+                "given_in_effect": in_effect,
+                "given_short": given is not None and not in_effect
+                and total < given << 30 and self.booted_with_its_pages()}
+
+    def booted_with_its_pages(self, root=None):
+        """
+        Did this boot already ask the kernel for the pages the tuner wants
+        (#775)? Then another reboot changes nothing, and a heap smaller than
+        the figure given is an answer and not a thing to wait for. False when
+        either side cannot be read.
+        """
+        tune = tuneadvice.load_tuner()
+        if tune is None:
+            return False
+        root = root or os.path.dirname(os.path.dirname(
+            self.SYS_DEVICES.rstrip("/"))) or "/"
+        want = tune.requested_params(root).get("hugepages")
+        return bool(want) and want == tune.cmdline_params(
+            self.read_text(self.PROC_CMDLINE)).get("hugepages")
 
     def show_cgnat_memory(self, facts=False):
         """
@@ -26421,7 +26439,15 @@ class Shell:
                         "dataplane started; the ones already open go on")
         if f["given_gb"] is not None:
             print(f"  {'given GB':<22}{f['given_gb']}")
+            # A REBOOT IS NOT PROMISED TWICE (#775): a box that already
+            # booted asking for it and got less was told to reboot, for ever.
             print_prose("in effect" if f["given_in_effect"]
+                        else "NOT in effect, and another reboot does not "
+                             "change it: this boot already asked for the "
+                             "memory and the dataplane got less. 'show "
+                             "system tuning advice' says how much was "
+                             "reserved"
+                        if f.get("given_short")
                         else "from the next reboot: the dataplane has what "
                              "it booted with until then")
         else:
