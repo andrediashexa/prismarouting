@@ -203,6 +203,18 @@ All with a receive ring of 4096. `8w 2q` is the mean of the second search.
 - 2 receive queues still lose less, 0.036% to 0.038%. The price is three packets in four handed to another worker.
 - A first start of this search is void: the change that sets the number of transmit queues had not been applied. It was stopped before it counted anything.
 
+## The two finalists below 30 Gbps
+
+2027-01-01. 4 workers, one transmit queue a port, rings of 4096 and 2048, no flow control, 40 seconds a level, two rounds, the second reversed. Downloads lost, refusals included:
+
+| Receive queues a port | 20 Gbps | 25 Gbps | 28 Gbps | Median delay at 20, 25, 28, µs |
+|---|---|---|---|---|
+| 4, each packet to its owner | 0.0025%, 0.0052% | 0.0040%, 0.0033% | 0.0149%, 0.0154% | 38, 75, 83 |
+| 2, 75% handed over | 0.0035%, 0.0031% | 0.0048%, 0.0031% | 0.0129%, 0.0100% | 41, 80, 90 |
+
+- **Equal at 20 and 25 Gbps**: the rounds of one setting differ by more than the two settings do. At 28, 2 queues lose a little less, and both are far under the 0.1% line.
+- **The loss grows late**: 0.015% at 28 Gbps and 0.06% to 0.10% at 30. That is the card's ceiling arriving.
+
 ## What is left for small packets
 
 2027-01-01. 64-byte packets both ways, 26,954 subscribers, no flow control, 6 seconds a step, exact counts. 2 workers with 2 queues and 4 workers with 2 queues were run twice, early and late. Packets the card refused to send are not in these figures.

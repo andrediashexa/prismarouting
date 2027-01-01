@@ -3,7 +3,7 @@
 ## TL;DR
 
 - **Plan this box, with this card, for 15 Gbps down and 2.6 up at the evening peak**: about 10,000 subscribers like those of the production box.
-- **25 Gbps down is the most that passed as shipped.** 30 passed with fewer queues, a setting the tuner does not write yet ([thirty-gigabits.md](thirty-gigabits.md)). Neither is a figure to plan for.
+- **25 Gbps down is the most that passed as shipped.** From 0.165.0 the tuner writes fewer queues, and 30 is then the edge: three runs of ten minutes in five passed ([thirty-gigabits.md](thirty-gigabits.md)). Neither is a figure to plan for.
 - **Watch packets, not only bits.** The same card carries far fewer bits when the packets are small.
 - Everything about another card here is **an estimate, not a measurement**.
 

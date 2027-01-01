@@ -3,13 +3,13 @@
 ## TL;DR
 
 - **Plan this box, with this card, for 15 Gbps down and 2.6 up at the evening peak**: about 10,000 subscribers like those of the first production box. It held that for ten minutes with 0.01% lost down and 0.07% up.
-- **30 Gbps down and 5.2 up passes for ten minutes, with no flow control, but not as shipped.** With 2 receive queues a port, a receive ring of 4096 and 2 or 4 workers, three runs of ten minutes lost 0.078%, 0.080% and 0.084% down ([thirty-gigabits.md](thirty-gigabits.md)). The line is 0.1%, so the margin is thin. As shipped the same traffic loses 0.36%, and 25 is the most that passes. 40 was never reached, because the generator ends near 29.5.
+- **30 Gbps down and 5.2 up is the edge of this card**, with no flow control. What the tuner writes from 0.165.0 lost 0.090% to 0.164% in five runs of ten minutes, three of them under the line of 0.1%; before, it lost 0.357%. Up to 28 Gbps it loses 0.015% or less in 40 seconds. With 2 receive queues, four runs of ten minutes lost 0.064% to 0.084% ([thirty-gigabits.md](thirty-gigabits.md)). 40 was never reached, because the generator ends near 29.5.
 - **The card is the limit, not the processor.** Four workers carried as much as nineteen, and at 25 Gbps the busiest was about 60% busy.
 - **The settings the tuner writes are the right ones** for it, with one exception already fixed: a ConnectX-3 **MUST NOT** have 16 receive queues a port ([#774](https://github.com/andrediashexa/prismarouting/issues/774)).
-- **Two defects of the product were found and are fixed on branches, not released**: packets were lost while the session table grew ([#776](https://github.com/andrediashexa/prismarouting/issues/776)), and a box with two processors got less session memory than it was told ([#775](https://github.com/andrediashexa/prismarouting/issues/775)). [memory-and-growth.md](memory-and-growth.md) has the before and after.
-- **Two commands that monitoring runs lost about 4,000 packets each time** at 30 Gbps ([#777](https://github.com/andrediashexa/prismarouting/issues/777)). Fixed on a branch and measured here.
-- **Fewer queues on the card lose less**, and that is what made 30 pass ([queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control)). The tuner does not write that setting yet: how it does with small packets is being measured. The figure to plan with stays at 15 until then.
-- **The card can deliver each packet to the worker that owns its subscriber**, and then a full box carries about 10% more ([owner-worker.md](owner-worker.md)). On a branch.
+- **Two defects of the product were found, and are fixed in 0.165.0**: packets were lost while the session table grew ([#776](https://github.com/andrediashexa/prismarouting/issues/776)), and a box with two processors got less session memory than it was told ([#775](https://github.com/andrediashexa/prismarouting/issues/775)). [memory-and-growth.md](memory-and-growth.md) has the before and after.
+- **Two commands that monitoring runs lost about 4,000 packets each time** at 30 Gbps ([#777](https://github.com/andrediashexa/prismarouting/issues/777)). Fixed in 0.165.0 and measured here.
+- **Fewer queues on the card lose less**, and that is what brought 30 within reach ([queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control)). From 0.165.0 the tuner writes 4 workers, 4 receive queues, one transmit queue that they share, and rings of 4096 and 2048. The figure to plan with stays at 15: 30 is where the card ends, and a network needs room.
+- **The card can deliver each packet to the worker that owns its subscriber**, and then a full box carries about 10% more ([owner-worker.md](owner-worker.md)). In 0.165.0.
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
 > [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
@@ -52,6 +52,10 @@ Each report says why its result came out as it did, and marks what was **measure
 | Both defects fixed, 19 workers | 30 Gbps down, ten minutes, no flow control, two holds | 0.31%, 0.36% lost | the card |
 | 2 receive queues a port, ring of 4096, 4 workers | 30 Gbps down, ten minutes, no flow control, twice | **passed**: 0.080%, 0.084% lost | fewer queues for the card to serve |
 | 2 receive queues a port, ring of 4096, 2 workers | 30 Gbps down, ten minutes, no flow control | **passed**: 0.078% lost | the same |
+| 2 receive queues and 1 transmit queue a port, 4 workers | the same, one hold | **passed**: 0.064% lost | fewer queues of both kinds |
+| **4 and 1, each packet to its owner: what 0.165.0 writes** | the same, five holds | 0.090%, 0.095%, 0.095%, 0.104%, 0.164% lost | the card, and groups of loss after the fifth minute |
+| The same, and with 2 receive queues | 20, 25 and 28 Gbps, 40 seconds, twice | 0.002% to 0.015% lost, equal | under the ceiling |
+| Packets a second over SNMP | under 30 Gbps | within 0.03%, and 1.7% high once | |
 | 8 workers | the same, one hold | 0.19% lost | less for the card to visit |
 | 8 workers, each packet to its owner | the same, one hold | 0.20% lost | the processor was not the limit |
 | The same with the sender obeying pause frames | 8 and 19 workers, ten minutes | 0.0001% and 0% lost | the loss comes in bursts; an explanation, not a recommendation |
@@ -72,7 +76,7 @@ Each report says why its result came out as it did, and marks what was **measure
 | **Where** | An HP DL360 Gen9 under test, an HP DL380p Gen8 generating, two 40G links |
 | **When** | 2026-12-31, Prisma Routing 0.164.0 with the fix of #774; and 2027-01-01, with those of #775, #776 and #29 |
 | **How** | Loads after RFC 2544, with subscribers' traffic both ways added; loss counted between the wire and what the box sent |
-| **How much** | 33 runs both ways, 13 by packet size, 80 trials of queues and rings, eight holds of ten minutes, and the rest in each report |
+| **How much** | 33 runs both ways, 13 by packet size, 96 trials of queues and rings, fourteen holds of ten minutes, and the rest in each report |
 
 ## Setup
 

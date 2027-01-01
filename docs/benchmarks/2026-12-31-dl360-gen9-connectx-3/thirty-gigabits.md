@@ -2,9 +2,9 @@
 
 ## TL;DR
 
-- **30 Gbps down and 5.2 up passes with fewer queues and no flow control**: 2 receive queues a port and 2 or 4 workers lost 0.078% to 0.084% in three runs of ten minutes. The line is 0.1%. As shipped, with 19 workers, it loses 0.36%.
+- **30 Gbps down and 5.2 up is the edge of this card.** 2 receive queues a port lost 0.064% to 0.084% in four runs of ten minutes. 4 receive queues and one transmit queue, which 0.165.0 writes, lost 0.090% to 0.164% in five. The line is 0.1%, and as shipped before it was 0.357%. No flow control in any of them.
 - **Every lost download is lost in the card**, before the dataplane: VPP sent every packet it was given. Of 104,552 missing in one exact count, 28% are in the card's own drop counter and 72% are in no counter found.
-- **The uploads that are lost have another cause, and it is ours, fixed since on a branch**: two commands that monitoring runs, `show bpa pool` and `show memory main-heap`, stop the workers long enough to lose about 4,000 packets each time.
+- **The uploads that are lost have another cause, and it is ours, fixed in 0.165.0**: two commands that monitoring runs, `show bpa pool` and `show memory main-heap`, stop the workers long enough to lose about 4,000 packets each time.
 - **The processor's cache is not the cause.** Giving the card two, four or eight times its share changed nothing, and giving it all of it doubled the loss.
 - Fewer workers and fewer queues are what helped: [queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control).
 
@@ -72,6 +72,53 @@ xychart-beta
 - The price is 40 to 60 µs more of median delay.
 - The loss is still in the card: fewer queues make it smaller and do not end it.
 
+### Ten minutes with one transmit queue a port
+
+2027-01-01. 4 workers that share one transmit queue a port, rings of 4096 in and 2048 out. The same traffic, no flow control. Refused packets are counted as lost downloads, which is the worst case. In this order:
+
+| Receive queues a port | Handed to another worker | Down lost in the card | Refused to send | Down lost, refusals included | Up lost | Median delay, µs |
+|---|---|---|---|---|---|---|
+| 4 | 0% | 1,642,873 of 1,789,546,175 | 54,348 | **0.095%** | 0.0011% | 153 |
+| 2 | 75% | 1,138,704 of 1,789,203,911 | 7,783 | **0.064%** | 0.0017% | 161 |
+| 4 | 0% | 1,572,905 of 1,789,604,258 | 43,186 | **0.090%** | 0.0005% | 153 |
+
+- **Both passed here**, and the setting with 4 receive queues did not always pass afterwards: see below. 2 receive queues lose a third less. 4 deliver every packet to the worker that owns it, and lost nothing at 8 million small packets a second.
+- **4 receive queues were chosen for the tuner**: below 30 Gbps the two are equal ([queues-and-rings.md](queues-and-rings.md#the-two-finalists-below-30-gbps)), and above it what ends a box is small packets, where the owner's worker is worth more.
+
+### The same setting, written by the product
+
+2027-01-01. The three runs above loaded the setting by hand. These are the tuner's own, on a dataplane it configured: 4 workers, 4 receive queues and one transmit queue a port, rings of 4096 and 2048, each packet on its owner.
+
+| Run of ten minutes | Down lost in the card | Refused to send | Down lost, refusals included |
+|---|---|---|---|
+| First | 1,653,811 of 1,789,845,338 | 41,091 | **0.095%** |
+| Second, right after, same dataplane | 2,881,094 of 1,792,694,823 | 65,167 | **0.164%, does not pass** |
+
+**The second did not pass, so the reason was looked for.** The one difference in the method was that it went on with the sessions of the first. Five minutes a run, loaded by hand:
+
+| Receive queues a port | On a fresh dataplane | Going on from the run before |
+|---|---|---|
+| 4 | 0.066% | 0.061% |
+| 2 | 0.055% | 0.040% |
+
+- **Refuted:** going on from another run is not worse.
+- **Seen:** five minutes lose less, in proportion, than ten.
+
+So one more run of ten minutes, with the card's counter read every 20 seconds. It lost **0.104%**, 1,821,558 in the card and 45,436 refused of 1,792,899,269.
+
+```mermaid
+xychart-beta
+    title "Packets the card dropped in each 20 s of ten minutes, thousands"
+    x-axis "minutes" 0 --> 10
+    y-axis "thousands" 0 --> 90
+    line [8.9, 11.4, 9.2, 10.1, 10.5, 10.1, 11.9, 12.1, 10.3, 10.0, 11.1, 9.9, 12.0, 12.6, 12.2, 10.3, 18.2, 83.7, 13.8, 11.0, 9.9, 39.8, 30.2, 10.8, 10.5, 16.1, 54.7, 8.0, 8.3, 9.9]
+```
+
+- **Measured:** the loss is even, about 10,000 packets each 20 seconds, until the fifth minute. Then three groups come, and they are what takes the run over the line.
+- **Suspected, not proven:** the sessions that reach their idle time. A UDP session has 300 seconds, and no run of five minutes gets there. What the generator does after the fifth minute is the other suspect. It is [#779](https://github.com/andrediashexa/prismarouting/issues/779).
+- The attempt before these runs is void: the script was not executable and nothing was sent.
+- A run for this card **MUST** last longer than the longest idle time in use, or it does not see this.
+
 ## Where the packets go
 
 15 seconds, 19 workers, no pause frames. Every number is a counter's difference.
@@ -129,6 +176,18 @@ Both stop every worker for about 10 ms, because VPP runs a command that is not m
 
 - A monitoring path **MUST NOT** run a command that holds the workers.
 - On a release without that fix, `show bpa pool` and `show memory main-heap` **MUST NOT** be polled on a busy box.
+
+### Packets a second over SNMP
+
+2027-01-01, [#778](https://github.com/andrediashexa/prismarouting/issues/778). What the agent said under 30 Gbps down and 5.2 up, asked by the protocol snmpd uses. The known load is the mean of a ten-minute run with exact counts.
+
+| Port | Known load, packets/s | First reading | Second reading |
+|---|---|---|---|
+| Internet side | 2,982,600 | 3,034,547 | 2,981,712 |
+| Subscriber side | 1,883,800 | 1,917,265 | 1,883,995 |
+
+- The second is within 0.03% and the first is 1.7% high. Why the first was higher was not looked into.
+- It was asked during a ten-minute hold, whose loss is below.
 
 ## The cache and the clock
 

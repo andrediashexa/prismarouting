@@ -4,7 +4,7 @@
 
 - **The memory given to the CGNAT is now obtained** on a box with two processors: 8 GB asked, 8 GB there ([#775](https://github.com/andrediashexa/prismarouting/issues/775)).
 - **The session table no longer stops a worker while it grows**: the worst trial went from 1.86% lost to 0.09% ([#776](https://github.com/andrediashexa/prismarouting/issues/776)).
-- Both are on branches, tested, and **not released**.
+- Both are in release 0.165.0.
 - **The second has a price**: with one worker and 1 GB, 17.5% fewer sessions fit.
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
