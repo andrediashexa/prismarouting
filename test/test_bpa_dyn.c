@@ -3162,6 +3162,22 @@ main (void)
 	bpa_dyn_idle (&d, i, 10.0);
       }
 
+    /* The rule itself: past the hold-down and not at it, and never a slot
+     * that is free, lent or pinned. */
+    {
+      u32 held = hash_get (d.by_sub, 0)[0] - 1, k = 0;
+
+      while (d.owner[k] != BPA_NO_BLOCK)
+	k++;
+      CHECK (!bpa_dyn_is_due (&d, held, 130.0, 120)
+	       && bpa_dyn_is_due (&d, held, 130.5, 120),
+	     "a block idle since 10 is not due just past 130");
+      CHECK (!bpa_dyn_is_due (&d, k, 1000.0, 120), "a free block is due");
+      d.pinned[held] = 1;
+      CHECK (!bpa_dyn_is_due (&d, held, 1000.0, 120), "a pinned block is due");
+      d.pinned[held] = 0;
+    }
+
     /* Not due yet, and nothing looked for: the reap takes nothing. */
     CHECK (bpa_dyn_look (&d, 100.0, 120, 0, ~0u) == bpa_dyn_slots (&d)
 	     && vec_len (d.due) == 0,
