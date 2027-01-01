@@ -1,7 +1,7 @@
 #!/bin/sh
 # Writes src/plugins/bpa/bpa_dpdk_syms.h: where, inside the dpdk_plugin.so this
-# product builds (tools/build-dpdk-plugin.sh, #765), the five DPDK functions
-# the transceiver read calls live (#590).
+# product builds (tools/build-dpdk-plugin.sh, #765), the seven DPDK functions
+# the transceiver read (#590) and the hash key (#29) call live.
 #
 #   sh tools/dpdk-symbols.sh
 #
@@ -9,7 +9,7 @@
 # and exports none of it: measured on vpp-plugin-dpdk 26.06-release,
 # `readelf --dyn-syms` lists 15 defined symbols and not one rte_*, so dlsym()
 # finds none at run time. The build keeps the file's symbol table, and that is
-# where this reads the five addresses from.
+# where this reads the seven addresses from.
 #
 # WHY THAT IS SAFE TO CALL. The header carries the build-id the offsets were
 # read against, and the plugin compares it with the build-id of the
@@ -23,7 +23,7 @@ set -eu
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=$REPO/src/plugins/bpa/bpa_dpdk_syms.h
-SYMS="rte_eth_dev_is_valid_port rte_eth_macaddr_get rte_eth_dev_get_name_by_port rte_eth_dev_get_module_info rte_eth_dev_get_module_eeprom"
+SYMS="rte_eth_dev_is_valid_port rte_eth_macaddr_get rte_eth_dev_get_name_by_port rte_eth_dev_get_module_info rte_eth_dev_get_module_eeprom rte_eth_dev_rss_hash_conf_get rte_eth_dev_rss_hash_update"
 
 VPP_VERSION=$(sed -n 's/^VPP_VERSION=\${VPP_VERSION:-\(.*\)}$/\1/p; s/^VPP_VERSION=\([0-9].*\)$/\1/p' \
               "$REPO/appliance/build-iso.sh" | head -1)

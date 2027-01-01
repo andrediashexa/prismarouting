@@ -1,0 +1,94 @@
+net/mlx4: let the application set the RSS hash key
+
+The PMD spreads every port by one key it was compiled with. The CGNAT needs a
+key per port, so that a packet arrives on the worker that owns its subscriber
+(prismarouting#29). ixgbe, i40e, ice and mlx5 have rss_hash_update already.
+
+diff -ru a/drivers/net/mlx4/mlx4.c b/drivers/net/mlx4/mlx4.c
+--- a/drivers/net/mlx4/mlx4.c
++++ b/drivers/net/mlx4/mlx4.c
+@@ -450,6 +450,7 @@
+ 	.tx_queue_release = mlx4_tx_queue_release,
+ 	.flow_ctrl_get = mlx4_flow_ctrl_get,
+ 	.flow_ctrl_set = mlx4_flow_ctrl_set,
++	.rss_hash_update = mlx4_rss_hash_update,
+ 	.mtu_set = mlx4_mtu_set,
+ 	.flow_ops_get = mlx4_flow_ops_get,
+ 	.rx_queue_intr_enable = mlx4_rx_intr_enable,
+diff -ru a/drivers/net/mlx4/mlx4_flow.c b/drivers/net/mlx4/mlx4_flow.c
+--- a/drivers/net/mlx4/mlx4_flow.c
++++ b/drivers/net/mlx4/mlx4_flow.c
+@@ -1344,7 +1344,8 @@
+ 		.types = 0,
+ 		.key_len = MLX4_RSS_HASH_KEY_SIZE,
+ 		.queue_num = queues,
+-		.key = mlx4_rss_hash_key_default,
++		.key = priv->rss_key_set ? priv->rss_key :
++		       mlx4_rss_hash_key_default,
+ 		.queue = queue,
+ 	};
+ 	struct rte_flow_action actions[] = {
+@@ -1565,6 +1566,32 @@
+ }
+ 
+ /**
++ * DPDK callback to change the RSS hash key of the internal flow rules.
++ *
++ * The rules are made again: an RSS context keeps the key it was made with,
++ * and mlx4_flow_internal() takes a rule it finds without comparing keys.
++ * Packets that arrive in between are dropped by the device. The fields that
++ * are hashed do not change, whatever rss_hf says.
++ */
++int
++mlx4_rss_hash_update(struct rte_eth_dev *dev, struct rte_eth_rss_conf *rss_conf)
++{
++	struct mlx4_priv *priv = dev->data->dev_private;
++	struct rte_flow_error error;
++	struct rte_flow *flow;
++
++	if (!rss_conf->rss_key)
++		return 0;
++	if (rss_conf->rss_key_len != sizeof(priv->rss_key))
++		return -EINVAL;
++	memcpy(priv->rss_key, rss_conf->rss_key, sizeof(priv->rss_key));
++	priv->rss_key_set = 1;
++	while ((flow = LIST_FIRST(&priv->flows)) && flow->internal)
++		claim_zero(mlx4_flow_destroy(dev, flow, &error));
++	return mlx4_flow_sync(priv, &error);
++}
++
++/**
+  * Clean up all flow rules.
+  *
+  * Unlike mlx4_flow_flush(), this function takes care of all remaining flow
+diff -ru a/drivers/net/mlx4/mlx4_flow.h b/drivers/net/mlx4/mlx4_flow.h
+--- a/drivers/net/mlx4/mlx4_flow.h
++++ b/drivers/net/mlx4/mlx4_flow.h
+@@ -49,6 +49,8 @@
+ 
+ uint64_t mlx4_conv_rss_types(struct mlx4_priv *priv, uint64_t types,
+ 			     int verbs_to_dpdk);
++int mlx4_rss_hash_update(struct rte_eth_dev *dev,
++			 struct rte_eth_rss_conf *rss_conf);
+ int mlx4_flow_sync(struct mlx4_priv *priv, struct rte_flow_error *error);
+ void mlx4_flow_clean(struct mlx4_priv *priv);
+ int mlx4_flow_ops_get(struct rte_eth_dev *dev, const struct rte_flow_ops **ops);
+diff -ru a/drivers/net/mlx4/mlx4.h b/drivers/net/mlx4/mlx4.h
+--- a/drivers/net/mlx4/mlx4.h
++++ b/drivers/net/mlx4/mlx4.h
+@@ -171,6 +171,7 @@
+ 	uint32_t hw_fcs_strip:1; /**< FCS stripping toggling is supported. */
+ 	uint32_t tso:1; /**< Transmit segmentation offload is supported. */
+ 	uint32_t mr_ext_memseg_en:1;
++	uint32_t rss_key_set:1; /**< rss_key replaces the default. */
+ 	/** Whether memseg should be extended for MR creation. */
+ 	uint32_t tso_max_payload_sz; /**< Max supported TSO payload size. */
+ 	uint32_t hw_rss_max_qps; /**< Max Rx Queues supported by RSS. */
+@@ -184,6 +185,7 @@
+ 		struct mlx4_mr_list mr_list; /* Registered MR list. */
+ 		struct mlx4_mr_list mr_free_list; /* Freed MR list. */
+ 	} mr;
++	uint8_t rss_key[40]; /**< Set by rss_hash_update. */
+ 	LIST_HEAD(, mlx4_rss) rss; /**< Shared targets for Rx flow rules. */
+ 	LIST_HEAD(, rte_flow) flows; /**< Configured flow rule handles. */
+ 	struct rte_ether_addr mac[MLX4_MAX_MAC_ADDRESSES];

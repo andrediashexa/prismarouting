@@ -77,6 +77,19 @@ version has a chance of seeing it.
 
 ### Added
 
+- **A ConnectX-3 delivers each packet to the worker that owns its subscriber**
+  ([#29](https://github.com/andrediashexa/hexarouting/issues/29)). The card
+  spread packets by a hash that knows nothing of owners, and with 8 workers
+  87% of them were handed to another one. It is now given a key of its own on
+  each port, and none are: 2,927 million packets in ten minutes at 30 Gbps.
+  A dataplane with its processors full carries about 10% more. The tuner asks
+  for it where every DPDK card is a ConnectX-3, and gives such a box 8 workers
+  instead of all there is room for: ten minutes at 30 Gbps lost 0.31% of the
+  downloads with 19 and 0.20% with 8. With the sender obeying the card's
+  pause frames, 8 lost 0.0001%.
+  `PRISMA_MAX_WORKERS` still decides when it is set. `vppctl show bpa rss`
+  says which cards are aligned and why another is not.
+
 - **How much crosses the link between two processors, over SNMP**
   ([#771](https://github.com/andrediashexa/hexarouting/issues/771)).
   `prProcessorLinkTable` has the bytes each processor sent the other, QPI on a

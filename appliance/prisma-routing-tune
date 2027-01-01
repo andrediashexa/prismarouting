@@ -1479,6 +1479,23 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
     if max_workers:
         worker_cores = worker_cores[:max_workers]
 
+    # A CONNECTX-3 HAS EIGHT QUEUES A PORT TO GIVE (#774), SO EIGHT WORKERS
+    # (#29). Measured on a DL360 Gen9, ten minutes at 30 Gbps of an ISP's
+    # evening: 19 workers lost 0.31% of the downloads and 8 lost 0.20%, or
+    # 0.0001% when the sender obeys pause frames. And with one queue
+    # a worker the card can deliver each packet to the worker that owns its
+    # subscriber: see bpa_rsskey.h. A box with fewer workers keeps them all -
+    # a third core is worth more than the alignment - and is aligned when
+    # their number happens to be a power of two.
+    _pci_cards = [c for c in claimed_cards if c["pci"]]
+    only_mlx4 = bool(_pci_cards) and all(c["driver"] == "mlx4_core"
+                                         for c in _pci_cards)
+    if only_mlx4 and not max_workers and not cgnat_workers \
+            and len(worker_cores) > 8:
+        cpu_notes.append(f"8 workers of the {len(worker_cores)} there is room "
+                         f"for: a ConnectX-3 fills no more")
+        worker_cores = worker_cores[:8]
+
     workers = [lead for lead, _ in worker_cores]
 
     # RX AND CGNAT WORKERS (#466): the last `cgnat_workers` of them own
@@ -1683,6 +1700,8 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
         # then runs on the control plane's first core, as it always did.
         "main_cpus": main_cpus,
         "cpu_notes": cpu_notes,
+        "rss_align": (only_mlx4 and not cgnat_wids
+                      and len(workers) in (2, 4, 8)),
         "ring_notes": ring_notes,
         # The memory by role (#466): what the control plane keeps, and the
         # packet buffers when the operator set them; None is the computed
@@ -2473,6 +2492,7 @@ def render_vpp(p):
         + ("\n" + statseg if statseg else "")
         + (f"\nbpa {{\n  cgnat-workers {fmt_list(p['cgnat_wids'])}\n}}\n"
            if p.get("cgnat_wids") else "")
+        + ("\nbpa {\n  rss-align on\n}\n" if p.get("rss_align") else "")
     )
 
 
