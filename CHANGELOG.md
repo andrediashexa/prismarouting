@@ -79,6 +79,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.165.1 - Idle sessions and interrupts no longer stop the workers
+
+### Fixed
+
 - **Removing idle sessions no longer stops the workers**
   ([#779](https://github.com/andrediashexa/hexarouting/issues/779),
   [#772](https://github.com/andrediashexa/hexarouting/issues/772)). Sessions
