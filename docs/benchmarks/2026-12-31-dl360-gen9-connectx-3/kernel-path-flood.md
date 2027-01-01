@@ -5,7 +5,7 @@
 - **A card with no DPDK driver could take a worker's core from it.** In 38 s of flood one worker waited **24.6 s** for its core and ran 36% of the time.
 - **With the card's interrupts kept off the workers' cores it waited nothing** and ran all the time. The same flood, the same flow.
 - **The dataplane did not abort this time, without the fix either.** It did on 2026-12-31, with 19 workers and the generator on the same box. So the cause is shown to be gone, and the abort was not reproduced.
-- The fix is on a branch and in no release yet: [#766](https://github.com/andrediashexa/prismarouting/issues/766).
+- The fix is in 0.165.1: [#766](https://github.com/andrediashexa/prismarouting/issues/766).
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
 > [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).

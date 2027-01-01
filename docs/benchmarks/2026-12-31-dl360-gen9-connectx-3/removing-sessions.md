@@ -6,7 +6,7 @@
 - **Each worker now removes its own.** The same four minutes at 30 Gbps lost **0.126%** before and **0.042%** after.
 - **The longest stop went from 0.96 ms to 0.06 ms**, under the 0.5 ms that [#772](https://github.com/andrediashexa/prismarouting/issues/772) asks for.
 - **Ten minutes at 30 Gbps with the times the product ships: 0.045%, 0.042% and 0.037%**, three passes of three. Before it was 0.090% to 0.164%, three of five.
-- The fix is on a branch and in no release yet: [#779](https://github.com/andrediashexa/prismarouting/issues/779).
+- The fix is in 0.165.1: [#779](https://github.com/andrediashexa/prismarouting/issues/779).
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
 > [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
