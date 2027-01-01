@@ -19,7 +19,7 @@
 | **Where** | The DL360 Gen9 with a ConnectX-3, and the generator of [generator.md](generator.md) |
 | **When** | 2027-01-01, from 15:26 |
 | **How** | 13,477 subscribers, 15 Gbps down and 2.6 up, no flow control, on the build with the fix of [removing-sessions.md](removing-sessions.md). The card's counters each minute and the memory each two |
-| **How much** | Two runs, of 1,515 s and of 2,226 s |
+| **How much** | Three runs, of 1,515 s, of 2,226 s and one with no result |
 
 ## First run, 1,515 s
 
@@ -46,6 +46,12 @@ It was to be ten hours, from 17:06. It was stopped at 17:43 because both servers
 | Refused by the card on the way out | 167 |
 | Uploads | 0 lost of 2,097,581,825 |
 | The dataplane restarted | No |
-| The dataplane's own memory | Recorded on the box, and not read yet |
+| The dataplane's own memory, of 8 GB | 1.36 GB with the first 200,000 sessions, 1.80 GB after 18 minutes, 1.81 GB at the end |
+
+## Third run, stopped in less than half an hour
+
+Ten hours on the published 0.165.1, from 19:08 on 2027-01-01. Both servers were turned off between 19:13 and 19:36, because the supply that feeds them gave an alarm. **It has no result.** What it wrote is on the servers' disks and was not read.
+
+Before the next one, the supply **MUST** be known to hold both servers under load: the generator took about 260 W and the box under test about 180 W.
 
 Every other test: [README.md](README.md). What is missing: [tests-to-do.md](tests-to-do.md).

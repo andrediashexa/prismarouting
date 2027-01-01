@@ -4,7 +4,7 @@
 
 - **Eleven can be done with what is on the bench, and six wait for a card, a cable or a permission.**
 - **The most important one is the long run at 15 Gbps**, the load this box is planned for. The longest run so far is 37 minutes.
-- **The bench was turned off on 2027-01-01, at 17:47**, and has to be prepared again before the next test: [the bench today](#the-bench-today).
+- **The bench is off since the evening of 2027-01-01**, and has to be prepared again before the next test: [the bench today](#the-bench-today).
 - **Nothing in this page has a result.** What has one is in [README.md](README.md).
 - NAT64, LACP, TCP above 1.9 Gbps and any card other than the ConnectX-3 have **never been tested here**. Nobody **MAY** quote a figure for them from this benchmark.
 
@@ -39,13 +39,13 @@ flowchart TD
 
 ## The bench today
 
-Both servers were turned off on 2027-01-01 to put an X520 in the box under test. There was no X520 to put in, and they were turned on again at 18:31 and 18:35 with the cards they had.
+Both servers were turned off on 2027-01-01 at 17:46 to put an X520 in the box under test. There was no X520 to put in. They were turned on again at 18:31 and 18:35 with the cards they had, and off again between 19:13 and 19:36.
 
-Before any test of group A:
+The box under test has the published 0.165.1 installed. Before any test of group A:
 
-- The box under test starts on the released version. The trial build and the static neighbours **MUST** be put back, or the box upgraded to 0.165.1 and its dataplane restarted.
-- The generator **MUST** have its hugepages, its interrupt settings and its pause frames set again. Turning it off lost them.
-- The dataplane's memory during the second long run is in a file on the box under test. It **SHOULD** be read and put in [long-runs.md](long-runs.md).
+- Its clock **MUST** be checked. It lost the date when it was without power, and nothing corrects it: [#780](https://github.com/andrediashexa/prismarouting/issues/780).
+- Its static neighbours and counters **MUST** be put back. They do not survive a start.
+- The generator **MUST** have its driver, hugepages, filter and pause frames set again. One script on it now does all of that.
 
 ## The X520 cards
 
@@ -65,7 +65,7 @@ A cable that splits 40 Gbps in four of 10 **SHOULD NOT** be counted on: the Conn
 
 | | Test | Why it is missing | Passes when | State |
 |---|---|---|---|---|
-| **A2** | At least four hours at 15 Gbps down and 2.6 up | The longest run is 37 minutes, so nothing is known of memory that leaks or of a loss that comes once an hour | 0.01% lost or less, and the memory in use level after the first idle time | To do again. It stopped at 25 minutes, and then at 37: [long-runs.md](long-runs.md) |
+| **A2** | At least four hours at 15 Gbps down and 2.6 up | The longest run is 37 minutes, so nothing is known of memory that leaks or of a loss that comes once an hour | 0.01% lost or less, and the memory in use level after the first idle time | To do again. It stopped at 25 minutes, at 37, and a third time in less than half an hour: [long-runs.md](long-runs.md) |
 | **A3** | 15, 25 and 30 Gbps, ten minutes each, on a released version | The released 0.165.0 had 40 seconds at 30 Gbps. The rest was measured before the release | 15 and 25 pass in three runs of three | To do, on 0.165.1, which carries the fix of A1 |
 | **A4** | RFC 2544's back-to-back and reset, and a second pass | The rest and the recovery are done: [rfc2544.md](rfc2544.md) | A figure for each | To do |
 | **A6** | RFC 9693, for a NAT with state: new connections a second, connections removed a second, and the most it holds | New connections were only part of a mix | The three figures, at 1 and at 6 million sessions | To do |
