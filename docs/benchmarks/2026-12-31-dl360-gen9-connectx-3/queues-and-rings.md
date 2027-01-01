@@ -180,9 +180,25 @@ All with a receive ring of 4096. `8w 2q` is the mean of the second search.
 - **Inferred:** the card keeps the state of each queue, and with fewer of them it fetches less. No counter of the card shows it, so this is a guess.
 - These are trials of 40 seconds. They choose what to run for ten minutes and are not a figure to plan with.
 
+## Fewer transmit queues, shared by the workers
+
+2027-01-01. VPP gives each worker a transmit queue of its own, and lets several share one when told a smaller number. The question is whether each packet can reach its owner, which needs as many receive queues as workers, and the card still serve few queues. 4 workers, receive ring of 4096, 30 Gbps, no flow control, 40 seconds, two rounds, the second reversed.
+
+| Receive queues a port | Transmit queues a port | Transmit ring | Handed to another worker | Down lost in the card, each round | Refused to send, both ways | Down lost, all refusals included, mean | Median delay, µs |
+|---|---|---|---|---|---|---|---|
+| 2 | 1 | 1024 | 75% | 0.028%, 0.032% | 6,647, 7,857 | **0.036%** | 159, 158 |
+| 2 | 4 | 1024 | 75% | 0.063%, 0.049% | 0, 0 | **0.056%** | 168, 168 |
+| 4 | 2 | 1024 | 0% | 0.076%, 0.071% | 3,304, 1,672 | **0.076%** | 149, 147 |
+| 4 | 1 | 1024 | 0% | 0.048%, 0.095% | 20,835, 27,891 | **0.092%** | 150, 149 |
+| 4 | 4 | 1024 | 0% | 0.093%, 0.095% | 780, 87 | **0.094%** | 142, 141 |
+
+- **Measured:** fewer transmit queues lose less inside the card.
+- **Measured:** with one transmit queue a port the card begins to refuse packets, because one ring of 1024 takes what four took. VPP counts a refused packet as sent, so refusals **MUST** be added to the loss. The last mean counts every refusal as a lost download, which is the worst case: they were not told apart by direction.
+- A first start of this search is void: the change that sets the number of transmit queues had not been applied. It was stopped before it counted anything.
+
 ## What is left for small packets
 
-2027-01-01. 64-byte packets both ways, 26,954 subscribers, no flow control, 6 seconds a step, exact counts. 2 workers with 2 queues and 4 workers with 2 queues were run twice, first and last.
+2027-01-01. 64-byte packets both ways, 26,954 subscribers, no flow control, 6 seconds a step, exact counts. 2 workers with 2 queues and 4 workers with 2 queues were run twice, early and late. Packets the card refused to send are not in these figures.
 
 | Workers | Receive queues a port | Receive ring | Handed to another worker | 4.1 Mpps, lost | 6.0 | 8.0 | All the generator sends, lost (delivered) |
 |---|---|---|---|---|---|---|---|
