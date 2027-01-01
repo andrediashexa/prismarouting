@@ -10,6 +10,8 @@
 - **Two commands that monitoring runs lost about 4,000 packets each time** at 30 Gbps ([#777](https://github.com/andrediashexa/prismarouting/issues/777)). Fixed in 0.165.0 and measured here.
 - **Fewer queues on the card lose less**, and that is what brought 30 within reach ([queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control)). From 0.165.0 the tuner writes 4 workers, 4 receive queues, one transmit queue that they share, and rings of 4096 and 2048. The figure to plan with stays at 15: 30 is where the card ends, and a network needs room.
 - **The card can deliver each packet to the worker that owns its subscriber**, and then a full box carries about 10% more ([owner-worker.md](owner-worker.md)). In 0.165.0.
+- **With idle sessions removed by each worker, 30 Gbps pass ten minutes three times of three**, at 0.045% lost or less. That fix is in no release yet ([removing-sessions.md](removing-sessions.md)).
+- **Fifteen tests are still to be done**, NAT64, LACP and a run of hours among them. They are listed one by one in [tests-to-do.md](tests-to-do.md).
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
 > [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
@@ -29,6 +31,12 @@
 | Do millions of sessions cost anything? | [sessions.md](sessions.md) |
 | Does it work with real TCP? | [tcp-and-udp.md](tcp-and-udp.md) |
 | Can the numbers be trusted? What went wrong? | [generator.md](generator.md) |
+| What did removing idle sessions lose, and what does it lose now? | [removing-sessions.md](removing-sessions.md) |
+| Does it hold for hours? | [long-runs.md](long-runs.md) |
+| And with IPv6? | [ipv6.md](ipv6.md) |
+| What does a flood do to a card with no DPDK driver? | [kernel-path-flood.md](kernel-path-flood.md) |
+| What does RFC 2544 say, size by size, and how fast does it recover? | [rfc2544.md](rfc2544.md) |
+| **What was not tested yet?** | [tests-to-do.md](tests-to-do.md) |
 | What comes next? | [next-steps.md](next-steps.md) |
 | How does each arrangement of cores do? | the eleven profiles, [A](A-shipped.md) to [K](K-ring-4096.md), below |
 

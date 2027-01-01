@@ -1,0 +1,38 @@
+# Long runs
+
+## TL;DR
+
+- **25 minutes at 15 Gbps lost 169 packets of 2,266 million** on the way down and none on the way up.
+- **It was meant to be four hours, and the generator stopped it.** Its clock counts microseconds in 32 bits, which is 71 minutes, and 14,400 s became 1,515. The box did nothing wrong.
+- **So nothing is known yet of a loss that comes once an hour, nor of memory that leaks.** The run is to be done again.
+
+> The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
+> [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+
+## 5W2H
+
+| | |
+|---|---|
+| **What** | The production mix at the load this box is planned for, for hours |
+| **Why** | Ten minutes do not show what happens once an hour, nor a slow leak |
+| **Who** | The maintainer's bench |
+| **Where** | The DL360 Gen9 with a ConnectX-3, and the generator of [generator.md](generator.md) |
+| **When** | 2027-01-01, from 15:26 |
+| **How** | 13,477 subscribers, 15 Gbps down and 2.6 up, no flow control, on the build with the fix of [removing-sessions.md](removing-sessions.md). The card's counters each minute and the memory each two |
+| **How much** | One run, of 1,515 s |
+
+## First run, 1,515 s
+
+| | |
+|---|---|
+| Downloads | 169 lost of 2,265,689,890 |
+| Uploads | 0 lost of 1,429,431,512 |
+| Lost inside the card, most in a minute | 34 |
+| Refused by the card on the way out | 0 |
+| Latency | 29 us at the middle, 81 us for 99 in 100 |
+| The dataplane's own memory, of 8 GB | 2.27 GB at the start, 2.40 GB at about 1,000 s, as the sessions changed |
+| The containers' memory | Level |
+
+Two readings of the dataplane's memory are not a trend. The next run **MUST** have it for hours.
+
+Every other test: [README.md](README.md). What is missing: [tests-to-do.md](tests-to-do.md).

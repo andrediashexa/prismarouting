@@ -2,8 +2,9 @@
 
 ## TL;DR
 
-- **First the two defects that lose packets or memory**, then the release, then the tests again.
-- **Buying a card comes after that**, and only two X520 are needed for the next test.
+- **Every test that is missing, with its state, is in [tests-to-do.md](tests-to-do.md).** This page is the work as a whole, code included.
+- The defects found before 0.165.0 are fixed in it. **The one found in it is fixed on a branch, step 17**, [#779](https://github.com/andrediashexa/prismarouting/issues/779).
+- **Only two X520 and two cables are needed** for what this bench cannot do.
 - Nothing here is started unless its issue says so.
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
@@ -57,7 +58,7 @@ flowchart TD
 | 14, **done** in 0.165.0 | Each packet to the worker that owns it | [#29](https://github.com/andrediashexa/prismarouting/issues/29) | 87% changed worker | IPv6 traffic, a bundle and an X520 are still to be tried | None handed over, both ways |
 | 15, **done** in 0.165.0 | Monitoring that loses no packet | [#777](https://github.com/andrediashexa/prismarouting/issues/777) | About 4,000 packets a run of two commands | Code, then this bench | Neither adds to the card's counter at 30 Gbps |
 | 16, **done** in 0.165.0 | The most this card carries with 0.1% lost and no flow control | [#768](https://github.com/andrediashexa/prismarouting/issues/768) | 30 passed only with a setting the tuner did not write | The ceiling in small packets, then the tuner | The tuner writes the setting chosen. It passed three runs of ten minutes in five: step 17 |
-| 17 | The groups of loss after the fifth minute | [#779](https://github.com/andrediashexa/prismarouting/issues/779) | They take 30 Gbps over the line | Code: removing idle sessions is what makes them | Ten minutes at 30 Gbps with no group |
+| 17, **done**, in no release yet | The groups of loss after the fifth minute | [#779](https://github.com/andrediashexa/prismarouting/issues/779) | They take 30 Gbps over the line | Code: removing idle sessions is what makes them | Ten minutes at 30 Gbps with no group |
 
 ## Questions these tests leave open
 
