@@ -141,6 +141,7 @@ typedef struct
 {
   u32 *owner;	    /* local idx -> sub_idx, BPA_NO_BLOCK when free */
   f64 *idle_since;  /* local idx -> when it went idle; 0 while in use */
+  u32 *due;	    /* slots bpa_dyn_look() found past their hold-down */
   /*
    * local idx -> the configuration says this block is one subscriber's.
    *
@@ -630,8 +631,21 @@ void bpa_dyn_idle (bpa_dyn_t *d, u32 sub_idx, f64 now);
  */
 
 /*
- * Release blocks idle for longer than holddown. Fills `out` with what was
- * released so the caller can emit natEvent 17, and returns how many.
+ * Which slots are past their hold-down, looked for by the worker that owns
+ * the slice, `n` slots from `from`, and written down for bpa_dyn_reap().
+ *
+ * Apart from it since #779: the reap runs with every worker stopped, and
+ * walking 64,000 blocks there to find the few that are due held them for
+ * 0.85 ms once a second on a DL360 Gen9. Returns the slot to go on from; the
+ * number of slots when it has seen them all, or has BPA_DYN_DUE_MAX waiting.
+ */
+#define BPA_DYN_DUE_MAX 64
+u32 bpa_dyn_look (bpa_dyn_t *d, f64 now, u32 holddown, u32 from, u32 n);
+
+/*
+ * Release the blocks bpa_dyn_look() wrote down, those still idle for longer
+ * than holddown. Fills `out` with what was released so the caller can emit
+ * natEvent 17, and returns how many.
  *
  * A pinned block is never among them, however long it has been idle. That is
  * the half of the pin that the operator actually sold: the forwarded port has

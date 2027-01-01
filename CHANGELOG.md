@@ -79,6 +79,18 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **Removing idle sessions no longer stops the workers**
+  ([#779](https://github.com/andrediashexa/hexarouting/issues/779),
+  [#772](https://github.com/andrediashexa/hexarouting/issues/772)). Sessions
+  opened together reach their idle time together, and the main thread stopped
+  every worker up to 1,000 times in ten seconds to remove them. Each worker now
+  removes its own, and looks for its own blocks past their hold-down. On a DL360
+  Gen9 with a ConnectX-3 and 30 Gbps of an ISP's evening, four minutes with 120
+  s of UDP idle time lost 0.126% of the downloads before and 0.042% after. The
+  longest stop went from 0.96 ms to 0.06 ms. A block goes back to
+  the pool up to a second later than before. ESP and GRE sessions are still
+  removed by the main thread, because their entry is shared by every worker.
+
 ## 0.165.0 - A ConnectX-3 loses less, and monitoring loses nothing
 
 ### Added

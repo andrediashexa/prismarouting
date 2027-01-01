@@ -133,6 +133,7 @@ bpa_dyn_free (bpa_dyn_t *d)
 {
   vec_free (d->owner);
   vec_free (d->idle_since);
+  vec_free (d->due);
   vec_free (d->pinned);
   vec_free (d->free_list);
   vec_free (d->free_pos);
@@ -1222,14 +1223,48 @@ bpa_dyn_idle (bpa_dyn_t *d, u32 sub_idx, f64 now)
       d->idle_since[e->local] = now;
 }
 
-u32
-bpa_dyn_reap (bpa_dyn_t *d, f64 now, u32 holddown, u32 worker, u32 n_workers,
-	      bpa_dyn_release_t *out, u32 max_out)
+/* Is this slot held by a subscriber that left longer ago than the hold-down?
+ * Asked twice: by the worker that looks, and again under the barrier, since
+ * the subscriber can have come back in between. */
+static int
+bpa_dyn_is_due (const bpa_dyn_t *d, u32 i, f64 now, u32 holddown)
 {
-  u32 i, freed = 0;
-
-  if (!d->active)
+  if (d->owner[i] == BPA_NO_BLOCK)
     return 0;
+  /*
+   * Lent to another worker, which is holding it for a subscriber this
+   * slice knows nothing about (#210). Reaping it would push it onto this
+   * free list while the borrower is still translating out of it, and the
+   * release record would name BPA_LENT as the subscriber.
+   *
+   * REDUNDANT TODAY, and kept: `bpa_dyn_lend` leaves idle_since at 0 and
+   * the line below already skips those, so removing this changes
+   * nothing - measured, as a mutation that no check could catch. What it
+   * costs is one comparison on a walk that runs once a second; what it
+   * buys is that the day somebody gives a lent block an idle time - to
+   * expire a loan, say - the reap does not start releasing other
+   * workers' subscribers. test_bpa_dyn.c asserts the zero this leans on,
+   * so the redundancy is a fact rather than a hope.
+   */
+  if (d->owner[i] == BPA_LENT)
+    return 0;
+  /* Held by the configuration, not by traffic. Reaping it would give the
+   * block to the next subscriber that asks and leave the operator's
+   * forward pointing at them - the failure that kept forwards off dynamic
+   * pools until the pin existed. */
+  if (d->pinned[i])
+    return 0;
+  if (d->idle_since[i] == 0)
+    return 0;
+  if (now - d->idle_since[i] <= (f64) holddown)
+    return 0;
+  return 1;
+}
+
+u32
+bpa_dyn_look (bpa_dyn_t *d, f64 now, u32 holddown, u32 from, u32 n)
+{
+  u32 slots = d->active ? bpa_dyn_slots (d) : 0;
 
   /*
    * EVERY SLOT, not every block of this worker's own: a borrowed block is
@@ -1238,38 +1273,35 @@ bpa_dyn_reap (bpa_dyn_t *d, f64 now, u32 holddown, u32 worker, u32 n_workers,
    * a subscriber that left, on a slice that cannot give it back because it
    * is not free (#210).
    */
-  for (i = 0; i < bpa_dyn_slots (d); i++)
+  for (; from < slots && n; from++, n--)
     {
+      if (vec_len (d->due) >= BPA_DYN_DUE_MAX)
+	return slots;
+      if (bpa_dyn_is_due (d, from, now, holddown))
+	vec_add1 (d->due, from);
+    }
+  return from < slots ? from : slots;
+}
+
+u32
+bpa_dyn_reap (bpa_dyn_t *d, f64 now, u32 holddown, u32 worker, u32 n_workers,
+	      bpa_dyn_release_t *out, u32 max_out)
+{
+  u32 i, k, n = 0, freed = 0;
+
+  if (!d->active)
+    return 0;
+
+  for (k = 0; k < vec_len (d->due); k++)
+    {
+      i = d->due[k];
       if (freed >= max_out)
-	break;
-      if (d->owner[i] == BPA_NO_BLOCK)
-	continue;
-      /*
-       * Lent to another worker, which is holding it for a subscriber this
-       * slice knows nothing about (#210). Reaping it would push it onto this
-       * free list while the borrower is still translating out of it, and the
-       * release record would name BPA_LENT as the subscriber.
-       *
-       * REDUNDANT TODAY, and kept: `bpa_dyn_lend` leaves idle_since at 0 and
-       * the line below already skips those, so removing this changes
-       * nothing - measured, as a mutation that no check could catch. What it
-       * costs is one comparison on a walk that runs once a second; what it
-       * buys is that the day somebody gives a lent block an idle time - to
-       * expire a loan, say - the reap does not start releasing other
-       * workers' subscribers. test_bpa_dyn.c asserts the zero this leans on,
-       * so the redundancy is a fact rather than a hope.
-       */
-      if (d->owner[i] == BPA_LENT)
-	continue;
-      /* Held by the configuration, not by traffic. Reaping it would give the
-       * block to the next subscriber that asks and leave the operator's
-       * forward pointing at them - the failure that kept forwards off dynamic
-       * pools until the pin existed. */
-      if (d->pinned[i])
-	continue;
-      if (d->idle_since[i] == 0)
-	continue;
-      if (now - d->idle_since[i] <= (f64) holddown)
+	{
+	  /* No room in `out`: it stays written down. */
+	  d->due[n++] = i;
+	  continue;
+	}
+      if (i >= bpa_dyn_slots (d) || !bpa_dyn_is_due (d, i, now, holddown))
 	continue;
 
       out[freed].sub_idx = d->owner[i];
@@ -1285,11 +1317,11 @@ bpa_dyn_reap (bpa_dyn_t *d, f64 now, u32 holddown, u32 worker, u32 n_workers,
 	}
       else
 	{
-	  u32 k;
-	  for (k = 0; k < vec_len (d->extras); k++)
-	    if (d->extras[k].local == i)
+	  u32 x;
+	  for (x = 0; x < vec_len (d->extras); x++)
+	    if (d->extras[x].local == i)
 	      {
-		vec_del1 (d->extras, k);
+		vec_del1 (d->extras, x);
 		break;
 	      }
 	}
@@ -1301,5 +1333,7 @@ bpa_dyn_reap (bpa_dyn_t *d, f64 now, u32 holddown, u32 worker, u32 n_workers,
       freed++;
     }
 
+  if (d->due)
+    vec_set_len (d->due, n);
   return freed;
 }
