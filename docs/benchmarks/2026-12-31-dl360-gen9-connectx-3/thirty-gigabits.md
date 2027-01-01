@@ -2,7 +2,7 @@
 
 ## TL;DR
 
-- **30 Gbps down and 5.2 up still does not pass** the line of 0.1% lost. Over ten minutes it loses 0.36% of the downloads with the 19 workers as shipped, and 0.19% to 0.20% with 8.
+- **30 Gbps down and 5.2 up passes with fewer queues and no flow control**: 2 receive queues a port and 2 or 4 workers lost 0.078% to 0.084% in three runs of ten minutes. The line is 0.1%. As shipped, with 19 workers, it loses 0.36%.
 - **Every lost download is lost in the card**, before the dataplane: VPP sent every packet it was given. Of 104,552 missing in one exact count, 28% are in the card's own drop counter and 72% are in no counter found.
 - **The uploads that are lost have another cause, and it is ours, fixed since on a branch**: two commands that monitoring runs, `show bpa pool` and `show memory main-heap`, stop the workers long enough to lose about 4,000 packets each time.
 - **The processor's cache is not the cause.** Giving the card two, four or eight times its share changed nothing, and giving it all of it doubled the loss.
@@ -48,6 +48,29 @@ One hold of each. The difference between the two rows of 8 workers is not a find
 **The rows with pause frames explain, and are not a recommendation.** They show that the card only needs the sender to wait for moments: the loss comes in bursts, and the average rate is within what it does. The maintainer does not want flow control in the network, and a provider's switch may not obey it, so a figure for planning **MUST** come from the rows without it.
 
 An earlier hold of ten minutes, with 19 workers and no pause, counted from samples of 30 s, lost 0.308% down and 0.036% up. Before #775 and #776 the same hold lost 0.597% and 0.192%.
+
+### Ten minutes with fewer queues
+
+2027-01-01, after the search of [queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control). The same traffic, no flow control, receive ring of 4096, transmit ring of 1024. In this order:
+
+| Workers | Receive queues a port | Down lost | Up lost | Card's `rx_fifo_errors` | Median delay, µs |
+|---|---|---|---|---|---|
+| 4 | 2 | 1,428,039 of 1,789,872,404, **0.080%** | 0.0045% | 417,009 | 171 |
+| 2 | 2 | 1,390,728 of 1,790,152,748, **0.078%** | 0.0009% | 440,870 | 198 |
+| 4 | 2 | 1,503,128 of 1,790,026,498, **0.084%** | 0.0018% | 445,479 | 176 |
+
+```mermaid
+xychart-beta
+    title "Downloads lost in ten minutes at 30 Gbps, no flow control (%)"
+    x-axis ["19w 8q, shipped", "8w 8q", "4w 2q", "2w 2q", "the line"]
+    y-axis "% lost" 0 --> 0.4
+    bar [0.357, 0.190, 0.082, 0.078, 0.100]
+```
+
+- All three pass, and **the margin is thin**. Ten minutes lost more than the 40 seconds of the search did (0.04% to 0.06%).
+- 2 and 4 workers lose the same. What tells them apart is what is left for small packets, which is measured next.
+- The price is 40 to 60 µs more of median delay.
+- The loss is still in the card: fewer queues make it smaller and do not end it.
 
 ## Where the packets go
 

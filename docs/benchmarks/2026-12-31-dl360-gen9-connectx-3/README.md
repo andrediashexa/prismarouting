@@ -3,12 +3,12 @@
 ## TL;DR
 
 - **Plan this box, with this card, for 15 Gbps down and 2.6 up at the evening peak**: about 10,000 subscribers like those of the first production box. It held that for ten minutes with 0.01% lost down and 0.07% up.
-- **25 Gbps down, with 4.3 up and 2.1 million sessions, is the most that passed** the line of 0.1% lost. 30 did not: with two defects fixed since, ten minutes still lose 0.36% as shipped and 0.19% with 8 workers ([thirty-gigabits.md](thirty-gigabits.md)). 40 was never reached, because the generator ends near 29.5.
+- **30 Gbps down and 5.2 up passes for ten minutes, with no flow control, but not as shipped.** With 2 receive queues a port, a receive ring of 4096 and 2 or 4 workers, three runs of ten minutes lost 0.078%, 0.080% and 0.084% down ([thirty-gigabits.md](thirty-gigabits.md)). The line is 0.1%, so the margin is thin. As shipped the same traffic loses 0.36%, and 25 is the most that passes. 40 was never reached, because the generator ends near 29.5.
 - **The card is the limit, not the processor.** Four workers carried as much as nineteen, and at 25 Gbps the busiest was about 60% busy.
 - **The settings the tuner writes are the right ones** for it, with one exception already fixed: a ConnectX-3 **MUST NOT** have 16 receive queues a port ([#774](https://github.com/andrediashexa/prismarouting/issues/774)).
 - **Two defects of the product were found and are fixed on branches, not released**: packets were lost while the session table grew ([#776](https://github.com/andrediashexa/prismarouting/issues/776)), and a box with two processors got less session memory than it was told ([#775](https://github.com/andrediashexa/prismarouting/issues/775)). [memory-and-growth.md](memory-and-growth.md) has the before and after.
 - **Two commands that monitoring runs lost about 4,000 packets each time** at 30 Gbps ([#777](https://github.com/andrediashexa/prismarouting/issues/777)). Fixed on a branch and measured here.
-- **Fewer queues on the card lose less**: with 2 receive queues a port and 2 to 4 workers, 30 Gbps lost 0.04% to 0.06% in trials of 40 seconds, against 0.15% with 8 and 8 ([queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control)). Ten minutes are being measured, and the recommendation stands until then.
+- **Fewer queues on the card lose less**, and that is what made 30 pass ([queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control)). The tuner does not write that setting yet: how it does with small packets is being measured. The figure to plan with stays at 15 until then.
 - **The card can deliver each packet to the worker that owns its subscriber**, and then a full box carries about 10% more ([owner-worker.md](owner-worker.md)). On a branch.
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
@@ -50,6 +50,8 @@ Each report says why its result came out as it did, and marks what was **measure
 | 8 workers, 4 queues, receive ring 4096 | 30 Gbps down | 0.13%, 0.14% lost | less for the card to visit |
 | Receiving spread over 16 workers | 30 Gbps down | no fewer lost | the processor was not the limit |
 | Both defects fixed, 19 workers | 30 Gbps down, ten minutes, no flow control, two holds | 0.31%, 0.36% lost | the card |
+| 2 receive queues a port, ring of 4096, 4 workers | 30 Gbps down, ten minutes, no flow control, twice | **passed**: 0.080%, 0.084% lost | fewer queues for the card to serve |
+| 2 receive queues a port, ring of 4096, 2 workers | 30 Gbps down, ten minutes, no flow control | **passed**: 0.078% lost | the same |
 | 8 workers | the same, one hold | 0.19% lost | less for the card to visit |
 | 8 workers, each packet to its owner | the same, one hold | 0.20% lost | the processor was not the limit |
 | The same with the sender obeying pause frames | 8 and 19 workers, ten minutes | 0.0001% and 0% lost | the loss comes in bursts; an explanation, not a recommendation |
