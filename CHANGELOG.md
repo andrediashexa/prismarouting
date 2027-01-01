@@ -85,7 +85,9 @@ version has a chance of seeing it.
   what arrived meanwhile: 1.67% of 2.5 Mpps on a DL360 Gen9 climbing to 6
   million sessions, after a start or at a new peak. The room is now reserved
   when the CGNAT is configured, and the memory is still checked as the
-  sessions come, so a full heap refuses new sessions as before.
+  sessions come, so a full heap refuses new sessions as before. A box with one
+  worker and 1 GB for the CGNAT stops earlier, at 1.3 million sessions where
+  it held 1.57; with four workers the two are the same.
 
 ## 0.164.1 - A port keeps its card's MAC address across a dataplane start
 
