@@ -2,7 +2,7 @@
 
 ## TL;DR
 
-- **Eleven can be done with what is on the bench, and six wait for a card, a cable or a permission.**
+- **Ten can be done with what is on the bench, and six wait for a card, a cable or a permission.**
 - **The most important one is the long run at 15 Gbps**, the load this box is planned for. The longest run so far is ten minutes.
 - **Nothing in this page has a result.** What has one is in [README.md](README.md).
 - NAT64, LACP, TCP above 1.9 Gbps and any card other than the ConnectX-3 have **never been tested here**. Nobody **MAY** quote a figure for them from this benchmark.
@@ -20,7 +20,7 @@
 | **Where** | The DL360 Gen9 under test and the DL380p Gen8 that generates |
 | **When** | List of 2027-01-01, after 0.165.0. No dates are promised |
 | **How** | No flow control, exact counts, and the line of 0.1% lost, as in every other report here |
-| **How much** | Seventeen tests. A1, removing idle sessions, is done: [removing-sessions.md](removing-sessions.md) |
+| **How much** | Sixteen tests. A1, removing idle sessions, and A8, the flood on the kernel's driver, are done: [removing-sessions.md](removing-sessions.md), [kernel-path-flood.md](kernel-path-flood.md) |
 
 ## The order
 
@@ -30,7 +30,7 @@ flowchart TD
     A1 --> A3["A3. 25 and 30 Gbps again"]
     A2 --> A4["A4 to A6. RFC 2544, recovery, RFC 9693"]
     A4 --> A7["A7. IPv6"]
-    A7 --> A8["A8. A flood on the kernel's driver"]
+    A7 --> A8["A8. A flood on the kernel's driver, done"]
     A8 --> A9["A9 to A12. Routing, commits, restarts, logging"]
     B1["B1. Two X520 and two cables"] --> B2["B1 TCP and B2 LACP"]
 ```
@@ -45,7 +45,6 @@ flowchart TD
 | **A5** | Recovery: 110% of what the box carries for 60 seconds, then 50% | Nobody measured how long an attack is felt after it ends | The time until nothing is lost, in milliseconds | To do |
 | **A6** | RFC 9693, for a NAT with state: new connections a second, connections removed a second, and the most it holds | New connections were only part of a mix | The three figures, at 1 and at 6 million sessions | To do |
 | **A7** | NAT64, and IPv6 with a route for each subscriber | IPv6 itself is done: [ipv6.md](ipv6.md) | The production mix with half through NAT64 passes at 15 Gbps | To do |
-| **A8** | A flood of small packets on a port that is on the kernel's driver ([#766](https://github.com/andrediashexa/prismarouting/issues/766)) | It is known to stop the dataplane, and is not fixed | The dataplane stays up, and the other ports lose nothing | To do, needs code |
 | **A9** | A full routing table received while 15 Gbps pass | The control plane was idle in every test | No packet lost beyond A2's | To do. The table can come from a daemon on the generator |
 | **A10** | Commits, `show` commands and the API at work while 30 Gbps pass | Only the commands that monitoring runs were timed | Each command's loss is known, and none is over a thousand packets | To do |
 | **A11** | The dataplane killed, and the box rebooted, with traffic passing | It was seen to come back, and the time was not measured | The seconds without traffic, for each | To do |
