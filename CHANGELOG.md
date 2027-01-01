@@ -87,6 +87,10 @@ version has a chance of seeing it.
 
 ### Fixed
 
+## 0.164.1 - A port keeps its card's MAC address across a dataplane start
+
+### Fixed
+
 - **A port no longer comes back from a dataplane start with a MAC address that
   is not its card's**
   ([#773](https://github.com/andrediashexa/hexarouting/issues/773)). `udev`
