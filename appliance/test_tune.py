@@ -1431,9 +1431,10 @@ with tempfile.TemporaryDirectory() as root:
           f"and the card beside it has one a worker: {_st4!r}")
     check("rss-align" not in out, "two kinds of card: no alignment asked for")
 
-print("\n=== a ConnectX-3 alone: a queue a worker, and no more than eight (#29) ===")
-for _cores, _want, _align in ((20, 8, True), (9, 8, True), (8, 7, False),
-                              (5, 4, True), (3, 2, True), (2, 1, False)):
+print("\n=== a ConnectX-3 alone: four workers, one transmit queue, its rings (#29) ===")
+for _cores, _want, _align in ((20, 4, True), (9, 4, True), (6, 4, True),
+                              (5, 4, True), (4, 3, False), (3, 2, True),
+                              (2, 1, False)):
     with tempfile.TemporaryDirectory() as root:
         build(root, sockets=1, cores_per_socket=_cores, threads=1, nic_node=0,
               nic_pci="0000:05:00.0", hugepages_gb=8,
@@ -1450,8 +1451,28 @@ for _cores, _want, _align in ((20, 8, True), (9, 8, True), (8, 7, False),
               f"{_cores} cores: {_want} worker(s)")
         check(("bpa {\n  rss-align on\n}" in out) == _align,
               f"{_cores} cores: alignment {'asked' if _align else 'not asked'}")
-        check(("fills no more" in out) == (_cores > 9),
+        check(("loses less with fewer queues" in out) == (_cores > 5),
               f"{_cores} cores: the cut is said when there is one")
+        _st = out.split("dev 0000:05:00.0 {")[1].split("}")[0]
+        _few = _want > 1
+        check((f"num-rx-queues {2 if _want == 3 else _want}\n" in _st
+               and f"num-tx-queues {1 if _few else _want}\n" in _st
+               and ("num-rx-desc 4096\n" in _st) == _few
+               and ("num-tx-desc 2048\n" in _st) == _few),
+              f"{_cores} cores: the card's queues and rings: {_st!r}")
+        # What the operator asked for stands: the number of workers, and then
+        # each has its own transmit queue as it always did; and the rings.
+        if _cores == 20:
+            out = run(root, "--dpdk-ids", _IDS, "--max-workers", "8")
+            _st = out.split("dev 0000:05:00.0 {")[1].split("}")[0]
+            check("  corelist-workers 1-8\n" in out and "num-tx-queues 8\n" in _st
+                  and "num-rx-queues 8\n" in _st and "desc" not in _st,
+                  f"eight workers asked for are eight, on the driver's rings: {_st!r}")
+            out = run(root, "--dpdk-ids", _IDS, "--rx-desc", "1024",
+                      "--tx-desc", "512")
+            _st = out.split("dev 0000:05:00.0 {")[1].split("}")[0]
+            check("num-rx-desc 1024\n" in _st and "num-tx-desc 512\n" in _st,
+                  f"and so are the rings asked for: {_st!r}")
 
 print("\n=== a ConnectX-3 goes to DPDK whole, through its kernel driver (#765) ===")
 with tempfile.TemporaryDirectory() as root:
@@ -2427,10 +2448,17 @@ print("\n=== the cores table an operator sizes hardware from is the tuner's ==="
 # name starts with "nucleos". Found by that prefix, since a file name is
 # Portuguese and this file is not allowed to say so.
 import glob as _glob
-_WIKI = (_glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                 "..", "wiki", "comecar-aqui",
-                                 "dimensionamento-e-requisitos", "nucleos-*.md"))
-         or ["missing"])[0]
+# And split once more since: a page of that name is now a folder of them, so
+# it is whichever of them carries the rows.
+_WIKI = next((_f for _f in sorted(_glob.glob(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "wiki", "comecar-aqui",
+    "dimensionamento-e-requisitos", "nucleos-*", "**"), recursive=True)
+    + _glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                              "wiki", "comecar-aqui",
+                              "dimensionamento-e-requisitos", "nucleos-*.md")))
+    if _f.endswith(".md") and re.search(
+        r"^\|\s*\d+\s*\|\s*\d+\s*\|\s*\d+\s*\|\s*$",
+        open(_f, encoding="utf-8").read(), re.M)), "missing")
 try:
     _page = open(_WIKI, encoding="utf-8").read()
 except OSError as _e:

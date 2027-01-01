@@ -41,6 +41,21 @@ import re
 #: The descriptors per queue the dataplane uses when nothing is set.
 DEFAULT = 1024
 
+#: What the tuner writes for a box whose every DPDK card is a ConnectX-3 and
+#: whose workers are 2 to 4 (#29); appliance/prisma-routing-tune's
+#: MLX4_RX_DESC and MLX4_TX_DESC, held equal by test/test_cardrings.py.
+MLX4 = {"rx-ring": 4096, "tx-ring": 2048}
+
+
+def unset(which, cards):
+    """The words for a ring nobody set, `which` being "rx-ring" or "tx-ring",
+    on these `cards` (installed())."""
+    if cards and all(c["vendor"] == 0x15b3 and c["device"] is not None
+                     and 0x1002 <= c["device"] <= 0x1010 for c in cards):
+        return f"the box's {MLX4[which]}, for a ConnectX-3 with 2 to 4 workers"
+    return f"the driver's {DEFAULT}"
+
+
 #: What a ring may be, by driver family. "max" None is "the card says".
 FAMILIES = {
     "ixgbe": {"min": 64, "max": 8192, "multiple": 8, "power_of_two": False},

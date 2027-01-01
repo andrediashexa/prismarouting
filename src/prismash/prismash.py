@@ -26188,7 +26188,7 @@ class Shell:
             _v = self.read_tune_key(HARDWARE_KEYS[_k])
             print(f"  {_name:<21}"
                   + (f"set to {_v}" if _v
-                     else f"the driver's {cardrings.DEFAULT}"))
+                     else cardrings.unset(_k, _cards)))
             # A figure written into tune.env by hand that these cards do not
             # take is not read back as a setting, so it is said here, where an
             # operator looks for it.
@@ -28915,11 +28915,16 @@ class Shell:
         if sfp_changed:
             print(f"hardware: unsupported SFP+ modules on ixgbe cards {sfp}")
         # One figure a row, and last on it.
+        try:
+            with open(self.STARTUP_CONF) as f:
+                cards = cardrings.installed(self.PCI_DEVICES, f.read())
+        except OSError:
+            cards = []
         for k, name in ring_changed:
             v = hardware.get(k)
             print(f"hardware: {name} "
                   + (f"set to {v}" if v
-                     else f"the driver's {cardrings.DEFAULT}"))
+                     else cardrings.unset(k, cards)))
         if ring_changed:
             print_prose("the rings are in effect from the next reboot: the "
                         "dataplane reads them when it starts. 'show system "

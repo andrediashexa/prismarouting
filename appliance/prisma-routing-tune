@@ -275,6 +275,14 @@ KERNEL_DRIVEN = ("mlx4_core", "mlx5_core")
 #: it no DPDK port starts, "cannot attach flow rules (code 95)", and mlx4_core
 #: is loaded from the initramfs, before any file in /etc/modprobe.d is seen.
 MLX4_STEERING = "mlx4_core.log_num_mgm_entry_size=-1"
+#: What a ConnectX-3 alone in a box is given (#29): this many workers, one
+#: transmit queue a port that they share, and these rings. The card loses
+#: packets by the QUEUES it serves, of both kinds. Measured on a DL360 Gen9 at
+#: 30 Gbps of an ISP's evening, ten minutes, no flow control: 19 workers with
+#: 8 receive queues lost 0.357% of the downloads, 8 and 8 lost 0.190%, and
+#: this lost 0.095% and 0.090%. Four workers took 8 million small packets a
+#: second and lost none; two ended at 7.1.
+MLX4_WORKERS, MLX4_TX_QUEUES, MLX4_RX_DESC, MLX4_TX_DESC = 4, 1, 4096, 2048
 
 
 def dpdk_bound(root="/"):
@@ -1479,22 +1487,27 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
     if max_workers:
         worker_cores = worker_cores[:max_workers]
 
-    # A CONNECTX-3 HAS EIGHT QUEUES A PORT TO GIVE (#774), SO EIGHT WORKERS
-    # (#29). Measured on a DL360 Gen9, ten minutes at 30 Gbps of an ISP's
-    # evening: 19 workers lost 0.36% of the downloads and 8 lost 0.20%. And
-    # with one queue
-    # a worker the card can deliver each packet to the worker that owns its
-    # subscriber: see bpa_rsskey.h. A box with fewer workers keeps them all -
-    # a third core is worth more than the alignment - and is aligned when
-    # their number happens to be a power of two.
+    # A CONNECTX-3 ALONE GETS FOUR WORKERS (#29): see MLX4_WORKERS for what
+    # was measured. And with one queue a worker the card can deliver each
+    # packet to the worker that owns its subscriber: see bpa_rsskey.h. A box
+    # with fewer workers keeps them all - a third core is worth more than the
+    # alignment - and is aligned when their number is a power of two. An
+    # operator who sets the number of workers is obeyed.
     _pci_cards = [c for c in claimed_cards if c["pci"]]
     only_mlx4 = bool(_pci_cards) and all(c["driver"] == "mlx4_core"
                                          for c in _pci_cards)
     if only_mlx4 and not max_workers and not cgnat_workers \
-            and len(worker_cores) > 8:
-        cpu_notes.append(f"8 workers of the {len(worker_cores)} there is room "
-                         f"for: a ConnectX-3 fills no more")
-        worker_cores = worker_cores[:8]
+            and len(worker_cores) > MLX4_WORKERS:
+        cpu_notes.append(f"{MLX4_WORKERS} workers of the {len(worker_cores)} "
+                         f"there is room for: a ConnectX-3 loses less with "
+                         f"fewer queues; 'workers' in the VTY sets another "
+                         f"number")
+        worker_cores = worker_cores[:MLX4_WORKERS]
+    # Its rings and its one transmit queue, where nothing was asked for and
+    # the workers are as few as what was measured.
+    mlx4_few = only_mlx4 and 1 < len(worker_cores) <= MLX4_WORKERS
+    if mlx4_few:
+        rx_desc, tx_desc = rx_desc or MLX4_RX_DESC, tx_desc or MLX4_TX_DESC
 
     workers = [lead for lead, _ in worker_cores]
 
@@ -1700,6 +1713,7 @@ def plan(topo, ifname, subscribers, max_workers=None, low_latency=True,
         # then runs on the control plane's first core, as it always did.
         "main_cpus": main_cpus,
         "cpu_notes": cpu_notes,
+        "tx_queues": MLX4_TX_QUEUES if mlx4_few else None,
         "rss_align": (only_mlx4 and not cgnat_wids
                       and len(workers) in (2, 4, 8)),
         "ring_notes": ring_notes,
@@ -2360,7 +2374,7 @@ def render_vpp(p):
             f"  dev {c['pci']} {{\n"
             f"    name {','.join(ports[c['pci']])}\n"
             f"    num-rx-queues {_rx_queues(c)}\n"
-            f"    num-tx-queues {_queues(c)}\n"
+            f"    num-tx-queues {p.get('tx_queues') or _queues(c)}\n"
             # THE RX RING (#714): written only when the operator set it, so a
             # box that did not is byte-identical to what it was. Measured on
             # the first production box at 1024 descriptors: 0.09% of the
