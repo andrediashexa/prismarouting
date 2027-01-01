@@ -180,6 +180,34 @@ All with a receive ring of 4096. `8w 2q` is the mean of the second search.
 - **Inferred:** the card keeps the state of each queue, and with fewer of them it fetches less. No counter of the card shows it, so this is a guess.
 - These are trials of 40 seconds. They choose what to run for ten minutes and are not a figure to plan with.
 
+## What is left for small packets
+
+2027-01-01. 64-byte packets both ways, 26,954 subscribers, no flow control, 6 seconds a step, exact counts. 2 workers with 2 queues and 4 workers with 2 queues were run twice, first and last.
+
+| Workers | Receive queues a port | Receive ring | Handed to another worker | 4.1 Mpps, lost | 6.0 | 8.0 | All the generator sends, lost (delivered) |
+|---|---|---|---|---|---|---|---|
+| 2 | 2 | 4096 | 0% | 0.000% up, 0.000% down; 0.000% up, 0.000% down | 0.012% up, 0.000% down; 0.023% up, 0.000% down | 11.612% up, 0.000% down (7.10 of 7.56); 11.399% up, 0.000% down (7.12 of 7.57) | 35.527% up, 0.000% down (7.14 of 9.11); 35.774% up, 0.000% down (7.13 of 9.11) |
+| 4 | 2 | 4096 | 75% | 0.000% up, 0.000% down; 0.000% up, 0.000% down | 0.010% up, 0.000% down; 0.010% up, 0.000% down | 0.117% up, 0.028% down; 0.050% up, 0.002% down | 0.204% up, 0.000% down (8.66 of 8.67); 0.520% up, 0.006% down (8.66 of 8.68) |
+| 4 | 4 | 4096 | 0% | 0.000% up, 0.000% down | 0.000% up, 0.000% down | 0.000% up, 0.000% down | 0.073% up, 0.000% down (8.75 of 8.75) |
+| 8 | 2 | 4096 | 88% | 0.000% up, 0.000% down | 0.014% up, 0.000% down | 0.023% up, 0.000% down | 0.291% up, 0.000% down (8.68 of 8.69) |
+| 8 | 8 | 1024 | 0% | 0.000% up, 0.000% down | 0.027% up, 0.000% down | 0.022% up, 0.000% down | 0.214% up, 0.000% down (8.84 of 8.85) |
+
+- **2 workers end at 7.1 Mpps, and 4 do not end before the generator does**, near 8.7. An evening at 30 Gbps is already 4.9 Mpps, so 2 workers **MUST NOT** be the default: an attack of small packets would fill them.
+- From 4 workers on, this bench cannot tell them apart. The generator or the card ends first.
+- With as many queues as workers, each packet arrives on the worker that owns it. With 2 queues and 4 workers, three in four are handed over, and nothing was lost by it here.
+
+The production mix's sizes, pushed past the card's ceiling on purpose, one step:
+
+| Workers | Receive queues a port | Sent, Mpps | Lost down |
+|---|---|---|---|
+| 2 | 2 | 5.47 | 2.3%, 2.2% |
+| 4 | 2 | 5.47 | 2.7%, 2.8% |
+| 4 | 4 | 5.49 | 3.7% |
+| 8 | 2 | 5.48 | 3.7% |
+| 8 | 8 | 5.49 | 4.6% |
+
+All lose: this is more than the card carries. Fewer queues lose less here too.
+
 ## What was already at its best
 
 - The card's largest read request on the bus was 4096 bytes, the most there is.
