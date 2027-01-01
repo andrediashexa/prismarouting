@@ -2,8 +2,9 @@
 
 ## TL;DR
 
-- **First the two defects that lose packets or memory**, then the release, then the tests again.
-- **Buying a card comes after that**, and only two X520 are needed for the next test.
+- **Every test that is missing, with its state, is in [tests-to-do.md](tests-to-do.md).** This page is the work as a whole, code included.
+- The defects found before 0.165.0 are fixed in it. **The one left that loses packets is step 17**, [#779](https://github.com/andrediashexa/prismarouting/issues/779).
+- **Only two X520 and two cables are needed** for what this bench cannot do.
 - Nothing here is started unless its issue says so.
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
