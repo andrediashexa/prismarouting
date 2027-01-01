@@ -1512,30 +1512,62 @@ bpa_quarantine_waits (bpa_per_thread_t *pt, f64 now)
 }
 
 /*
- * Budgeted expiry walk. Called from the process node so a large table
- * never stalls a worker: it resumes where it stopped.
+ * EACH WORKER REMOVES ITS OWN EXPIRED SESSIONS, and nobody is stopped for it
+ * (#779).
+ *
+ * The walk used to run on the main thread with every worker held, in holds of
+ * 0.15 ms by the clock (#772). Measured on a DL360 Gen9 with 4 workers and 30
+ * Gbps of an ISP's evening: sessions opened together lie together in the
+ * table and expire together, and then 10 s had 1,000 holds of up to 0.96 ms,
+ * 235 ms in all, where it had 100 to 150. The card lost packets in those
+ * seconds and only in those, up to eight times what it loses otherwise.
+ *
+ * A worker already creates its sessions, and ends some, with nobody held: its
+ * table, its subscribers, its port maps and its blocks are its own. So is the
+ * walk, in an input node of its own, between two bursts from the card. The
+ * process below asks for it once a second.
+ *
+ * NOT ESP AND NOT GRE. Their entry in bm->shared is every worker's, and
+ * taking it out is a look and then a delete: another worker can have put its
+ * own binding there in between. The worker writes those down, and the process
+ * removes them in the hold it has anyway.
  */
-/* not a unit: the worker's own expiry walk over VPP's session pool, under
- * the barrier its process node holds. When a session has expired is
- * bpa_is_expired() over bpa_timeout_for(), both driven by
- * test/test_bpa_keys.c; lab/soak.sh runs long enough for the walk to matter
- * and lab/datapath.sh reads a session that expired. */
-u32
-bpa_expire_walk (bpa_per_thread_t *pt, const bpa_timeouts_t *t, f64 now,
-		 u32 budget)
+#define BPA_EXPIRE_INTERVAL 1.0
+#define BPA_EXPIRE_BUDGET   10000 /* sessions a worker looks at in a second */
+#define BPA_EXPIRE_LOOK	    64	  /* and in one turn, between two bursts */
+#define BPA_EXPIRE_FREE	    8	  /* removed in one turn: some 2 us each */
+#define BPA_EXPIRE_SHARED   1024  /* ESP and GRE written down at the most */
+
+/* not a unit: the pool's own lifetime over the global one, for a session in
+ * VPP's pools; the rule is bpa_is_expired() over bpa_timeout_for(), both
+ * driven by test/test_bpa_keys.c. */
+static_always_inline int
+bpa_session_expired (bpa_main_t *bm, const bpa_session_t *s, f64 now)
+{
+  /* The pool is the unit of policy, so the lifetime comes from the session's
+   * own pool with the global as the fallback. A pool that was deleted while
+   * its sessions were still open falls back entirely, which expires them
+   * rather than stranding them. */
+  bpa_timeouts_t et = bm->timeouts;
+
+  if (!pool_is_free_index (bm->pools, s->pool_index))
+    et = bpa_timeouts_resolve (
+      &pool_elt_at_index (bm->pools, s->pool_index)->timeouts, &bm->timeouts);
+  return bpa_is_expired (now, s->last_heard, bpa_session_timeout (s, &et));
+}
+
+/* not a unit: one turn of the walk over the worker's own session pool, from
+ * the worker. lab/soak.sh runs long enough for it to matter and
+ * lab/datapath.sh reads a session that expired. Returns how many it looked
+ * at. */
+static u32
+bpa_expire_walk (bpa_per_thread_t *pt, f64 now)
 {
   bpa_main_t *bm = &bpa_main;
+  u32 cap = vec_len (pt->sessions), cursor = pt->expire_cursor;
   u32 checked = 0, freed = 0;
-  u32 cursor = pt->expire_cursor;
-  u32 cap = vec_len (pt->sessions);
 
-  if (cap == 0)
-    {
-      pt->expire_cursor = 0;
-      return 0;
-    }
-
-  while (checked < budget && checked < cap)
+  while (checked < BPA_EXPIRE_LOOK && checked < cap && freed < BPA_EXPIRE_FREE)
     {
       if (cursor >= cap)
 	cursor = 0;
@@ -1543,21 +1575,20 @@ bpa_expire_walk (bpa_per_thread_t *pt, const bpa_timeouts_t *t, f64 now,
       if (!pool_is_free_index (pt->sessions, cursor))
 	{
 	  bpa_session_t *s = pool_elt_at_index (pt->sessions, cursor);
-	  /* The pool is the unit of policy, so the lifetime comes from the
-	   * session's own pool with the global as the fallback. A pool that
-	   * was deleted while its sessions were still open falls back
-	   * entirely, which expires them rather than stranding them. */
-	  bpa_timeouts_t et = *t;
-	  if (!pool_is_free_index (bm->pools, s->pool_index))
+
+	  if (bpa_session_expired (bm, s, now))
 	    {
-	      bpa_pool_t *sp = pool_elt_at_index (bm->pools, s->pool_index);
-	      et = bpa_timeouts_resolve (&sp->timeouts, t);
-	    }
-	  if (bpa_is_expired (now, s->last_heard,
-			      bpa_session_timeout (s, &et)))
-	    {
-	      bpa_session_free (pt, s, now);
-	      freed++;
+	      if (PREDICT_FALSE (s->proto == BPA_PROTO_ESP
+				 || s->proto == BPA_PROTO_GRE))
+		{
+		  if (vec_len (pt->expire_shared) < BPA_EXPIRE_SHARED)
+		    vec_add1 (pt->expire_shared, cursor);
+		}
+	      else
+		{
+		  bpa_session_free (pt, s, now);
+		  freed++;
+		}
 	    }
 	}
       cursor++;
@@ -1568,51 +1599,91 @@ bpa_expire_walk (bpa_per_thread_t *pt, const bpa_timeouts_t *t, f64 now,
   pt->n_expired += freed;
 
   /* Ports come back on the same pass that frees sessions: a separate timer
-   * would be one more thing to get wrong, and the budget already bounds it. */
-  bpa_quarantine_drain (pt, now, budget);
-  return freed;
+   * would be one more thing to get wrong, and the turn already bounds it. */
+  bpa_quarantine_drain (pt, now, 2 * BPA_EXPIRE_FREE);
+  return checked;
+}
+
+/* not a unit: the worker's turn, a VPP input node woken by the process below
+ * and by itself until the second's budget is spent, or its table and the
+ * ports waiting out their hold-down are. */
+static uword
+bpa_expire_sessions_fn (vlib_main_t *vm, vlib_node_runtime_t *node,
+			vlib_frame_t *f)
+{
+  bpa_main_t *bm = &bpa_main;
+  bpa_per_thread_t *pt;
+  f64 now = vlib_time_now (vm);
+  u32 asked;
+
+  if (vm->thread_index >= vec_len (bm->per_thread))
+    return 0;
+  pt = vec_elt_at_index (bm->per_thread, vm->thread_index);
+
+  asked = __atomic_load_n (&pt->expire_asked, __ATOMIC_ACQUIRE);
+  if (asked != pt->expire_answered)
+    {
+      pt->expire_answered = asked;
+      pt->expire_walked = 0;
+    }
+
+  /* A table that is empty still has ports to give back. */
+  pt->expire_walked += clib_max (1, bpa_expire_walk (pt, now));
+  if (pt->expire_walked < BPA_EXPIRE_BUDGET
+      && (pt->expire_walked < vec_len (pt->sessions)
+	  || bpa_quarantine_waits (pt, now)))
+    vlib_node_set_interrupt_pending (vm, node->node_index);
+  return 0;
+}
+
+VLIB_REGISTER_NODE (bpa_expire_sessions_node) = {
+  .function = bpa_expire_sessions_fn,
+  .name = "bpa-expire-sessions",
+  .type = VLIB_NODE_TYPE_INPUT,
+  .state = VLIB_NODE_STATE_INTERRUPT,
+};
+
+/* not a unit: the ESP and GRE sessions a worker wrote down, removed with
+ * every worker held. Each is looked at again: it can have been used since, or
+ * its place taken by another. */
+static void
+bpa_expire_shared (bpa_per_thread_t *pt, f64 now)
+{
+  u32 *i;
+
+  vec_foreach (i, pt->expire_shared)
+    {
+      bpa_session_t *s;
+
+      if (*i >= vec_len (pt->sessions) || pool_is_free_index (pt->sessions, *i))
+	continue;
+      s = pool_elt_at_index (pt->sessions, *i);
+      if ((s->proto != BPA_PROTO_ESP && s->proto != BPA_PROTO_GRE)
+	  || !bpa_session_expired (&bpa_main, s, now))
+	continue;
+      bpa_session_free (pt, s, now);
+      pt->n_expired++;
+    }
+  vec_reset_length (pt->expire_shared);
 }
 
 /*
- * Expiry process.
+ * What is left for the process runs in ONE hold a second, which no budget
+ * bounds:
  *
- * Session state is per-worker and freeing an entry races with the worker
- * reading it, so the walk runs under the worker barrier. IN MANY SHORT HOLDS
- * AND NOT ONE (#772): the budget is each worker's, and one hold used to walk
- * all of them. On a DL360 Gen9 with 19 workers and 262,136 sessions that
- * stopped forwarding for 6.5 ms once a second, a ring of 1024 fills in less,
- * and 0.37% of 6 Mpps was lost there; with 1,000 sessions, none.
- * BPA_EXPIRE_HOLD bounds a hold by the clock, because what a session costs to
- * read from the main thread is the machine's to say.
- *
- * What is left runs in one more hold, after the walk, and neither
- * BPA_EXPIRE_BUDGET nor BPA_EXPIRE_HOLD bounds it:
- *
+ *   - bpa_expire_shared(), the ESP and GRE sessions, at most
+ *     BPA_EXPIRE_SHARED a worker;
  *   - the per-pool bpa_dyn_reap() loop below, up to ARRAY_LEN(rel) releases
  *     per pool per thread, each one emitting an IPFIX record from here;
  *   - bpa_blocks_log_all(), in the drained-but-not-stopped case, which walks
  *     every block every pool is holding and carries no budget at all;
  *   - bpa_log_drain(), which encodes and dispatches everything every thread
  *     queued since the last pass, capped per thread by BPA_LOG_QUEUE_MAX
- *     (8192) and not by the expiry budget.
+ *     (8192).
  *
  * So on a dynamic-mode box with logging enabled the held interval is set by
- * the logging load and the pool count rather than by the session table. This
- * is written where the code is because the open half of #172 is the
- * held-barrier interval measured under control-plane load on real hardware,
- * and it cannot be taken on a virtio guest. Whoever takes it needs to know
- * which knob moves the number before they choose what to vary, and reading it
- * back out of this function afterwards is how the first attempt gets spent.
- *
- * The phase-2 version moves expiry inline into each worker's node, which
- * removes the barrier entirely. That only pays off once the table is large,
- * so it is deliberately not the first implementation.
+ * the logging load and the pool count (#172).
  */
-#define BPA_EXPIRE_INTERVAL 1.0
-#define BPA_EXPIRE_BUDGET   10000
-#define BPA_EXPIRE_HOLD	    150e-6 /* the longest hold of the walk, seconds */
-#define BPA_EXPIRE_PAUSE    5e-3   /* the workers' own time between two */
-#define BPA_EXPIRE_STEP	    256	   /* sessions between two looks at the clock */
 
 /*
  * Every session of one subscriber, ended at once (#558, phase 5): `bpa clear
@@ -1659,19 +1730,13 @@ static uword
 bpa_expire_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
 {
   bpa_main_t *bm = &bpa_main;
-  f64 began = 0;
 
   while (1)
     {
-      f64 now, wait = BPA_EXPIRE_INTERVAL;
-      u32 i, walked, freed = 0;
+      f64 now;
+      u32 i;
 
-      /* The walk's pauses are part of the second, or an expired session
-       * would be released later than it was before there were any. */
-      if (began > 0)
-	wait = clib_max (0.1, began + BPA_EXPIRE_INTERVAL - vlib_time_now (vm));
-      vlib_process_wait_for_event_or_clock (vm, wait);
-      began = vlib_time_now (vm);
+      vlib_process_wait_for_event_or_clock (vm, BPA_EXPIRE_INTERVAL);
       vlib_process_get_events (vm, 0);
 
       /* The logging transports' counters, into the statistics segment
@@ -1688,34 +1753,15 @@ bpa_expire_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
        * be on. One loop over a handful of interfaces, once an interval. */
       bpa_auto_mss_update ();
 
-      /* per_thread and each table are read again under every hold: a
-       * configuration may have changed them during a pause. */
-      for (i = 0, walked = 0; i < vec_len (bm->per_thread);)
+      /* Each worker walks its own table. What it ends gives its block back in
+       * the hold below, this second's or the next. */
+      for (i = 0; i < vec_len (bm->per_thread); i++)
 	{
-	  f64 until;
-
-	  vlib_worker_thread_barrier_sync (vm);
-	  until = vlib_time_now (vm) + BPA_EXPIRE_HOLD;
-	  while (i < vec_len (bm->per_thread) && vlib_time_now (vm) < until)
-	    {
-	      bpa_per_thread_t *pt = vec_elt_at_index (bm->per_thread, i);
-
-	      freed +=
-		bpa_expire_walk (pt, &bm->timeouts, now, BPA_EXPIRE_STEP);
-	      walked += BPA_EXPIRE_STEP;
-	      /* A worker is done when its budget is, or when its table and the
-	       * ports waiting out their hold-down are. */
-	      if (walked >= BPA_EXPIRE_BUDGET ||
-		  (walked >= vec_len (pt->sessions) &&
-		   !bpa_quarantine_waits (pt, now)))
-		{
-		  i++;
-		  walked = 0;
-		}
-	    }
-	  vlib_worker_thread_barrier_release (vm);
-	  if (i < vec_len (bm->per_thread))
-	    vlib_process_suspend (vm, BPA_EXPIRE_PAUSE);
+	  __atomic_add_fetch (
+	    &vec_elt_at_index (bm->per_thread, i)->expire_asked, 1,
+	    __ATOMIC_RELEASE);
+	  vlib_node_set_interrupt_pending (vlib_get_main_by_index (i),
+					   bpa_expire_sessions_node.index);
 	}
 
       vlib_worker_thread_barrier_sync (vm);
@@ -1723,6 +1769,8 @@ bpa_expire_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
 	{
 	  bpa_per_thread_t *pt = vec_elt_at_index (bm->per_thread, i);
 	  u32 j;
+
+	  bpa_expire_shared (pt, now);
 
 	  /* blocks whose hold-down ran out go back to the free list, and
 	   * each release is an RFC 8158 natEvent 17 */

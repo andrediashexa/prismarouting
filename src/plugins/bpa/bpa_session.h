@@ -342,6 +342,10 @@ typedef struct
   u64 n_quarantine_early;         /* released before their time, counted */
   u32 n_expired;
   u32 expire_cursor;	  /* budgeted walk resumes here */
+  u32 expire_asked;	  /* counted by the main thread, once a second (#779) */
+  u32 expire_answered;	  /* the last of them this worker took up */
+  u32 expire_walked;	  /* sessions looked at for it */
+  u32 *expire_shared;	  /* ESP and GRE that expired, for the main thread */
   /*
    * Packets this worker let past untranslated, indexed by pool index.
    *
@@ -608,8 +612,6 @@ void bpa_session_free (bpa_per_thread_t *pt, bpa_session_t *s, f64 now);
  * the barrier. */
 u32 bpa_subscriber_clear (bpa_per_thread_t *pt, u32 pool_index, u32 sub_idx,
 			  f64 now);
-u32 bpa_expire_walk (bpa_per_thread_t *pt, const bpa_timeouts_t *t,
-		     f64 now, u32 budget);
 /*
  * One budgeted step of a pool delete, on one thread's table. Runs under the
  * worker barrier and returns non-zero when the thread has none of that pool's
