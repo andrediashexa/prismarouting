@@ -4,9 +4,9 @@
 
 - **30 Gbps down and 5.2 up still does not pass** the line of 0.1% lost. Over ten minutes it loses 0.36% of the downloads with the 19 workers as shipped, and 0.19% to 0.20% with 8.
 - **Every lost download is lost in the card**, before the dataplane: VPP sent every packet it was given. Of 104,552 missing in one exact count, 28% are in the card's own drop counter and 72% are in no counter found.
-- **The uploads that are lost have another cause, and it is ours**: two commands that monitoring runs, `show bpa pool` and `show memory main-heap`, stop the workers long enough to lose about 4,000 packets each time.
+- **The uploads that are lost have another cause, and it is ours, fixed since on a branch**: two commands that monitoring runs, `show bpa pool` and `show memory main-heap`, stop the workers long enough to lose about 4,000 packets each time.
 - **The processor's cache is not the cause.** Giving the card two, four or eight times its share changed nothing, and giving it all of it doubled the loss.
-- Fewer workers is the only setting that helped. Longer rings are still being measured.
+- Fewer workers and fewer queues are what helped: [queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control).
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
 > [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
@@ -87,8 +87,25 @@ The counter of queues with no buffer was read every 4 ms for 33 s: 16,550 packet
 
 Both stop every worker for about 10 ms, because VPP runs a command that is not marked safe with the workers held. The SNMP agent runs the first. Both are in [#777](https://github.com/andrediashexa/prismarouting/issues/777).
 
+### After the fix of #777
+
+`show bpa pool` now counts the subscribers in holds of 0.1 ms, and the free memory is read from the statistics segment. `show memory main-heap` is VPP's own and was not changed: it is the control. Same traffic, 4.8 Mpps, six runs of each:
+
+| Command | 19 workers, ring of 1024 | 8 workers, ring of 1024 |
+|---|---|---|
+| `show memory main-heap`, the control | 239, 585, 587, 321, 259, 421 | 0, all six |
+| `show bpa pool`, fixed | **0, all six** | 0, all six |
+| The statistics segment's `/mem/` | 0, 0, 171, 0, 0, 0 | 0, all six |
+| `show version` | 0, all six | 0, all six |
+| Nobody asking, 33 s | 1,902, a burst of about 160 every 5 s and one of 1,096 | 16 |
+
+- **The control lost less than the day before** (about 4,200 a run), and nothing with 8 workers. It also took less time, 7 to 8 ms against 10. Why the walk of the heap is shorter now was not found. So only the column of 19 workers proves the fix.
+- VPP walks the same heap by itself every 10 s to fill the segment. With 8 workers that loses nothing that could be seen.
+- **Not traced:** what loses 160 packets every 5 s with 19 workers. The 171 of the segment's row is the size of one of those.
+- **One run is void:** the first with 8 workers did not write down the traffic, so its zeros proved nothing. It was repeated with the rate read before, between and after.
+
 - A monitoring path **MUST NOT** run a command that holds the workers.
-- The two commands **SHOULD** be made safe to run beside them, or the figures read from the statistics segment.
+- On a release without that fix, `show bpa pool` and `show memory main-heap` **MUST NOT** be polled on a busy box.
 
 ## The cache and the clock
 

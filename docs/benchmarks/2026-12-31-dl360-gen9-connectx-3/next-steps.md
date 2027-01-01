@@ -55,7 +55,7 @@ flowchart TD
 | 12 | The same pair of cards over InfiniBand | to be opened | Asked for by the maintainer, for later | To find out first whether VPP can use such a port at all | The answer to that, and then a figure |
 | 13 | A card with NAT of its own | to be opened | A project, for 100 Gbps and more | 9 first, then one ConnectX-6 Dx | The card takes the rule, how many it holds, and how fast |
 | 14, **done** on a branch | Each packet to the worker that owns it | [#29](https://github.com/andrediashexa/prismarouting/issues/29) | 87% changed worker | IPv6 traffic, a bundle and an X520 are still to be tried | None handed over, both ways |
-| 15 | Monitoring that loses no packet | [#777](https://github.com/andrediashexa/prismarouting/issues/777) | About 4,000 packets a run of two commands | Code, then this bench | Neither adds to the card's counter at 30 Gbps |
+| 15, **done** on a branch | Monitoring that loses no packet | [#777](https://github.com/andrediashexa/prismarouting/issues/777) | About 4,000 packets a run of two commands | Code, then this bench | Neither adds to the card's counter at 30 Gbps |
 | 16 | The most this card carries with 0.1% lost and no flow control | [#768](https://github.com/andrediashexa/prismarouting/issues/768) | 25 passes and 30 does not; nothing between was tried | This bench | Ten minutes, twice, at the highest step that passes |
 
 ## Questions these tests leave open

@@ -7,7 +7,8 @@
 - **The card is the limit, not the processor.** Four workers carried as much as nineteen, and at 25 Gbps the busiest was about 60% busy.
 - **The settings the tuner writes are the right ones** for it, with one exception already fixed: a ConnectX-3 **MUST NOT** have 16 receive queues a port ([#774](https://github.com/andrediashexa/prismarouting/issues/774)).
 - **Two defects of the product were found and are fixed on branches, not released**: packets were lost while the session table grew ([#776](https://github.com/andrediashexa/prismarouting/issues/776)), and a box with two processors got less session memory than it was told ([#775](https://github.com/andrediashexa/prismarouting/issues/775)). [memory-and-growth.md](memory-and-growth.md) has the before and after.
-- **Two commands that monitoring runs lose about 4,000 packets each time** at 30 Gbps ([#777](https://github.com/andrediashexa/prismarouting/issues/777)). Open.
+- **Two commands that monitoring runs lost about 4,000 packets each time** at 30 Gbps ([#777](https://github.com/andrediashexa/prismarouting/issues/777)). Fixed on a branch and measured here.
+- **Fewer queues on the card lose less**: with 2 receive queues a port and 2 to 4 workers, 30 Gbps lost 0.04% to 0.06% in trials of 40 seconds, against 0.15% with 8 and 8 ([queues-and-rings.md](queues-and-rings.md#search-at-30-gbps-without-flow-control)). Ten minutes are being measured, and the recommendation stands until then.
 - **The card can deliver each packet to the worker that owns its subscriber**, and then a full box carries about 10% more ([owner-worker.md](owner-worker.md)). On a branch.
 
 > The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are to be read as in
@@ -135,7 +136,7 @@ From four workers on, 64 bytes one way is the generator's ceiling and not the bo
 - Workers on both threads of a core **SHOULD NOT** be used: they won nothing, and lost at most sizes one way.
 - The transmit ring **MUST NOT** be made longer than 1024 on this card. The receive ring **SHOULD** be left alone with 19 workers.
 - A figure for planning **MUST** come from a test without flow control: pause frames hide the loss on this bench and may not be obeyed in a network.
-- Nothing that polls the box **MAY** run `show bpa pool` or `show memory main-heap` until #777 is fixed.
+- Nothing that polls the box **MAY** run `show bpa pool` or `show memory main-heap` on a release without the fix of #777.
 - A box with this card **SHOULD** be planned for 15 Gbps down at the peak, and its packets a second watched: 2.4 million, both ways together.
 - A benchmark of a CGNAT **MUST** send both ways and **MUST** open sessions never seen before in every trial. The first version of this one did neither, and missed two of its three worst findings.
 

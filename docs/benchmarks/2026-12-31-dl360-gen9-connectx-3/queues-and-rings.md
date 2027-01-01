@@ -136,6 +136,50 @@ The measurement behind the ceiling of 8, from [#774](https://github.com/andredia
 - Eight workers have less left for an attack of small packets. That was not measured with this ring.
 - It **MAY** be used on a box that lives near 30 Gbps down on this card, after that test. It **MUST NOT** be carried to another card without measuring.
 
+## Search at 30 Gbps without flow control
+
+2027-01-01. 40 seconds a trial, the production mix with new sessions opening, 26,954 subscribers, flow control off at both ends. Exact counts: the generator's card against what VPP sent, with nothing moving before and after. The second round ran in the reverse order. 29.7 Gbps down and 5.2 up in every trial. Best first.
+
+**First search**, 16 trials:
+
+| Workers | Receive queues a port | Receive ring | Transmit ring | Down lost, each round | Up lost, each round | Card's `rx_fifo_errors` | Refused to send | Median delay, µs |
+|---|---|---|---|---|---|---|---|---|
+| 8 | 2 | 4096 | 1024 | 0.100%, 0.069% | 0.008%, 0.000% | 33,760, 22,610 | 0, 0 | 146, 143 |
+| 4 | 4 | 4096 | 1024 | 0.125%, 0.099% | 0.000%, 0.000% | 50,459, 29,480 | 60, 0 | 139, 139 |
+| 8 | 4 | 2048 | 1024 | 0.108%, 0.124% | 0.009%, 0.001% | 33,670, 38,657 | 0, 0 | 138, 137 |
+| 8 | 4 | 4096 | 1024 | 0.117%, 0.121% | 0.004%, 0.000% | 36,772, 38,148 | 1,505, 2,859 | 138, 137 |
+| 8 | 8 | 1024 | 1024 | 0.152%, 0.147% | 0.000%, 0.001% | 45,728, 45,420 | 0, 2,651 | 133, 128 |
+| 8 | 8 | 4096 | 1024 | 0.138%, 0.162% | 0.000%, 0.000% | 40,704, 48,969 | 0, 8,674 | 135, 130 |
+| 8 | 8 | 2048 | 1024 | 0.175%, 0.133% | 0.000%, 0.000% | 53,560, 40,726 | 0, 4,319 | 132, 127 |
+| 12 | 4 | 4096 | 1024 | 0.173%, 0.200% | 0.000%, 0.000% | 53,779, 64,257 | 0, 0 | 132, 130 |
+
+**Second search**, 12 trials, around the best of the first:
+
+| Workers | Receive queues a port | Receive ring | Transmit ring | Down lost, each round | Up lost, each round | Card's `rx_fifo_errors` | Refused to send | Median delay, µs |
+|---|---|---|---|---|---|---|---|---|
+| 3 | 2 | 4096 | 1024 | 0.044%, 0.035% | 0.001%, 0.002% | 15,097, 11,999 | 0, 0 | 192, 194 |
+| 2 | 2 | 4096 | 1024 | 0.038%, 0.050% | 0.000%, 0.000% | 14,000, 19,957 | 0, 0 | 195, 198 |
+| 4 | 2 | 2048 | 1024 | 0.049%, 0.053% | 0.069%, 0.057% | 15,947, 17,445 | 0, 0 | 166, 166 |
+| 4 | 2 | 4096 | 1024 | 0.045%, 0.063% | 0.004%, 0.000% | 15,364, 20,994 | 0, 0 | 170, 168 |
+| 4 | 2 | 4096 | 512 | 0.056%, 0.055% | 0.001%, 0.000% | 19,079, 17,607 | 291, 826 | 170, 165 |
+| 8 | 2 | 4096 | 1024 | 0.081%, 0.077% | 0.000%, 0.000% | 25,161, 24,259 | 0, 0 | 148, 148 |
+
+```mermaid
+xychart-beta
+    title "30 Gbps down, no flow control: % lost, mean of two rounds"
+    x-axis ["12w 4q", "8w 8q", "8w 4q", "4w 4q", "8w 2q", "4w 2q", "2w 2q", "3w 2q"]
+    y-axis "% lost" 0 --> 0.2
+    bar [0.186, 0.150, 0.119, 0.112, 0.079, 0.054, 0.044, 0.040]
+```
+
+All with a receive ring of 4096. `8w 2q` is the mean of the second search.
+
+- **Measured:** fewer queues lose less, of both kinds. From 8 receive queues a port to 2 the loss halves, and from 8 workers to 4 or fewer, which also takes transmit queues away, it falls by a third more.
+- **Measured:** the receive ring does not change the downloads' loss. It changes the uploads': with 2 queues, 2048 lost 0.06% of them and 4096 next to none.
+- **Measured:** the median delay grows from 130 to 195 µs on the way.
+- **Inferred:** the card keeps the state of each queue, and with fewer of them it fetches less. No counter of the card shows it, so this is a guess.
+- These are trials of 40 seconds. They choose what to run for ten minutes and are not a figure to plan with.
+
 ## What was already at its best
 
 - The card's largest read request on the bus was 4096 bytes, the most there is.
