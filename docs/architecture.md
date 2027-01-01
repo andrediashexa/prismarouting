@@ -1125,7 +1125,10 @@ session-table` counts it.
 
 **A table that does not grow still asks the heap**, every 4,096 new sessions.
 The hashes, the subscriber records and the routes take from the same heap, and
-the hashes double almost at once, so it asks for half the table's worth. A
+the hashes double almost at once, so it asks for half the table's worth. That
+is what it costs on a box with one worker: 1 GB holds 1,298,432 sessions, and
+held 1,574,800 when only a move asked. With four workers, each asking for its
+own table, 2,287,804 against 2,305,926. A
 guard that asked only when the table moved would never ask again once the room
 is reserved, and `lab/heap-full.sh` shows the abort that follows. The heap's
 free space itself is not read: that walks every chunk, measured at 86 ms with
