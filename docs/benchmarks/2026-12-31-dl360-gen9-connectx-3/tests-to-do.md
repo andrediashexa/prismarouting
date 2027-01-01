@@ -2,7 +2,7 @@
 
 ## TL;DR
 
-- **Ten can be done with what is on the bench, and six wait for a card, a cable or a permission.**
+- **Nine can be done with what is on the bench, one of them running now, and six wait for a card, a cable or a permission.**
 - **The most important one is the long run at 15 Gbps**, the load this box is planned for. The longest run so far is ten minutes.
 - **Nothing in this page has a result.** What has one is in [README.md](README.md).
 - NAT64, LACP, TCP above 1.9 Gbps and any card other than the ConnectX-3 have **never been tested here**. Nobody **MAY** quote a figure for them from this benchmark.
@@ -20,7 +20,7 @@
 | **Where** | The DL360 Gen9 under test and the DL380p Gen8 that generates |
 | **When** | List of 2027-01-01, after 0.165.0. No dates are promised |
 | **How** | No flow control, exact counts, and the line of 0.1% lost, as in every other report here |
-| **How much** | Sixteen tests. A1, removing idle sessions, and A8, the flood on the kernel's driver, are done: [removing-sessions.md](removing-sessions.md), [kernel-path-flood.md](kernel-path-flood.md) |
+| **How much** | Fifteen tests. Done since the list was made: A1, [removing-sessions.md](removing-sessions.md); A5, [rfc2544.md](rfc2544.md#recovery); A8, [kernel-path-flood.md](kernel-path-flood.md) |
 
 ## The order
 
@@ -39,10 +39,9 @@ flowchart TD
 
 | | Test | Why it is missing | Passes when | State |
 |---|---|---|---|---|
-| **A2** | At least four hours at 15 Gbps down and 2.6 up | The longest run is ten minutes, so nothing is known of memory that leaks or of a loss that comes once an hour | 0.01% lost or less, and the memory in use level after the first idle time | To do again: the first run stopped at 25 minutes, [long-runs.md](long-runs.md) |
+| **A2** | At least four hours at 15 Gbps down and 2.6 up | The longest run is ten minutes, so nothing is known of memory that leaks or of a loss that comes once an hour | 0.01% lost or less, and the memory in use level after the first idle time | **Running**, ten hours from 17:10. The first stopped at 25 minutes: [long-runs.md](long-runs.md) |
 | **A3** | 15, 25 and 30 Gbps, ten minutes each, on a released version | The released 0.165.0 had 40 seconds at 30 Gbps. The rest was measured before the release | 15 and 25 pass in three runs of three | To do, once a release carries the fix of A1 |
-| **A4** | The whole of RFC 2544 on the release: throughput, latency, loss by rate and back-to-back, at 64, 128, 256, 512, 1024, 1280 and 1518 bytes, 60 seconds a trial | The sizes were measured on 0.164.0, in short trials, with another setting | A figure for each size, with the trial's length said | To do |
-| **A5** | Recovery: 110% of what the box carries for 60 seconds, then 50% | Nobody measured how long an attack is felt after it ends | The time until nothing is lost, in milliseconds | To do |
+| **A4** | RFC 2544's back-to-back and reset, and a second pass | The rest and the recovery are done: [rfc2544.md](rfc2544.md) | A figure for each | To do |
 | **A6** | RFC 9693, for a NAT with state: new connections a second, connections removed a second, and the most it holds | New connections were only part of a mix | The three figures, at 1 and at 6 million sessions | To do |
 | **A7** | NAT64, and IPv6 with a route for each subscriber | IPv6 itself is done: [ipv6.md](ipv6.md) | The production mix with half through NAT64 passes at 15 Gbps | To do |
 | **A9** | A full routing table received while 15 Gbps pass | The control plane was idle in every test | No packet lost beyond A2's | To do. The table can come from a daemon on the generator |
