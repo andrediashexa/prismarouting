@@ -280,7 +280,7 @@ MLX4_STEERING = "mlx4_core.log_num_mgm_entry_size=-1"
 #: packets by the QUEUES it serves, of both kinds. Measured on a DL360 Gen9 at
 #: 30 Gbps of an ISP's evening, ten minutes, no flow control: 19 workers with
 #: 8 receive queues lost 0.357% of the downloads, 8 and 8 lost 0.190%, and
-#: this lost 0.095% and 0.090%. Four workers took 8 million small packets a
+#: this lost 0.090% to 0.164% in five runs. Four workers took 8 million small packets a
 #: second and lost none; two ended at 7.1.
 MLX4_WORKERS, MLX4_TX_QUEUES, MLX4_RX_DESC, MLX4_TX_DESC = 4, 1, 4096, 2048
 

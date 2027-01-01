@@ -91,13 +91,14 @@ version has a chance of seeing it.
   A dataplane with its processors full carries about 10% more. `vppctl show
   bpa rss` says which cards are aligned and why another is not.
 
-- **A ConnectX-3 carries 30 Gbps of an ISP's evening without flow control**
+- **A ConnectX-3 loses less than half of what it lost at 30 Gbps**
   ([#29](https://github.com/andrediashexa/hexarouting/issues/29)). The card
   loses packets by the number of queues it serves. Where every DPDK card is a
   ConnectX-3, the tuner now gives the box 4 workers, a receive queue for each,
-  one transmit queue a port that they share, and rings of 4096 and 2048. Two
-  runs of ten minutes lost 0.095% and 0.090% of the downloads; as it was, with
-  19 workers, 0.357%. The number of workers and the rings set in the VTY still
+  one transmit queue a port that they share, and rings of 4096 and 2048. On a
+  DL360 Gen9 with an ISP's evening and no flow control, five runs of ten
+  minutes at 30 Gbps lost 0.090% to 0.164% of the downloads, where 19 workers
+  lost 0.357%; at 28 Gbps, 40 seconds lost 0.015%. The number of workers and the rings set in the VTY still
   decide when they are set. It takes effect at the next reboot.
 
 - **How much crosses the link between two processors, over SNMP**
