@@ -120,7 +120,7 @@ version has a chance of seeing it.
 - **A ConnectX-3 no longer loses up to half of two-way traffic**
   ([#774](https://github.com/andrediashexa/hexarouting/issues/774)). It had 16
   receive queues a port, and above about 1.5 Mpps each way the card dropped
-  packets the dataplane never saw. It has 8 now. On a DL360 Gen9, small packets
+  packets the dataplane never saw. It has 8 at the most now. On a DL360 Gen9, small packets
   up and full frames down at 2 Mpps each way: 49.7% of the downloads lost
   before, 0.03% after. One way at 64 bytes it carries less: 7.5 Mpps, was 9.2.
 - **The CGNAT gets the memory it was given on a box with two processors**
