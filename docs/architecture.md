@@ -651,8 +651,9 @@ driver's key:
 
 * as many queues on the card as workers, and a power of two of them;
 * subscribers and the Internet on different ports, since a port has one key;
-* `interleaved` pools, with a multiple of the workers in public addresses, and
-  ranges that start on the same boundary;
+* pool ranges that start on the same boundary and, for the Internet's port
+  alone, `interleaved` pools with a multiple of the workers in public
+  addresses;
 * a card DPDK drives directly: a bundle's (LACP) members are not reached.
 
 **The handoff nodes stay on the path and MUST stay.** They are what makes the

@@ -50,7 +50,9 @@ bpa_rss_want (const bpa_rss_card_t *c, vnet_hw_interface_t *hi, u32 *bits,
     return "it takes one queue a worker, and 2, 4, 8 or 16 workers";
   pool_foreach (p, bm->pools)
     {
-      if ((why = bpa_rss_pool_refusal (p, bm->n_workers)))
+      /* The subscribers' card is spread by their own address, and how the
+       * public side is cut is nothing to it. */
+      if (c->n_out && (why = bpa_rss_pool_refusal (p, bm->n_workers)))
 	goto no;
       if (bpa_rss_phase (c->n_out ? &p->outside : &p->inside, bm->n_workers,
 			 phase))
