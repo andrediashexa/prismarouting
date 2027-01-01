@@ -183,7 +183,7 @@ class Values:
         # IP-MIB (#522): the cards with an address, by vpp_cards' rule.
         prefixes = {n: p for n, p in parse_interface_prefixes(addr_text).items()
                     if p and n != "local0" and not n.startswith("tap")}
-        free = heap_free(vppctl("show memory main-heap") or "")
+        free = heap_free(stats_dump("^/mem/main heap/free$"))
         bonds = parse_bond(vppctl("show bond") or "")
         # IEEE8023-LAG-MIB (#515): the LACP bundles only, and the two screens
         # read only when there is one.
@@ -523,11 +523,14 @@ def worker_free(state, threads):
 
 
 def heap_free(text):
-    """The dataplane's free heap in bytes, off `show memory main-heap`."""
-    m = re.search(r"free:\s*([0-9.]+)([KMGT]?)", text or "")
-    if not m:
-        return None
-    return int(float(m.group(1)) * (1 << (10 * " KMGT".index(m.group(2) or " "))))
+    """
+    The dataplane's free heap in bytes, off the statistics segment, where VPP
+    writes it every 10 s. NOT off `show memory main-heap` (#777): that stops
+    every worker while the heap is walked, and at 30 Gbps each poll lost some
+    4,000 packets.
+    """
+    m = re.search(r"\]: (\d+) packets /mem/main heap/free$", text or "", re.M)
+    return int(m.group(1)) if m else None
 
 
 VRRP_STATES = {"init": 1, "initialize": 1, "backup": 2, "master": 3,

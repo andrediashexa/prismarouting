@@ -99,6 +99,13 @@ version has a chance of seeing it.
 
 ### Fixed
 
+- **Reading the box's memory and its pools lost packets**
+  ([#777](https://github.com/andrediashexa/hexarouting/issues/777)).
+  `show cgnat memory` and the SNMP agent ran a command that stops every worker
+  for about 10 ms, and so did `show cgnat pool`: at 30 Gbps on a ConnectX-3
+  each run lost some 4,000 packets. The memory now comes from the statistics
+  segment, and the pool's subscribers are counted in holds of 0.1 ms.
+
 - **A ConnectX-3 no longer loses up to half of two-way traffic**
   ([#774](https://github.com/andrediashexa/hexarouting/issues/774)). It had 16
   receive queues a port, and above about 1.5 Mpps each way the card dropped

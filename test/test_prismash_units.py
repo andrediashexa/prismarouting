@@ -2115,6 +2115,15 @@ check(prismash.heap_figures(_heap) == (4 << 30, int(848.18 * (1 << 20)),
                                        int(3.17 * (1 << 30))),
       f"the heap's three figures: {prismash.heap_figures(_heap)}")
 check(prismash.heap_figures("unknown input") is None, "and none from nothing")
+_mem = ("[0 @ 0]: 31850624 packets /mem/main heap/used\n"
+        "[0 @ 0]: 1073741824 packets /mem/main heap/total\n"
+        "[0 @ 0]: 1041891200 packets /mem/main heap/free\n"
+        "[0 @ 0]: 556176 packets /mem/stat segment/used\n")
+check(prismash.heap_stats(lambda: _mem) == (1073741824, 31850624, 1041891200),
+      "#777: the same three off the statistics segment, which stops no worker")
+check(prismash.heap_stats(lambda: "") is None
+      and prismash.heap_stats(lambda: _mem.replace("1073741824", "0")) is None,
+      "and none when VPP has not written them yet")
 _ses = "thread 0: 2000000 sessions, 4001 active subscribers\ntotal: 2000000 sessions\n"
 check(prismash.sessions_now(_ses) == 2000000, "the session total")
 check(prismash.sessions_now("") is None, "and no answer from nothing")

@@ -56,7 +56,6 @@ case "$*" in
   "show clock") echo "Time now 539.710725, Thu, 01 Oct 2026 06:43:15 GMT" ;;
   "bpa timeouts") cat "$D/timeouts" ;;
   "show plugins") cat "$D/plugins" ;;
-  "show memory main-heap") cat "$D/heap" ;;
   "show vrrp vr") cat "$D/vrrp" ;;
   "show bond") cat "$D/bond" ;;
   "show bpa identity") cat "$D/identity" ;;
@@ -112,6 +111,9 @@ STATS = """[0]: p1 /bpa/pool/names
 w(f"{BOX}/stats", STATS)
 w(f"{BOX}/vpp_get_stats", f"""#!/bin/sh
 [ -e "{BOX}/down" ] && exit 1
+case "$*" in
+  *"/mem/main heap/free"*) echo "[0 @ 0]: 288148685 packets /mem/main heap/free"; exit 0 ;;
+esac
 cat "{BOX}/stats"
 """)
 os.chmod(f"{BOX}/vpp_get_stats", 0o755)
@@ -121,8 +123,6 @@ w(f"{BOX}/plugins", " Plugin path is: /usr/lib/x86_64-linux-gnu/vpp_plugins\n"
                     "  1. bpa_plugin.so           0.142.1 (4ccb50d)  Bulk port allocation CGNAT\n")
 w(f"{BOX}/VERSION", "0.142.1\n")
 # #505's screens, as a lab printed them (vppctl's CR+LF kept, as it arrives).
-w(f"{BOX}/heap", "  base 0x7f19, size 512m, locked, unmap-on-destroy, name 'main heap'\n"
-                 "    total: 512.00M, used: 237.20M, free: 274.80M, trimmable: 273.33M\n")
 VRRP = ("[0] sw_if_index 1 VR ID 10 IPv4\r\n"
         "   state Master flags: preempt yes accept no unicast no\r\n"
         "   priority: configured 120 adjusted 110\r\n"
@@ -609,9 +609,10 @@ check(agent.SESSION_BYTES == _pm.SESSION_BYTES,
       f"the agent sizes a session at {agent.SESSION_BYTES} bytes and "
       f"show cgnat memory at {_pm.SESSION_BYTES}: the two would disagree "
       f"about what fits")
-check(agent.heap_free(open(f"{BOX}/heap").read()) == int(274.80 * (1 << 20))
-      and agent.heap_free("nothing") is None,
-      "the free heap is read off 'free: 274.80M'")
+_mem = ("[0 @ 0]: 31850624 packets /mem/main heap/used\n"
+        "[0 @ 0]: 288148685 packets /mem/main heap/free\n")
+check(agent.heap_free(_mem) == 288148685 and agent.heap_free("nothing") is None,
+      "the free heap is read off the statistics segment (#777)")
 _th = agent.parse_stats_threads(STATS, "/bpa/pool/")
 check(_th["subscribers"][0] == {0: 1, 1: 2},
       f"per thread, pool 0's subscribers are 1 and 2: {_th.get('subscribers')}")

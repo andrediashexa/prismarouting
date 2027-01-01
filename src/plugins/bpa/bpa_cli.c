@@ -229,6 +229,67 @@ format_bpa_addr_set (u8 *s, va_list *args)
   return s;
 }
 
+/*
+ * How many of a pool's subscribers sit in each band of use of their blocks.
+ *
+ * IN SHORT HOLDS OF THE WORKERS AND NOT ONE (#777). The records are theirs,
+ * so they are held while some are read; `show bpa pool` used to hold them for
+ * the whole walk, 10 ms with 27,000 subscribers, and at 30 Gbps a ConnectX-3
+ * lost about 4,000 packets each time the command ran. VPP leaves the workers
+ * running between two holds in proportion to the last. A subscriber that
+ * comes or goes meanwhile is counted or not, as it would have been anyway.
+ */
+/* not a unit: VPP's barrier and the workers' pools; the use of one
+ * subscriber is bpa_subblocks_usage(), which test/test_bpa_subblock.c holds */
+static u32
+bpa_pool_shape (u32 pool_index, u32 bucket[6])
+{
+  bpa_main_t *bm = &bpa_main;
+  vlib_main_t *vm = bm->vlib_main;
+  u32 ti = 0, i = 0, live = 0;
+
+  while (ti < vec_len (bm->per_thread))
+    {
+      f64 until;
+      u32 n = 0;
+
+      vlib_worker_thread_barrier_sync (vm);
+      until = vlib_time_now (vm) + 100e-6;
+      while (ti < vec_len (bm->per_thread)
+	     && ((++n & 15) || vlib_time_now (vm) < until))
+	{
+	  bpa_per_thread_t *pt = vec_elt_at_index (bm->per_thread, ti);
+	  bpa_sub_t *sub;
+	  u32 used, total, pct;
+
+	  if (!pt->initialised || i >= vec_len (pt->subs))
+	    {
+	      ti++;
+	      i = 0;
+	      continue;
+	    }
+	  if (pool_is_free_index (pt->subs, i++))
+	    continue;
+	  sub = pt->subs + i - 1;
+	  if (sub->pool_index != pool_index)
+	    continue;
+	  bpa_sub_usage (sub, &used, &total);
+	  if (total == 0)
+	    continue;
+	  pct = (used * 100) / total;
+	  live++;
+	  bucket[pct >= 100 ? 5
+		 : pct >= 90 ? 4
+		 : pct >= 75 ? 3
+		 : pct >= 50 ? 2
+		 : pct >= 25 ? 1
+			     : 0]++;
+	}
+      vlib_worker_thread_barrier_release (vm);
+    }
+  return live;
+}
+
 /* not a unit: a VPP format function over a va_list - see the header */
 u8 *
 format_bpa_pool (u8 *s, va_list *args)
@@ -427,36 +488,11 @@ format_bpa_pool (u8 *s, va_list *args)
     bpa_main_t *bm = &bpa_main;
     u32 idx = p - bm->pools;
     u32 bucket[6] = { 0 };
-    u32 ti, live = 0;
+    u32 live;
     static const char *label[6] = { "  0-24%", " 25-49%", " 50-74%",
 				    " 75-89%", " 90-99%", "    100%" };
 
-    for (ti = 0; ti < vec_len (bm->per_thread); ti++)
-      {
-	bpa_per_thread_t *pt = vec_elt_at_index (bm->per_thread, ti);
-	uword key, value;
-
-	if (!pt->initialised)
-	  continue;
-	/* clang-format off */
-	hash_foreach (key, value, pt->sub_by_idx,
-	({
-	  u32 used, total, pct;
-	  bpa_sub_t *sub;
-
-	  if ((u32) (key >> 32) != idx)
-	    continue;
-	  sub = pool_elt_at_index (pt->subs, value);
-	  bpa_sub_usage (sub, &used, &total);
-	  if (total == 0)
-	    continue;
-	  pct = (used * 100) / total;
-	  live++;
-	  bucket[pct >= 100 ? 5 : pct >= 90 ? 4 : pct >= 75 ? 3
-		 : pct >= 50   ? 2 : pct >= 25 ? 1 : 0]++;
-	}));
-	/* clang-format on */
-      }
+    live = bpa_pool_shape (idx, bucket);
 
     /*
      * What is left to hand out (#661): the number the SNMP agent serves as
@@ -1205,6 +1241,7 @@ VLIB_CLI_COMMAND (bpa_show_pool_command, static) = {
   .path = "show bpa pool",
   .short_help = "show bpa pool",
   .function = bpa_show_pool_command_fn,
+  .is_mp_safe = 1, /* bpa_pool_shape() holds the workers itself (#777) */
 };
 
 /* not a unit: a VLIB_CLI_COMMAND body, driven by the labs - see the header.
