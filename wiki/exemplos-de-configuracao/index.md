@@ -1,8 +1,14 @@
 # Exemplos de configuração
 
-Configurações completas, uma por cenário, para copiar e ajustar: a topologia, o bloco inteiro, o que trocar para o seu caso e como conferir que funcionou.
+Aqui estão configurações completas, uma por cenário, para copiar e ajustar. Cada página traz o cenário, o bloco inteiro, o que trocar para o seu caso e como conferir que funcionou.
 
-Cada exemplo é uma situação que um provedor encontra, do começo ao fim. A explicação de cada comando, passo a passo, está nas páginas de *Começar aqui* e de *Referência*; aqui está o resultado final.
+
+:::info
+**Em poucas palavras:** cada exemplo é uma situação que um provedor encontra, do começo ao fim. A explicação de cada comando, passo a passo, está nas páginas de *Começar aqui* e de *Referência*; aqui está o resultado final.
+
+:::
+
+# Escolha o seu cenário
 
 | Cenário | O que você monta | Quando é o seu caso |
 |---------|------------------|---------------------|
@@ -15,7 +21,22 @@ Cada exemplo é uma situação que um provedor encontra, do começo ao fim. A ex
 | [Gerência numa VRF própria](/s/wiki/doc/gerencia-numa-vrf-propria-VcYjuAZamH) | A placa de gerência e as rotas dela numa VRF, a default dos assinantes sozinha na tabela principal | A caixa vai a produção e a gerência não pode disputar a rota default |
 | [SD-WAN: matriz e filial por túneis GRE com BGP e BFD](/s/wiki/doc/sd-wan-matriz-e-filial-por-tuneis-gre-com-bgp-e-bfd-vuvUucvfJH) | Dois hubs e uma filial, eBGP e BFD em cada túnel, com a política que separa o dentro e o fora | Você liga uma matriz e filiais por túneis |
 
-Cada página abre com a topologia, traz a configuração inteira em um bloco que a caixa carrega, diz o que trocar para o seu caso e fecha com como conferir. Cada bloco foi lido pela própria VTY antes de a página ser publicada.
+# Como cada página é organizada
+
+
+1. **O cenário**: quem se liga a quem, num desenho.
+2. **A configuração inteira**, num bloco que a caixa carrega.
+3. **O que cada bloco faz**, em linguagem simples.
+4. **O que trocar** para o seu caso.
+5. **Como aplicar** e **como conferir**.
+
+Cada bloco foi lido pela própria VTY antes de a página ser publicada.
+
+
+:::info
+Para colar um bloco: entre em `configure`, cole, rode `commit check` (ele aponta o que falta antes de aplicar) e só então `commit`. Com acesso remoto, prefira `commit confirmed`, que desfaz sozinho se você perder a caixa.
+
+:::
 
 # Ver também
 

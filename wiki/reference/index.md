@@ -1,6 +1,14 @@
 # Reference
 
-What exists and what each thing does. For lookup, not for reading straight through — come here when you know what you want and need the exact argument.
+This section says what exists and what each thing does. It is for lookup, not for reading straight through: come here when you know what you want and need the exact argument.
+
+
+:::info
+If what you want is to **carry out a task** rather than look up a field, start with [Day-to-day recipes](/s/wiki-en/doc/day-to-day-recipes-KCc5cOuBip). This section assumes you already know which command you are looking for.
+
+:::
+
+# Pages in this section
 
 | Page | Covers |
 |------|--------|
@@ -10,13 +18,19 @@ What exists and what each thing does. For lookup, not for reading straight throu
 | [Multi-tenant with VRF](/s/wiki-en/doc/multi-tenant-with-vrf-SUKv4RMvfr) | Two customers using the same private range on the same box, each in its own VRF |
 | [Timeouts and the RFC floors](/s/wiki-en/doc/timeouts-and-the-rfc-floors-HmiUW10Fkh) | How long each session lives, the defaults, what breaks below the floor and how long a BPA block stays held |
 
-The VTY reference is subdivided by subject: `show` commands, CGNAT configuration, pool configuration, interface configuration, BGP configuration, PPPoE configuration, routing policy, the `commit` cycle, and the routing and system part.
+# The VTY reference
 
+It is subdivided by subject:
 
-:::info
-If what you want is to **carry out a task** rather than look up a field, start with [Day-to-day recipes](/s/wiki-en/doc/day-to-day-recipes-KCc5cOuBip). This section assumes you already know which command you are looking for.
-
-:::
+* `show` commands;
+* CGNAT configuration;
+* pool configuration;
+* interface configuration;
+* BGP configuration;
+* PPPoE configuration;
+* routing policy;
+* the `commit` cycle;
+* the routing and system part.
 
 # See also
 

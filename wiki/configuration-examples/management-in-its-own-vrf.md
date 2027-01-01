@@ -1,21 +1,38 @@
 # Management in its own VRF
 
-The management card and its routes in a VRF, so that the subscribers' default route sits alone in the main table and the box keeps answering SSH, API and SNMP through the management gateway.
+This example puts the management card and its routes in a VRF. That way the subscribers' default route stays alone in the main table, and the box keeps answering SSH, API and SNMP through the management gateway.
 
-## What you will build
+
+:::info
+**In short:** a **VRF** is a separate routing table, like a second router inside the same box. Management gets its own (`mgmt`, table 100) with its own default route; the subscribers keep the main table.
+
+:::
+
+# The scenario
+
+Without the VRF, the installer's default route (the path you use to reach the box) and the subscribers' default compete for the same table, and the installer's wins. Subscriber traffic goes out through management, or is dropped. With the VRF, each one has its own table.
+
+Notice that each side has its own default route, in different tables.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "primaryColor": "#FFFFFF", "primaryBorderColor": "#B9C8BE", "primaryTextColor": "#14211A", "lineColor": "#6F8277", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F8F6", "clusterBorder": "#D5E0D8", "actorBkg": "#FFFFFF", "actorBorder": "#B9C8BE", "noteBkgColor": "#FFF6DF", "noteBorderColor": "#E5B84A", "signalColor": "#4F6157", "signalTextColor": "#14211A", "sequenceNumberColor": "#FFFFFF"}, "flowchart": {"curve": "basis", "padding": 14, "nodeSpacing": 36, "rankSpacing": 70}}}%%
 flowchart LR
-    NOC["NOC<br/>198.51.100.0/24"] --> GW["management gateway<br/>192.0.2.1"]
-    GW --> M["enp1s0 · management<br/>VRF mgmt, table 100<br/>192.0.2.10/24"]
-    M --> BOX["Prisma Routing"]
-    BOX --> UP["enp3s0 · uplink<br/>main table<br/>203.0.113.2/24"]
-    UP --> ISP["upstream<br/>203.0.113.254"]
+    subgraph ger["Management · VRF mgmt, table 100"]
+        NOC["NOC<br/><small>198.51.100.0/24</small>"]
+        GW["Management gateway<br/><small>192.0.2.1</small>"]
+    end
+    P(["<b>Prisma</b><br/><small>enp1s0 192.0.2.10/24 in the VRF<br/>enp3s0 203.0.113.2/24 in the main table</small>"])
+    subgraph assin["Subscribers · main table"]
+        ISP["Upstream<br/><small>203.0.113.254</small>"]
+    end
+    NOC -- "SSH, API, SNMP" --> GW
+    GW -- "arrives on enp1s0" --> P
+    P -- "subscribers' default via enp3s0" --> ISP
+    classDef prisma fill:#2FB52F,stroke:#1E8F1E,color:#FFFFFF
+    class P prisma
 ```
 
-Without the VRF, the installer's default route (the path you use to reach the box) and the subscribers' default compete for the same table, and the installer's wins: subscriber traffic leaves through management, or is dropped. With the VRF, each one has its own table.
-
-## The complete configuration
+# The complete configuration
 
 ```
 vrf mgmt table 100
@@ -44,38 +61,49 @@ system
  exit
 ```
 
-The example is that of a box with a single management card, which is the installer's. The management address (`192.0.2.10/24`) is **not** in the block: it stays where the installer put it, and the card only joins the VRF with it. For SSH to answer only on management, add `ssh listen-address 192.0.2.10`.
+The example is a box with a single management card, which is the installer's. The management address (`192.0.2.10/24`) does **not** go in the block: it stays where the installer put it, and the card only enters the VRF with it. To make SSH answer only on management, add `ssh listen-address 192.0.2.10`.
 
-## What to change for your case
+# What each block does
 
-| In the example | Change to | Careful |
-|----------------|-----------|---------|
-| `enp1s0`       | your management card | in `show hardware`, under `Reserved for Linux:`, if it is Linux-only |
-| `vrf mgmt table 100`, `vrf 100` | the VRF name and the table number | the number is the same on both lines |
-| `192.0.2.1`, `198.51.100.0/24` | the management gateway and the network you administer the box from | the route has to point to a gateway that the management card reaches |
-| `203.0.113.254` | the subscribers' upstream | the subscribers' default goes in `router static`, the main table |
+| Block | What it does |
+|-------|--------------|
+| `vrf mgmt table 100` | Creates the `mgmt` VRF, which uses routing table 100 |
+| `interface enp1s0` with `vrf 100` | Puts the management card in that VRF, with the address the installer gave it |
+| `interface enp3s0` | The subscribers' uplink, in the main table, on the outside of the CGNAT (`cgnat outside`) |
+| `vrf mgmt` with `ip route ...` | The management routes: the default and the NOC network, both via gateway `192.0.2.1` |
+| `router static` | The subscribers' default, in the main table, via the upstream |
+| `system` > `management` > `vrf mgmt` | Says that the box's management services use that VRF |
+
+# What to change for your case
+
+| In the example | Replace with | Watch out |
+|----------------|--------------|-----------|
+| `enp1s0`       | Your management card | In `show hardware`, under `Reserved for Linux:`, if it belongs to Linux only |
+| `vrf mgmt table 100`, `vrf 100` | The VRF name and the table number | The number is the same on both lines |
+| `192.0.2.1`, `198.51.100.0/24` | The management gateway and the network you manage the box from | The route must point to a gateway the management card can reach |
+| `203.0.113.254` | The subscribers' upstream | The subscribers' default goes in `router static`, the main table |
 
 
 :::warning
-**You are changing the path you use to reach the box.** Apply with `commit confirmed 10`, open a **new** session through the management address and only then confirm with `commit`. If nothing else reaches the box, in 10 minutes it undoes everything on its own.
+**You are changing the path you use to reach the box.** Apply with `commit confirmed 10`, open a **new** session through the management address and only then confirm with `commit`. If nothing else reaches the box, it undoes everything by itself in 10 minutes.
 
 :::
 
 
 :::info
-**The IPFIX over UDP generated by the dataplane always leaves through the main table**, and does not follow management. A collector reachable only through the management network needs a route in the main table.
+**The UDP IPFIX generated by the dataplane always goes out through the main table**, and does not follow management. A collector reachable only through the management network needs a route in the main table.
 
 :::
 
-## How to apply
+# How to apply
 
 
-1. `configure` and paste the whole block.
-2. `commit check` tells you what is missing before applying (for example, `management vrf mgmt: no such VRF here`).
-3. `commit confirmed 10`, a new session through management, and `commit` to confirm.
-4. `save`, only after confirming: a `save` inside the window writes a change that is not yet confirmed.
+1. Enter `configure` and paste the whole block.
+2. Run `commit check`. It tells you what is missing before applying (for example, `management vrf mgmt: no such VRF here`).
+3. Run `commit confirmed 10`, open a new session through management and run `commit` to confirm.
+4. Run `save`, only after confirming: a `save` inside the window writes a change that is not confirmed yet.
 
-# How to check
+# How to know it worked
 
 ```
 prisma> show running-config
@@ -86,11 +114,11 @@ prisma> show running-config
 
 
 :::success
-The box answers SSH through the management VRF, and subscriber traffic leaves through the upstream, without competing with management for the table.
+The box answers SSH through the management VRF, and subscriber traffic goes out through the upstream, without competing with management for the table.
 
 :::
 
 # See also
 
-* [Management in its own VRF](/s/wiki/doc/management-in-a-vrf-of-its-own-tTlK811qdt) — the step by step, what comes in and what goes out, and what survives a reboot
-* [Interface configuration](/s/wiki/doc/interface-configuration-1Pq7NRieCn) — the `vrf` block of an interface
+* [Management in its own VRF](/s/wiki-en/doc/management-in-a-vrf-of-its-own-tTlK811qdt) — the step by step, what comes in and what goes out, and what survives a reboot
+* [Interface configuration](/s/wiki-en/doc/interface-configuration-1Pq7NRieCn) — the `vrf` block of an interface

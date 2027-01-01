@@ -1,20 +1,43 @@
 # CGNAT BPA com coletor IPFIX
 
-Um provedor com mais assinantes do que endereços públicos: o pool entrega blocos de portas sob demanda e cada alocação é exportada para um coletor, que é a prova de quem usava qual porta.
+Este exemplo atende um provedor com mais assinantes do que endereços públicos. O pool entrega blocos de portas sob demanda, e cada alocação é exportada para um coletor, que é a prova de quem usava qual porta.
 
-## O que você vai montar
+
+:::info
+**Em poucas palavras:** pool em `mode bpa` (blocos alocados sob demanda) com exportação **IPFIX** ligada. Cada assinante começa com 64 portas e cresce até 512; o coletor recebe um registro por bloco alocado e liberado.
+
+:::
+
+# O cenário
+
+* **BPA** (*Bulk Port Allocation*) entrega blocos de portas conforme o assinante precisa, em vez de calcular por fórmula.
+* **IPFIX** é o formato dos registros que a caixa envia; o **coletor** é o servidor que os recebe e guarda.
+
+Observe a seta tracejada para o coletor: é ela que, no BPA, guarda a prova de quem usava cada porta.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "primaryColor": "#FFFFFF", "primaryBorderColor": "#B9C8BE", "primaryTextColor": "#14211A", "lineColor": "#6F8277", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F8F6", "clusterBorder": "#D5E0D8", "actorBkg": "#FFFFFF", "actorBorder": "#B9C8BE", "noteBkgColor": "#FFF6DF", "noteBorderColor": "#E5B84A", "signalColor": "#4F6157", "signalTextColor": "#14211A", "sequenceNumberColor": "#FFFFFF"}, "flowchart": {"curve": "basis", "padding": 14, "nodeSpacing": 36, "rankSpacing": 70}}}%%
 flowchart LR
-    S["Assinantes<br/>100.64.0.0/22"] -->|"enp1s0 · inside<br/>100.64.0.1/22"| B["Prisma Routing<br/>pool dinâmico<br/>203.0.113.0/29"]
-    B -->|"enp2s0 · outside<br/>198.51.100.2/30"| U["Upstream<br/>198.51.100.1"]
-    B -.->|"IPFIX · UDP"| C["Coletor<br/>192.0.2.50"]
-    U --> I["Internet"]
+    subgraph rede["Sua rede"]
+        S["Assinantes<br/><small>100.64.0.0/22</small>"]
+    end
+    P(["<b>Prisma</b><br/><small>pool dinâmico<br/>203.0.113.0/29</small>"])
+    C[("Coletor IPFIX<br/><small>192.0.2.50</small>")]
+    subgraph inet["Internet"]
+        U["Upstream<br/><small>198.51.100.1</small>"]
+    end
+    S -- "enp1s0 · inside" --> P
+    P -- "enp2s0 · outside<br/>endereço público + porta do bloco" --> U
+    P -. "IPFIX por UDP: 1 registro<br/>por bloco alocado e liberado" .-> C
+    classDef prisma fill:#2FB52F,stroke:#1E8F1E,color:#FFFFFF
+    classDef ext fill:#FFF6DF,stroke:#E5B84A,color:#3A2A05
+    class P prisma
+    class C ext
 ```
 
 Cada assinante começa com 64 portas e recebe outro bloco só quando enche o que tem, até 8 blocos (512 portas). Os blocos livres voltam para o pool, e é por isso que 8 endereços públicos atendem 1.022 assinantes.
 
-## A configuração completa
+# A configuração completa
 
 ```
 interface enp1s0
@@ -60,14 +83,25 @@ router bgp 65000
  exit
 ```
 
-## O que trocar para o seu caso
+# O que cada bloco faz
+
+| Bloco | O que faz |
+|-------|-----------|
+| `interface enp1s0` / `enp2s0` | Assinantes (`cgnat inside`) e upstream (`cgnat outside`) |
+| `logging udp 192.0.2.50 src 198.51.100.2` | Para onde vão os registros IPFIX e com que endereço de origem a caixa os envia |
+| `logging enable` | Liga a exportação |
+| `pool dinamico` | `mode bpa` com degraus de 64 portas (`block-size 64`) e no máximo 8 blocos por assinante (`max-blocks 8`) |
+| `router static` | A default pelo upstream e a rota `blackhole` do pool, que dá ao BGP algo para anunciar |
+| `router bgp 65000` | A sessão com o upstream, que anuncia o pool `203.0.113.0/29`, com `maximum-prefix 10000` como proteção |
+
+# O que trocar para o seu caso
 
 | No exemplo | Troque por | Cuidado |
 |------------|------------|---------|
-| `192.0.2.50` | o endereço do seu coletor IPFIX | tem de ser alcançável a partir da caixa; `src` é o endereço da caixa que o coletor vê, e é obrigatório |
-| `203.0.113.0/29` | o seu prefixo público | `203.0.113.0/29` é endereço de documentação |
-| `block-size 64`, `max-blocks 8` | o piso e o teto de portas por assinante | o assinante vai de 64 a 512 portas; abaixo de 256 portas fixas, aplicações com muitas conexões começam a esbarrar |
-| `interface`, redes, AS | como no [exemplo determinístico](/s/wiki/doc/cgnat-deterministico-com-um-upstream-em-bgp-RmNBNKJmXq) | a placa de gerência nunca entra no CGNAT |
+| `192.0.2.50` | O endereço do seu coletor IPFIX | Tem de ser alcançável a partir da caixa; `src` é o endereço da caixa que o coletor vê, e é obrigatório |
+| `203.0.113.0/29` | O seu prefixo público | `203.0.113.0/29` é endereço de documentação |
+| `block-size 64`, `max-blocks 8` | O piso e o teto de portas por assinante | O assinante vai de 64 a 512 portas; abaixo de 256 portas fixas, aplicações com muitas conexões começam a esbarrar |
+| `interface`, redes, AS | Como no [exemplo determinístico](/s/wiki/doc/cgnat-deterministico-com-um-upstream-em-bgp-RmNBNKJmXq) | A placa de gerência nunca entra no CGNAT |
 
 
 :::warning
@@ -75,16 +109,20 @@ router bgp 65000
 
 :::
 
+
+:::info
 Em vez de UDP, o transporte TCP (`logging tcp <ip-do-coletor>`, dentro de `cgnat`) evita perder registro quando o coletor cai.
 
-## Como aplicar
+:::
+
+# Como aplicar
 
 
 1. Entre em modo de configuração com `configure` e cole o bloco inteiro.
-2. `commit check`, depois `commit`. Com acesso remoto, `commit confirmed 5`.
-3. `save` grava em disco.
+2. Rode `commit check`, depois `commit`. Com acesso remoto, use `commit confirmed 5`.
+3. Rode `save` para gravar em disco.
 
-# Como conferir
+# Como saber se deu certo
 
 ```
 prisma> show cgnat pool

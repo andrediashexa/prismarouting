@@ -1,69 +1,68 @@
 # Logging IPFIX e trilha de auditoria
 
-Duas coisas diferentes com o mesmo objetivo — poder responder *"quem estava usando este IP público, nesta porta, neste instante?"* — e que se aplicam a modos diferentes.
+Esta página explica como a caixa permite responder *"quem estava usando este IP público, nesta porta, neste instante?"*. São duas ferramentas diferentes, uma para cada modo de pool.
+
+
+:::info
+**Em poucas palavras:** num pool **determinístico**, a fórmula mais a configuração em vigor respondem, e a **trilha de configuração** prova qual configuração valia. Num pool **BPA**, respondem os registros de conexão (**IPFIX** ou syslog) que a caixa exporta para o **seu coletor**. A caixa não guarda o ano de registros: quem guarda é o coletor.
+
+:::
+
+# Quem responde, em cada modo
+
+| Modo do pool | Quem responde a pergunta | Por quê |
+|--------------|--------------------------|---------|
+| `deterministic` | a aritmética, mais `show cgnat history` provando qual configuração estava em vigor | não existem eventos de alocação por assinante: a fórmula é sempre a mesma |
+| `bpa`        | os registros IPFIX ou syslog guardados no coletor | o bloco é entregue quando o assinante aparece, então só o registro diz de quem era |
+
+**IPFIX** é um formato padrão para exportar registros de rede para um **coletor**, o servidor que recebe e guarda esses registros.
+
+O diagrama mostra o que fica em cada lugar. Observe que o histórico de um ano fica no coletor, e a caixa guarda só a trilha e o que ainda não conseguiu entregar.
 
 ```mermaid
-flowchart TD
-    P["Pergunta: quem usava<br/>este IP:porta naquela data?"] --> M{"Modo do pool"}
-    M -->|deterministic| A["a aritmética responde<br/>+<br/>show cgnat history prova<br/>qual config estava em vigor"]
-    M -->|bpa| B["os registros IPFIX ou syslog<br/>no coletor respondem"]
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "primaryColor": "#FFFFFF", "primaryBorderColor": "#B9C8BE", "primaryTextColor": "#14211A", "lineColor": "#6F8277", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F8F6", "clusterBorder": "#D5E0D8", "actorBkg": "#FFFFFF", "actorBorder": "#B9C8BE", "noteBkgColor": "#FFF6DF", "noteBorderColor": "#E5B84A", "signalColor": "#4F6157", "signalTextColor": "#14211A", "sequenceNumberColor": "#FFFFFF"}, "flowchart": {"curve": "basis", "padding": 14, "nodeSpacing": 36, "rankSpacing": 70}}}%%
+flowchart LR
+    subgraph caixa["Na caixa (volume de log)"]
+        P(["<b>Prisma</b>"])
+        T["Trilha de configuração<br/><small>qual definição valia, e quem mudou</small>"]
+        S["Transbordo<br/><small>o que o coletor ainda não recebeu</small>"]
+    end
+    C[("Seu coletor<br/><small>guarda o ano de registros</small>")]
+    P -- "anota cada mudança" --> T
+    P -- "pool BPA: um registro por bloco<br/>(IPFIX ou syslog)" --> C
+    P -. "coletor fora do ar" .-> S
+    S -. "entrega quando ele volta" .-> C
+    classDef prisma fill:#2FB52F,stroke:#1E8F1E,color:#FFFFFF
+    classDef ext fill:#FFF6DF,stroke:#E5B84A,color:#3A2A05
+    class P prisma
+    class C ext
 ```
 
 
 :::info
-**A caixa não guarda os registros de conexão: ela os exporta, e quem guarda o ano de guarda é o seu coletor.** O volume de log da caixa tem só duas coisas: a trilha de configuração e o transbordo do exportador, os registros que um coletor fora do ar ainda não recebeu. O transbordo de cada transporte para num teto tirado do tamanho desse volume — nos 30 GB padrão, cerca de 267 dias de IPFIX sobre TCP a 200 mil assinantes — ou em 256 MB quando o transbordo não está num volume próprio: é esse teto que diz quanto tempo a caixa aguenta exportando para um coletor inalcançável, e nada ali é histórico.
+**A caixa não guarda os registros de conexão: ela os exporta, e quem guarda o ano de guarda é o seu coletor.** O volume de log da caixa tem só duas coisas: a trilha de configuração e o **transbordo** do exportador (os registros que um coletor fora do ar ainda não recebeu). O transbordo de cada transporte para num teto tirado do tamanho desse volume: nos 30 GB padrão, cerca de 267 dias de IPFIX sobre TCP a 200 mil assinantes. Quando o transbordo não está num volume próprio, o teto é 256 MB. É esse teto que diz quanto tempo a caixa aguenta exportando para um coletor inalcançável, e nada ali é histórico.
 
 :::
 
-# Modo determinístico: a configuração **é** o log
+# Modo determinístico: a configuração é o log
 
 Não existem eventos de alocação por assinante, então não há o que exportar. A prova oferecida a uma autoridade é:
 
 > o algoritmo, mais a configuração que estava em vigor naquele instante
 
-Isso só se sustenta enquanto se souber **qual** configuração estava em vigor. É para isso que existe a **trilha de configuração**.
-
-**Uma exceção: a** `**reserve**`**.** Um pool determinístico com `reserve` guarda blocos fora da fórmula para entregar a quem enche o próprio bloco. Esses são justamente os blocos que a fórmula **não** produz, então cada um sai como `natEvent 16` ao ser entregue e `natEvent 17` ao voltar, igual a um bloco de um pool BPA — e um pool assim precisa de exportação ligada como um pool BPA.
-
-## A trilha de configuração
-
-Propriedades que não são acidentais:
-
-* **Append-only** — nada é reescrito.
-* `**fsync**` **a cada entrada** — sobrevive a queda de energia.
-* **Carrega a definição inteira, não um diff** — reconstruir o estado de uma data somando diffs desde o começo é frágil; guardar o estado completo não é.
-* **Registra o operador que fez a mudança**, capturado no instante em que a mudança é aplicada.
-* **Não só a definição do pool**: cada forward acrescentado ou removido, e cada interface ligada ou desligada do CGNAT, com o lado (`inside` ou `outside`) na linha. Os pools dizem *como* traduzir e as interfaces dizem *onde*; uma trilha que omitisse o segundo descreveria um mapeamento que talvez nem estivesse valendo.
-* **Cada entrada termina com um número de sequência e um resumo SHA-256**, que é o que permite provar que ela não foi editada (mais abaixo).
-
-Cada entrada nomeia quem fez a mudança num destes formatos:
-
-| Na linha | O que quer dizer |
-|----------|------------------|
-| `by marina uid 1001 via api` | a VTY sabia o nome da conta e o uid com que ela agia |
-| `by marina uid 0 via api` | marina, **agindo como root** — o que nenhum dos dois campos diz sozinho |
-| `by uid 1001 via api` | o sistema não conseguiu nomear a conta; o número é o que se sabe |
-| `by unattributed via cli` | digitado direto no dataplane, onde não há sessão a quem perguntar |
-| `by unattributed via api` | um cliente da API que não mandou identidade nenhuma |
-
-Uma entrada que não puder ser atribuída a alguém **diz isso**, com a palavra `unattributed`. Omitir o campo seria indistinguível de uma entrada em que ninguém foi responsável — e um pedido sem nome e sem uid é registrado como não atribuído, nunca creditado ao root.
+Isso só se sustenta enquanto se souber **qual** configuração estava em vigor. É para isso que existe a [trilha de configuração](/s/wiki/doc/a-trilha-de-configuracao-quem-mudou-o-que-vUhsrZDfL6).
 
 
-:::info
-**O que a atribuição é, e o que não é.** É o registro de qual operador fez o quê entre as pessoas que já têm acesso à caixa — que é o que uma trilha de auditoria é. Não é prova contra quem tem acesso: o cliente declara a própria identidade, e quem alcança a API já pode reconfigurar a caixa.
+:::warning
+**Uma exceção: a** `**reserve**`**.** Um pool determinístico com `reserve` guarda blocos fora da fórmula para entregar a quem enche o próprio bloco. Esses são justamente os blocos que a fórmula **não** produz. Cada um sai como `natEvent 16` ao ser entregue e `natEvent 17` ao voltar, igual a um bloco de um pool BPA. Um pool assim precisa de exportação ligada, como um pool BPA.
 
 :::
 
-```
-show cgnat history
-```
-
-Na trilha, um pool BPA aparece como `mode dynamic`, a palavra de antes da 0.151.0: uma entrada nunca é reescrita, e as novas usam a mesma palavra das antigas.
-
-O resto do logging tem página própria:
+# As páginas deste assunto
 
 | Página | O que traz |
 |--------|------------|
+| [A trilha de configuração: quem mudou o quê](/s/wiki/doc/a-trilha-de-configuracao-quem-mudou-o-que-vUhsrZDfL6) | o que a trilha guarda, como ela nomeia o operador e `show cgnat history` |
 | [Modo BPA: IPFIX por bloco, o nome do assinante e o syslog](/s/wiki/doc/modo-bpa-ipfix-por-bloco-o-nome-do-assinante-e-o-syslog-EVeuP6FJ4p) | o IPFIX por bloco, o assinante no registro e o syslog |
 | [O formato do registro, as falhas e a verificação da trilha](/s/wiki/doc/o-formato-do-registro-as-falhas-e-a-verificacao-da-trilha-srAsqjO9hm) | o formato RFC 8158, as falhas e a verificação |
 

@@ -8,7 +8,7 @@ O que o servidor precisa ter para o Prisma Routing render bem. Se você já tem 
 |------|-------------|---------------|
 | Processador | Intel Xeon ou AMD EPYC, 8 núcleos ou mais | qualquer x86 de 64 bits com **SSE4.2** |
 | Memória | **16 GB** ou mais | 6 GB          |
-| Placa de rede para o tráfego | Intel **X520**, **X710** ou **E810**, ou NVIDIA **ConnectX-4** ou mais nova | qualquer placa reconhecida pelo Debian 12 |
+| Placa de rede para o tráfego | Intel **X520**, **X710** ou **E810**, ou Mellanox **ConnectX-3**, a partir da versão 0.164.0. A NVIDIA ConnectX-4 ou mais nova deve funcionar, mas ainda não foi testada | qualquer placa reconhecida pelo Debian 12 |
 | Porta de gerência | uma porta separada (a da placa-mãe serve) | opcional      |
 | Disco | SSD de 64 GB; dois, se quiser espelho | 40 GB         |
 | Acesso remoto | IPMI, iDRAC ou iLO | monitor e teclado |

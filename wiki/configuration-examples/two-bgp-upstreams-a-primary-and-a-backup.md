@@ -1,21 +1,41 @@
 # Two BGP upstreams, a primary and a backup
 
-An ISP with two transit links: subscriber traffic goes out through the primary and, if it fails, moves to the backup on its own. The public pool is announced to both, with the path through the backup made longer so that the internet prefers the primary on the way back.
+This example serves a provider with two transit links. Subscriber traffic goes out through the primary and, if it goes down, moves to the backup on its own. The public pool is announced to both, with the path via the backup made longer, so that the internet prefers the primary on the way back.
 
-## What you will build
+
+:::info
+**In short:** the **outbound** path is decided by **local preference** (200 on the primary, 100 on the backup). The **return** path is decided by **path length**: to the backup, the pool goes out with your AS repeated three times.
+
+:::
+
+# The scenario
+
+* **Local preference** (`local-preference`) is a score your box gives to received routes: the highest wins. It decides where traffic **goes out**.
+* **AS-path prepend** means repeating your AS in the announcement, to make the path look longer. The internet prefers short paths, so this decides where traffic **comes back**.
+
+Notice that the two arrows to the upstreams carry different decisions: outbound by score, return by path.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "primaryColor": "#FFFFFF", "primaryBorderColor": "#B9C8BE", "primaryTextColor": "#14211A", "lineColor": "#6F8277", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F8F6", "clusterBorder": "#D5E0D8", "actorBkg": "#FFFFFF", "actorBorder": "#B9C8BE", "noteBkgColor": "#FFF6DF", "noteBorderColor": "#E5B84A", "signalColor": "#4F6157", "signalTextColor": "#14211A", "sequenceNumberColor": "#FFFFFF"}, "flowchart": {"curve": "basis", "padding": 14, "nodeSpacing": 36, "rankSpacing": 70}}}%%
 flowchart LR
-    S["Subscribers<br/>100.64.0.0/22"] -->|"enp1s0 · inside<br/>100.64.0.1/22"| B["Prisma Routing<br/>AS 65000<br/>pool 203.0.113.0/28"]
-    B -->|"enp2s0 · outside<br/>198.51.100.2/30"| A["Upstream A · AS 64500<br/>primary"]
-    B -->|"enp3s0 · outside<br/>192.0.2.2/30"| R["Upstream B · AS 64501<br/>backup"]
-    A --> I["Internet"]
-    R --> I
+    subgraph rede["Your network"]
+        S["Subscribers<br/><small>100.64.0.0/22</small>"]
+    end
+    P(["<b>Prisma · AS 65000</b><br/><small>pool 203.0.113.0/28</small>"])
+    subgraph inet["Internet"]
+        A["Upstream A · AS 64500<br/><small>primary</small>"]
+        R["Upstream B · AS 64501<br/><small>backup</small>"]
+    end
+    S -- "enp1s0 · inside" --> P
+    P == "enp2s0 · preferred exit (local-pref 200)<br/>pool announced normally" ==> A
+    P -- "enp3s0 · only if A goes down (local-pref 100)<br/>pool with 65000 repeated 3 times" --> R
+    classDef prisma fill:#2FB52F,stroke:#1E8F1E,color:#FFFFFF
+    class P prisma
 ```
 
-Outbound picks the path by local preference: what comes from upstream A enters with 200, what comes from B with 100, and the higher one wins. Inbound picks by path length: the pool is announced to upstream B with AS 65000 repeated three times, and the internet only starts using it if the path through A ceases to exist.
+The internet only starts using the path via B for the return traffic if the path via A stops existing.
 
-## The complete configuration
+# The complete configuration
 
 ```
 interface enp1s0
@@ -83,51 +103,63 @@ router bgp 65000
  exit
 ```
 
-There is no static default route: it comes from both neighbors, and the one with local preference 200 wins. If your upstream does not send the default, ask for it, or add `0.0.0.0/0 next-hop <upstream address>` under `router static`.
+There is no static default route: it comes from both neighbors, and the one with local preference 200 wins. If your upstream does not send the default, ask for it, or add `0.0.0.0/0 next-hop <upstream address>` in `router static`.
 
-## What to change for your case
+# What each block does
 
-| In the example | Change it to | Watch out |
+| Block | What it does |
+|-------|--------------|
+| `interface enp1s0` / `enp2s0` / `enp3s0` | Subscribers (`cgnat inside`) and the two transit links (`cgnat outside`) |
+| `nat` > `cgnat` > `pool residencial` | The subscribers' deterministic pool |
+| `router static` with `blackhole` | The pool route, which gives BGP something to announce |
+| `ip prefix-list POOL` | Matches only the pool prefix |
+| `route-map A-ENTRADA` / `B-ENTRADA` | Give a score of 200 to what comes from A and 100 to what comes from B |
+| `route-map A-SAIDA` / `B-SAIDA` | Announce only the pool; to B, with `set as-path prepend 65000 65000 65000` |
+| `router bgp 65000` | The two neighbors, the pool `network`, the inbound and outbound route-maps and the limit of 10000 prefixes per neighbor (`maximum-prefix`) |
+
+# What to change for your case
+
+| In the example | Replace with | Watch out |
 |----------------|--------------|-----------|
-| `enp2s0`, `enp3s0` | the cards of the two links | both carry `cgnat outside`; the management card never takes part in CGNAT |
-| `198.51.100.0/30`, `192.0.2.0/30` | the address of each link | `.1` is the upstream and `.2` is the box |
-| `65000`, `64500`, `64501` | your AS and each upstream's |           |
-| `203.0.113.0/28` | your public prefix | a documentation address does not go out on the internet |
-| `local-preference 200` / `100` | which link is the primary | the higher one wins |
-| three repetitions of the AS | the longer the path through the backup, the less it is used | three are usually enough; more than that only risks the upstream's filter |
+| `enp2s0`, `enp3s0` | The cards of the two links | Both carry `cgnat outside`; the management card never goes into the CGNAT |
+| `198.51.100.0/30`, `192.0.2.0/30` | The address of each link | `.1` is the upstream and `.2` is the box |
+| `65000`, `64500`, `64501` | Your AS and each upstream's |           |
+| `203.0.113.0/28` | Your public prefix | A documentation address does not go out on the internet |
+| `local-preference 200` / `100` | Which link is the primary | The highest wins |
+| Three repetitions of the AS | How much longer the path via the backup is | Three is usually enough; more than that only risks the upstream's filter |
 
 
 :::warning
-**What goes out is up to the upstream, not your box.** The announced prefix must be yours and of a size the upstream accepts (a `/24` or larger usually goes through; a `/28` almost never does, on the public internet). In production, announce the aggregate block you have registered, and not just the piece of the pool.
+**What goes out is decided by the upstream, not by your box.** The announced prefix must be yours and of a size the upstream accepts (a `/24` or larger usually passes; a `/28` almost never does, on the public internet). In production, announce the aggregate block you have registered, and not just the pool's slice.
 
 :::
 
-## How to apply
+# How to apply
 
 
-1. `configure` and paste the whole block.
-2. `commit check`, then `commit`. With remote access, `commit confirmed 5`.
-3. `save` writes to disk.
+1. Enter `configure` and paste the whole block.
+2. Run `commit check`, then `commit`. With remote access, use `commit confirmed 5`.
+3. Run `save` to write it to disk.
 
-# How to check
+# How to know it worked
 
 ```
 prisma> show interface terse
 prisma> show cgnat pool
 ```
 
-* `show interface terse` shows the three cards `up`, with the addresses.
-* `show cgnat pool` lists the pool `residencial`, in deterministic mode.
-* The state of the two BGP sessions and the route table are in [BGP configuration](/s/wiki/doc/bgp-configuration-ykey7SaE44), with the routing `show` commands.
+* `show interface terse` shows the three cards `up`, with their addresses.
+* `show cgnat pool` lists the `residencial` pool, in deterministic mode.
+* The state of the two BGP sessions and the routing table are in [BGP configuration](/s/wiki-en/doc/bgp-configuration-ykey7SaE44), with the routing `show` commands.
 
 
 :::success
-Both BGP sessions are established, the default route in use is upstream A's, and when you bring link A down the subscribers' traffic moves to B.
+Both BGP sessions are established, the default route in use is upstream A's, and when you bring down link A the subscriber traffic moves to B.
 
 :::
 
 # See also
 
-* [Deterministic CGNAT with one BGP upstream](/s/wiki/doc/deterministic-cgnat-with-one-bgp-upstream-6w5FXZmvpH) — the same scenario with a single link
-* [BGP configuration](/s/wiki/doc/bgp-configuration-ykey7SaE44) — neighbors, policies and filters
-* [Pool configuration](/s/wiki/doc/pool-configuration-wkJ1DcmG2Y) — every pool field
+* [Deterministic CGNAT with one BGP upstream](/s/wiki-en/doc/deterministic-cgnat-with-one-bgp-upstream-6w5FXZmvpH) — the same scenario with a single link
+* [BGP configuration](/s/wiki-en/doc/bgp-configuration-ykey7SaE44) — neighbors, policies and filters
+* [Pool configuration](/s/wiki-en/doc/pool-configuration-wkJ1DcmG2Y) — every field of the pool
