@@ -312,7 +312,18 @@ BNGACT=$($PM PRISMA-ROUTING-MIB::prBngSessionsActive.0 2>&1)
 BNGCOA=$($PM PRISMA-ROUTING-MIB::prBngCoaAcks.0 2>&1)
 BNGRAD=$(snmpwalk -v2c -c hexro -M /tmp/mibs -m PRISMA-ROUTING-MIB 127.0.0.1 \
          PRISMA-ROUTING-MIB::prBngRadiusTable 2>&1)
-DP_FIT=$($HX -c "show cgnat memory" 2>&1 | awk '/sessions that fit/ { gsub(",", "", $NF); print $NF }')
+# Both come from the statistics segment, which VPP fills every 10 s, and the
+# agent keeps an answer for 10 more (#777): a pool made a moment ago has taken
+# memory one of them has not seen. Asked again until both have.
+fit_apart() { [ -z "$DP_FIT" ] || ! [ "$FIT" -gt 0 ] 2>/dev/null \
+              || [ $(( (FIT - DP_FIT) * 100 / DP_FIT )) -ne 0 ]; }
+n=0
+while :; do
+  DP_FIT=$($HX -c "show cgnat memory" 2>&1 | awk '/sessions that fit/ { gsub(",", "", $NF); print $NF }')
+  fit_apart && [ "$n" -lt 4 ] || break
+  n=$((n + 1)); sleep 11
+  FIT=$($PM PRISMA-ROUTING-MIB::prSessionsFit.0 2>&1)
+done
 # NATV2-MIB, RFC 7659 (#512): the IETF's module, loaded as an NMS loads it,
 # one instance per pool. test/mibs carries it, cut from the RFC, with the two
 # modules it imports that Debian ships only in non-free.
