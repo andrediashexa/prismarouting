@@ -77,6 +77,12 @@ version has a chance of seeing it.
 
 ### Added
 
+### Fixed
+
+## 0.165.0 - A ConnectX-3 loses less, and monitoring loses nothing
+
+### Added
+
 - **Packets a second of each interface, over SNMP**
   ([#778](https://github.com/andrediashexa/hexarouting/issues/778)).
   `prInterfaceTable` has every packet in and out as counters, and the rate each
